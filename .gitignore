@@ -1,7 +1,13 @@
-
 # Beads / Dolt files (added by bd init)
 .dolt/
 *.db
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Local environments and agent runtime state
+.worktrees/
+.envrc.local.d/
+.direnv/
+.pi/runs/
+.pi/peer-runs/

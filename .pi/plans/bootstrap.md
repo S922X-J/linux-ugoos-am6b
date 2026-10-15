@@ -38,7 +38,17 @@ exact sparse exclusions and clean submodule; documented fresh setup; parent
 scaffold checks and diff checks. Commit task-owned changes and close out locally.
 No push, fork creation, history rewrite, VM, firmware writes or cleanup.
 
-## Remaining major checkpoints (not approved implementation)
+## Approved milestone review
+
+`linux-ugoos-am6b-ocs.2` records explicit user choices in the
+[porting milestone contract](2026-10-15-porting-milestones-design-plan.md):
+staged full-feature goal, unmodified v7.2 build first, targeted ports,
+component-specific proprietary review and conditional RTC time-read pilot.
+No board access yet; hardware preparation is blocked. Build preparation is
+next, with environment/action approvals still required where applicable.
+No VM startup, device writes or kernel port are authorized by this review.
+
+## Original major checkpoints (implementation gates still apply)
 
 1. **Source and feature inventory.** Initial sources and common ancestry are
    recorded in `docs/linux-sources.md`; stock-vendor provenance remains open.

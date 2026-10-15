@@ -163,10 +163,13 @@ attribution and targeted comparisons; it does not make a whole-tree rebase the
 smallest solution. Keep V+C as a reference, preserve U interfaces and license
 notices, and require fresh evidence per subsystem.
 
-**Next decision:** `linux-ugoos-am6b-ocs.2` reviews user priorities, acceptable
-proprietary dependencies, available hardware/recovery access, baseline and first
-candidate. No build environment, kernel edit, device write or feature commitment
-is authorized by this inventory.
+**Review outcome:** `linux-ugoos-am6b-ocs.2` selected staged full-feature goals,
+unmodified v7.2 build first, targeted ports, component-specific proprietary
+rights/compatibility review and a conditional RTC pilot. See the
+[approved milestone contract](../.pi/plans/2026-10-15-porting-milestones-design-plan.md)
+for user choices and gates; the unconfirmed priorities above describe the
+inventory's original checkpoint. No board access yet. This inventory itself
+authorizes no build environment, kernel edit or device write.
 
 ## Source verification and limits
 

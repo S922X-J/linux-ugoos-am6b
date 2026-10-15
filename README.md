@@ -51,7 +51,9 @@ Beads and Pi tooling are host prerequisites, not Nix shell dependencies.
 
 [AM6B+ feature inventory and provenance gaps](docs/feature-matrix.md) compares
 pinned upstream, vendor and CoreELEC package evidence; no build or hardware
-support is claimed. Next checkpoint: review feature priorities, proprietary
-component boundaries and proposed build/boot milestones (`linux-ugoos-am6b-ocs.2`).
-Stock-source correspondence and recovery-safe hardware requirements remain open.
-Do not flash hardware from this checkout.
+support is claimed. [Approved milestone contract](.pi/plans/2026-10-15-porting-milestones-design-plan.md)
+selects an unmodified v7.2 build first, targeted ports and a conditional RTC
+pilot; media/Dolby remain eventual goals pending feasibility. Next: prepare
+case-sensitive build workspace (`linux-ugoos-am6b-ocs.3`). No board access yet;
+hardware preparation remains blocked. Stock-source correspondence and safe
+recovery remain unverified. Do not flash hardware from this checkout.

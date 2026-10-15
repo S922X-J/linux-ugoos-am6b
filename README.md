@@ -57,7 +57,10 @@ establish build or hardware support. [Approved milestone contract](.pi/plans/202
 selects an unmodified v7.2 build first, targeted ports and a conditional RTC
 pilot; media/Dolby remain eventual goals pending feasibility. Unmodified ARM64
 Image, DTB and modules now build with matching repeat-build hashes and recorded
-DT-schema checks; see [build evidence](docs/baseline-build.md). Next: board identity
-and recovery-safe boot preparation. No board access yet; hardware preparation
-remains blocked. Stock-source correspondence and safe
-recovery remain unverified. Do not flash hardware from this checkout.
+DT-schema checks; see [build evidence](docs/baseline-build.md).
+[Mainline-first audit](docs/mainline-audit.md) identifies existing upstream drivers,
+board-integration gaps and a bounded current-upstream comparison. Read-only SSH
+now supplies vendor-runtime identity and RTC bus/pin evidence; no mainline boot
+has occurred. UART, measurements, backups and tested recovery remain unavailable
+or unverified, so hardware preparation stays blocked. Continue source analysis;
+do not flash hardware from this checkout.

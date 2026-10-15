@@ -3,6 +3,12 @@
 Bead: `linux-ugoos-am6b-ocs.1`. Inspected 2026-10-15. Review checkpoint,
 **not a supported kernel, build result, or authorization to boot/flash**.
 
+Later checkpoint: [mainline-first audit](mainline-audit.md) refreshes upstream
+classification, compares selected files against advertised upstream HEAD, and
+adds authorized vendor-runtime RTC/bus evidence. [Baseline build](baseline-build.md)
+now establishes compilation only. Statements below about no build/board access
+retain the original inventory's historical scope, not current project status.
+
 ## Conclusions
 
 - Upstream already has much of the S922X/G12B platform and an **AM6** device

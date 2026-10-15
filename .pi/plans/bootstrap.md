@@ -48,6 +48,16 @@ No board access yet; hardware preparation is blocked. Build preparation is
 next, with environment/action approvals still required where applicable.
 No VM startup, device writes or kernel port are authorized by this review.
 
+## Baseline build execution
+
+`linux-ugoos-am6b-55u` separately approved the bounded `am6b-build` Colima VM
+for `ocs.3`. [Build plan](2026-10-15-baseline-build-design-plan.md) and
+[build report](../../docs/baseline-build.md) record exact target, environment,
+verification and blockers. Existing sparse checkout and VMs are preserved.
+DT-schema packaging metadata was repaired without changing source pins or
+disabling tests; binding and DTB checks ran. No board-support success is inferred.
+No device or deployment authority was granted.
+
 ## Original major checkpoints (implementation gates still apply)
 
 1. **Source and feature inventory.** Initial sources and common ancestry are

@@ -33,9 +33,11 @@ nix develop
 ```
 
 `flake.lock` pins the host inspection environment (Git and ripgrep).
-The shell supports x86_64/aarch64 Linux and Apple Silicon macOS. It is **not**
-a kernel cross-build environment. Source inspection pins are documented;
-compiler, Linux VM/image, bootloader, and board configuration remain unselected.
+Default shell supports x86_64/aarch64 Linux and Apple Silicon macOS; it remains
+inspection-only. Linux-only `nix develop .#kernel` adds pinned build tools.
+[Baseline build instructions and evidence](docs/baseline-build.md) describe the
+approved case-sensitive ARM64 VM. Bootloader and board configuration remain
+unselected; build tooling does not establish board support.
 
 Optional tracked shell snippets belong in `.envrc.d/`; private snippets belong
 in ignored `.envrc.local.d/`. Both execute shell code: review before loading.
@@ -50,10 +52,12 @@ Beads and Pi tooling are host prerequisites, not Nix shell dependencies.
   `linux-ugoos-am6b-6q7`.
 
 [AM6B+ feature inventory and provenance gaps](docs/feature-matrix.md) compares
-pinned upstream, vendor and CoreELEC package evidence; no build or hardware
-support is claimed. [Approved milestone contract](.pi/plans/2026-10-15-porting-milestones-design-plan.md)
+pinned upstream, vendor and CoreELEC package evidence; inventory alone does not
+establish build or hardware support. [Approved milestone contract](.pi/plans/2026-10-15-porting-milestones-design-plan.md)
 selects an unmodified v7.2 build first, targeted ports and a conditional RTC
-pilot; media/Dolby remain eventual goals pending feasibility. Next: prepare
-case-sensitive build workspace (`linux-ugoos-am6b-ocs.3`). No board access yet;
-hardware preparation remains blocked. Stock-source correspondence and safe
+pilot; media/Dolby remain eventual goals pending feasibility. Unmodified ARM64
+Image, DTB and modules now build with matching repeat-build hashes and recorded
+DT-schema checks; see [build evidence](docs/baseline-build.md). Next: board identity
+and recovery-safe boot preparation. No board access yet; hardware preparation
+remains blocked. Stock-source correspondence and safe
 recovery remain unverified. Do not flash hardware from this checkout.

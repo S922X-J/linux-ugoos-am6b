@@ -144,9 +144,13 @@ selection when attempting exact reproduction.
 
 ## Next safe boundary
 
-Source-only progress can resolve that build's applied patch selection and
-external radio/firmware recipes, then review radio power/timing translation and
-firmware provenance. No missing RTC or BCM43752 driver has
+[Delivered-software inventory](delivered-software.md) now records selected
+firmware logs, exact installed hashes, major external recipes and source-derived
+kernel/media patch selection. User vouches for the advertised installation and
+limits current work to read-only collection; recovery is not a prerequisite for
+that work. Earlier unknown-selection statements above retain their audit scope.
+Further source work can review radio power/timing translation and firmware
+provenance. No missing RTC or BCM43752 driver has
 been demonstrated. A provisional DTS design remains possible; actual pilot
 implementation/deployment still follows the approved milestone gates.
 

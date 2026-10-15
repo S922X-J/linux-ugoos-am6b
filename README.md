@@ -66,3 +66,9 @@ or unverified, so hardware preparation stays blocked. Current work is
 [read-only delivered-software inventory](docs/delivered-software.md), including
 artifact hashes and selected firmware logs; recovery is not a prerequisite for
 this collection. Do not flash hardware from this checkout.
+
+[Non-Dolby completion plan](.pi/plans/2026-10-15-non-dolby-completion-plan.md)
+is encoded in roadmap epic `linux-ugoos-am6b-drd`: three read-only evidence
+tracks, a consolidated gap/test matrix, human scope review, exact implementation
+work packages and final acceptance. It reuses existing baseline/RTC tasks;
+Dolby is handled separately. Planning completion is not hardware support.

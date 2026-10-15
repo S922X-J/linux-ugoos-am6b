@@ -159,9 +159,14 @@ searched; this report does not claim that no relevant work exists elsewhere.
 
 ## Next work and gates
 
-1. Continue read-only analysis of RTC CLKOUT consumers and radio chip/power
-   identity; compare installed DT facts with exact upstream bindings. No driver
-   port is justified for the existing RTC/codec implementations.
+[RTC/radio follow-up](rtc-radio-dependencies.md) now identifies BCM43752 SDIO
+support already present in U, traces vendor PWM/GPIO metadata, and finds no RTC
+references in 57 decoded live DT clock properties. That narrows uncertainty;
+it does not establish physical wiring or authorize probe/boot.
+
+1. Trace exact installed-build source correspondence, radio power/timing and
+   firmware provenance; retain unresolved external RTC clock consumers. No driver
+   port is justified for the existing RTC/codec or observed Wi-Fi ID on this evidence.
 2. Prepare a separate, evidence-backed board DTS proposal after clock/power and
    pin bias questions are resolved. The current milestone contract still gates
    pilot implementation on a stable baseline; changing that order needs review.

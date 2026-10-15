@@ -19,9 +19,30 @@ success/failure and snippet ordering with a stubbed `use flake`; also exercise
 the real Nix shell. Preserve original AGENTS.md SHA-256:
 `0eb96c4a214add9f1b4bfed60af2bc0bce58d6c04b153eb9d8f10f9164992d2e`.
 
-## Next major checkpoints (not approved implementation)
+## Approved source inspection follow-up
 
-1. **Source and feature inventory.** Verify exact board/SoC identity, vendor
+Bead: `linux-ugoos-am6b-6q7`. User approved `linux/` as a pinned submodule
+with full available upstream and relevant vendor history. Scope: `.gitmodules`,
+`linux` gitlink, `docs/linux-sources.md`, `docs/linux-inspection.sparse`, and
+consistent README/contribution guidance. No kernel edits or build environment.
+
+Source choice and reproducible commands live in `docs/linux-sources.md`:
+upstream `v7.2`, CoreELEC 21.2's vendor-derived 4.9 comparison pin, distinct
+remote-tracking refs, no fabricated ancestry. Human explicitly approved sparse
+inspection on this case-insensitive host (26 colliding paths omitted, complete
+Git history retained); a case-sensitive workspace is required before building.
+
+Verification: immutable pins and source evidence; merge-base and roots;
+non-shallow/non-partial object store; full fsck, then repeat connectivity gate;
+exact sparse exclusions and clean submodule; documented fresh setup; parent
+scaffold checks and diff checks. Commit task-owned changes and close out locally.
+No push, fork creation, history rewrite, VM, firmware writes or cleanup.
+
+## Remaining major checkpoints (not approved implementation)
+
+1. **Source and feature inventory.** Initial sources and common ancestry are
+   recorded in `docs/linux-sources.md`; stock-vendor provenance remains open.
+   Verify exact board/SoC identity, vendor
    source URLs and immutable revisions, licenses, kernel ancestry, mainline
    support, firmware dependencies, DTS, and bootloader provenance. Build a
    feature matrix with evidence and unknowns; do not promise full parity.

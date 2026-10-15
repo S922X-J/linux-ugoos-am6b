@@ -36,7 +36,7 @@ rewrite history, install hooks, or delete Beads.
 
 ## Test commands
 
-For this scaffold:
+For parent tooling:
 
 ```sh
 bash -n .envrc
@@ -46,9 +46,15 @@ git diff --check
 git diff --cached --check
 ```
 
+For source/submodule changes, also run the assert-based source check and
+connectivity gate in [docs/linux-sources.md](docs/linux-sources.md). Recheck
+case-colliding paths before changing the sparse checkout's pinned revision.
+Do not use ordinary submodule initialization on a case-insensitive volume.
+
 These checks do not prove kernel compilation, bootability, or board features.
-Once a source baseline exists, document exact defconfig, toolchain, build
-commands, artifact checksums, and hardware test matrix before claiming support.
+Document exact defconfig, toolchain, build commands, artifact checksums, and
+hardware test matrix before claiming support. Build only on a case-sensitive
+filesystem with a full working tree, not the sparse inspection checkout.
 
 ## Environment
 

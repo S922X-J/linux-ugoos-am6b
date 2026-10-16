@@ -115,7 +115,7 @@ result licenses disabling a possibly externally wired CLKOUT.
 ## Conditional standard consumer and sequencing plan
 
 These are review invariants, **not approved DTS values or execution steps**.
-Child `linux-ugoos-am6b-drd.11.1` must resolve facts before choosing a candidate:
+Follow-up `linux-ugoos-am6b-radio-contract` must resolve facts before choosing a candidate:
 
 1. **One supply owner per real switch.** If AO_10 is WL_REG_ON only, use an
    evidenced Wi-Fi-local pwrseq reset/enable representation, not shared VBAT.
@@ -187,14 +187,20 @@ B-REG tests one combined stack, not incompatible per-radio passes.
 
 ## Follow-up, exact source scope and acceptance gate
 
-Created **`linux-ugoos-am6b-drd.11.1`**, shared-resource qualification and candidate
-build gate. It follows P-ID `drd.15` and this parent inventory via Beads hierarchy;
-explicit blocking edges were added to **both** runtime leaves `drd.40/.42`.
-No terminal leaf added; both existing leaves already directly block `drd.7` per
-recorded package map. No existing edge removed. R-WIFI/R-BT offline investigation
-can proceed without pretending shared electrical facts are resolved.
+Created **`linux-ugoos-am6b-radio-contract`**, shared-resource qualification and
+candidate build gate, under the project epic. Explicit prerequisites are this
+inventory `drd.11` and P-ID `drd.15`; it blocks **both** runtime leaves `drd.40/.42`.
+No terminal leaf added; both existing leaves still directly block `drd.7`.
+R-WIFI/R-BT offline investigation can proceed without pretending shared electrical
+facts are resolved.
 
-Child must not close on another blocker inventory: require resolved physical
+Closeout repair: originally nested as `drd.11.1`, this follow-up prevented Beads
+from closing its completed inventory parent. Reparenting alone left the dotted-ID
+dependency check treating it as a child. Renamed it and replaced that hierarchy
+with an explicit prerequisite; no validation gate or requirement was removed,
+no force-close used. Original creation evidence retains the historical ID.
+
+Follow-up must not close on another blocker inventory: require resolved physical
 facts, reviewed exact consumer/state design, focused checks and approved pinned
 candidate build (or justified no-change build). Missing facts keep child open.
 If evidence establishes deeper provider/API/driver changes, split exact children

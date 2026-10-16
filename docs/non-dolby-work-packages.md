@@ -237,13 +237,15 @@ Existing IDs and the generated IDs below are canonical Beads, not proposals.
 
 **B-RADIO refinement (2026-10-16):** [Source/consumer contract](work-packages/B-RADIO.md)
 records unresolved AO_10 rail-versus-enable, shared LPO waveform/lifetime, reset/wake
-and external RTC consumer facts. Child `linux-ugoos-am6b-drd.11.1` owns their
-qualification followed by reviewed shared candidate/build; no speculative driver
-or effect authority. It follows P-ID `drd.15` and B-RADIO parent completion via
-Beads hierarchy. Added direct blockers `drd.40 -> drd.11.1` and
-`drd.42 -> drd.11.1`; existing terminal leaves still directly block `drd.7`.
+and external RTC consumer facts. Follow-up `linux-ugoos-am6b-radio-contract`
+(originally nested as `drd.11.1`) owns qualification then reviewed shared
+candidate/build; no speculative driver or effect authority. It belongs to the
+project epic and explicitly depends on P-ID `drd.15` and B-RADIO `drd.11`.
+Both `drd.40` and `drd.42` directly depend on this follow-up; existing terminal
+leaves still directly block `drd.7`. This avoids open-child closure blocking the
+completed inventory without removing any runtime gate.
 The creation-time snapshot below is unchanged; this paragraph records later edges.
-Inventory closure unlocks investigation only; child cannot close on unresolved facts.
+Inventory closure unlocks investigation only; follow-up cannot close on unresolved facts.
 
 ### B-AUDIO — Resolve one shared audio card and clock topology
 

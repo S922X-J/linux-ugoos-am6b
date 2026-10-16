@@ -6,8 +6,8 @@
 Contract: [packet rules](../non-dolby-work-packages.md),
 [acceptance](../non-dolby-acceptance.md). Inputs: [platform evidence](../platform-evidence.md),
 [B-FACTS](B-FACTS.md), [B-STABLE](B-STABLE.md), [P-ID](P-ID.md).
-Only `bd show drd.15`, `bd show drd.16` and their referenced artifacts were
-recovered; no earlier transcript or other Bead details were read.
+Initial recovery used `drd.15`, `drd.16` and referenced artifacts. Continuation
+recovered `drd.16` and its referenced artifacts only; no earlier transcript.
 Private evidence: `.pi/runs/linux-ugoos-am6b-drd.16/P-MEM/`.
 
 ## Decision and exact stack
@@ -30,7 +30,10 @@ installed firmware's requirements and reference MemTotal are not yet explained.
 | K22 / D22 | Kernel `968a93c28223f72ff94e706eabb0277292bac878`; common_drivers `4dbe1c27ae176fde4c1cbef7506618fd7f62b976`; recipe inputs, not reproduced running kernel |
 | Reference stored / live DT | P-ID matched stored b4g entry `4a3e643d1c911af25299f9cf85ecc3d1a15c946730832b2500b008dbb0f27533`; live FDT `ab0b6116ea385f5f5a866f89e698b71d38f4a522aca371b3e9621563008856bb` |
 
-Exact source hashes are in private `source-manifest.json`. Source inspection
+Initial source hashes are in private `source-manifest.json`; continuation's
+45 K22/D22/C22 blobs, immutable URLs and Git blob identities are in
+`allocator/manifest.json`. K22's truncated recursive root response was rejected;
+complete subtrees were checked against its pinned root. Source inspection
 uses the clean S checkout; candidate assertions use P-ID's reconstructed
 `closeout/candidate-source/`, not an assumed patched `linux/` checkout.
 
@@ -62,8 +65,11 @@ All intervals below are half-open. Linux `/proc/meminfo` labels KiB as `kB`.
 `linux,usable-memory` first and falls back to `reg` only when absent.** It does
 not intersect the two properties. Thus copying the reference node into S would
 not make the smaller `reg` size its limit. Neither value is a proven physical
-DRAM capacity or a safe mainline target. This source result must not be silently
-attributed to the unreviewed K22 scanner or the running binary.
+DRAM capacity or a safe mainline target. Continuation independently verified
+**the same precedence in K22** (`drivers/of/fdt.c:1110–1153`). It establishes
+recipe-source behavior, not running-binary identity. ARM64 `mem=`, chosen
+`linux,usable-memory-range`, alignment and address limits can subsequently
+restrict the extent; retained observations do not resolve those inputs.
 
 P-ID's stored/live comparison narrows observed transformations: `reg` was added,
 secmon size/allocation window changed from 3 to 4 MiB, two FDT reserve-map
@@ -83,8 +89,9 @@ rejects `no-map` for CMA; a `cma=` argument can override the DT default.
 pool sizes and subtracting them from a DT RAM size is **not** MemTotal accounting.
 Resolved allocations, boot-time exclusions and later frees are needed.
 
-No retained kernel boot allocation log or complete allocator/consumer trace
-explains either residual above. In particular, 9,504 KiB is arithmetic, not an
+No retained kernel boot allocation log explains either residual above. The
+continuation trace below resolves allocator mechanisms, not their executed
+addresses, failures or frees. In particular, 9,504 KiB is arithmetic, not an
 identified kernel overhead, and 128 MiB is not an identified secure carveout.
 
 ## Candidate fixed ranges and CMA
@@ -123,29 +130,100 @@ use source values explicitly labelled below, not those strings as numbers.
 
 | Node under `/reserved-memory` | Description / source consumer evidence | Open accounting boundary |
 | --- | --- | --- |
-| `linux,dmc_monitor` | Fixed `[0,0x80000)`; common `dmc_monitor` references `dmc_reserved` | Driver initialization, release and firmware necessity |
-| `linux,defendkey` | Fixed `[0x04e00000,0x04f00000)`; common `defendkey` references it | Secure-service lifetime/requirement; never inspect contents |
-| `linux,iotrace` | Fixed `[0x04f00000,0x05000000)`; own `amlogic, iotrace` compatible and trace-size properties | Reservation callback/consumer lifetime not traced |
-| `linux,secmon` | Live 4 MiB no-map window at `0x05000000`; common `secmon` references it | AM6 source/stored entry requests 3 MiB; installed firmware contract unresolved |
-| `ramoops@0x07400000` | Fixed `[0x07400000,0x07500000)`; self-described ramoops consumer | Whether actually reserved/bound and needed across handover |
-| `linux,meson-fb` | Reusable 8 MiB in `[0x3e800000,0x3f000000)`; common `meson_fb` references `logo_reserved` | Consumer enablement, actual allocation and release |
-| `linux,ion-dev` | Reusable 64 MiB; common `ion_dev` references it; source also says `no-kernel-map` | Vendor flag semantics and actual allocator use; not synonymous with `no-map` |
-| `linux,ion-fb` | Source size zero, reusable; second `ion_dev` reference | Zero request is not evidence that consumer allocates nothing elsewhere |
-| `heap-gfx` | Reusable 88 MiB after `coreelec_common.dtsi` override | No explicit phandle consumer established in recovered DTS; heap registration trace missing |
-| `heap-fb` | Reusable 272 MiB after same override | Heap registration/actual allocation trace missing |
-| `linux,codec_mm_cma` | Reusable 432 MiB after same override; W400 `codec_mm` references it | Shared media allocation policy/actual range and lifetime |
-| `linux,codec_mm_reserved` | Source size zero; second `codec_mm` reference | Vendor callback and fallback allocation policy |
-| `linux,ppmgr` | Source size zero; W400 `ppmgr` references it, no reusable flag | Actual allocation/fallback unknown |
-| `linux,di_cma` | No size/reg in retained declaration; reusable; W400 `deinterlace` and `multi-di` references | Missing size is not zero; vendor DI allocation policy unresolved |
-| `linux,vdin1_cma` | Reusable 20 MiB; W400 `&vdin1` references it | Actual capture consumer and allocation |
-| `linux,galcore` | Reusable 16 MiB after `coreelec_g12b_common.dtsi` override; W400 `galcore` reference | NPU/galcore is not Mali/Panfrost proof; runtime allocation unknown |
-| `linux,isp_cma` | Reusable 84 MiB; W400 `&isp` reference | Generic camera declaration is not board camera capability proof |
-| `linux,adapt_cma` | Source size 4 MiB, reusable; W400 `&adapter` reference | Live size was misdecoded; actual allocation and board applicability unresolved |
+| `linux,dmc_monitor` | Fixed `[0,0x80000)`; D22 `dmc_monitor.c:813–851` looks up phandle and programs monitoring bounds | `dmc_clear_reserved_memory()` resets monitor state, not a RAM free; actual binding/firmware necessity unresolved |
+| `linux,defendkey` | Fixed `[0x04e00000,0x04f00000)`; D22 `defendkey.c:370–394` looks up descriptor and checks requested size | Generic reservation does not depend on driver binding; secure-service lifetime/requirement unresolved |
+| `linux,iotrace` | Fixed `[0x04f00000,0x05000000)`; D22 `aml_iotrace.c:248–287,1183–1225` finds exact DT path, maps trace buffers only after `ramoops_io_en` gate | Disabled tracing does not itself release generic fixed reservation; actual boot setting unknown |
+| `linux,secmon` | Live 4 MiB no-map window at `0x05000000`; nonreusable `shared-dma-pool` uses generic coherent setup, not CMA; D22 secmon looks up descriptor and gets shared buffers by SMC | AM6 source/stored entry requests 3 MiB; installed firmware contract unresolved; no secure contents inspected |
+| `ramoops@0x07400000` | Fixed `[0x07400000,0x07500000)`; K22 `drivers/of/platform.c:512–542` populates reserved-memory ramoops; `fs/pstore/ram.c` consumes resource | Actual reservation/binding and handover requirement unknown; no persistent-log payload read |
+| `linux,meson-fb` | Reusable 8 MiB in `[0x3e800000,0x3f000000)`; D22 `osd_fb.c:5755–5805` attaches CMA and requests logo pages; `mem_free_work()` releases them | Requested logo size, binding, actual allocation/release unknown; CMA release is not removal of whole pool |
+| `linux,ion-dev` | Reusable 64 MiB; D22 ION scans CMA names, allocates through `ion_cma_ops`; `no-kernel-map` is not generic `no-map` | Runtime registration/buffer use unknown; inspected ION code maps/zeroes allocated pages |
+| `linux,ion-fb` | Source size zero, reusable; K22 CMA setup rejects zero before adding area; coherent setup rejects reusable | No heap from unchanged zero-size declaration through this path; other heaps remain usable |
+| `heap-gfx` | Reusable 88 MiB after override; D22 `amlogic_heap_cma.c:663–710` discovers CMA by name and registers DMA heap without phandle | Actual setup/registration/allocation unknown; scan ignores heap-add error |
+| `heap-fb` | Reusable 272 MiB after override; same name-scan registration and CMA allocation/release path | Capacity is not startup allocation or MemTotal deduction |
+| `linux,codec_mm_cma` | Reusable 432 MiB after override; codec_mm attaches CMA; ION also exposes codec allocator through name scan | Manager can allocate from CMA, system pages and subpools; actual paths/base/use unresolved |
+| `linux,codec_mm_reserved` | Source size zero; codec_mm installs ops explicitly at probe and copies descriptor; creates carveout gen_pool only for positive size | Zero carveout does not disable separate CMA/system allocation paths |
+| `linux,ppmgr` | Zero-size nonreusable shared pool can reach coherent setup, but device attachment rejects zero; vendor `amlogic, idev-mem` callback does not match declaration | PPMGR contains codec_mm fallback, but probe returns attachment error; source does not prove successful fallback/binding |
+| `linux,di_cma` | Neither size nor reg: K22 scanner never saves this region. W400 DI `flag_cma=4`; D22 DI paths use codec_mm and can select 40 MiB planning size | Planning size is not dedicated reservation or measured use; actual DI selection/allocations unresolved |
+| `linux,vdin1_cma` | Reusable 20 MiB; D22 `vdin_drv.c:6359–6373` attaches reservation; `vdin_canvas.c` supports device-CMA and codec_mm allocation/release paths | Actual capture configuration/allocation unknown; generic source not board capture proof |
+| `linux,galcore` | Reusable 16 MiB after override; generic CMA initialization independent of consumer binding | No galcore implementation in complete D22 tree; external consumer/use unresolved, not Mali/Panfrost proof |
+| `linux,isp_cma` | Reusable 84 MiB; generic CMA initialization independent of consumer binding | ISP body not located in complete D22 path inventory; external source/use unresolved, not board camera proof |
+| `linux,adapt_cma` | Source size 4 MiB, reusable; generic CMA initialization independent of consumer binding | Adapter body not located in complete D22 path inventory; live size was misdecoded; external consumer/use unresolved |
 
 These names do not authorize importing vendor pools or their private APIs.
 M-GPU, M-DECODE, M-DI and M-ENC retain their own buffer/API/capability obligations;
 no speculative camera/NPU capability or new driver is inferred from generic DTS.
 Fixed addresses and dynamic allocation windows are descriptions, not memory reads.
+
+## Continuation: allocator paths now resolved
+
+All source coordinates below refer to the pinned **recipe inputs**, not a
+reproduced R22 executable. C22 `projects/Amlogic-ce/packages/linux/package.mk`
+copies D22 into K22; its inspected preparation hooks do not apply D22's
+`auto_patch/` directory. Patch-file presence is not evidence of application.
+The retained config requests 4 KiB pages, CMA, vendor CMA, 12 CMA slots,
+coherent reserved pools, built-in media/ION/vendor DMA heaps and an 8 MiB
+fallback default CMA. It is not the recovered running config.
+
+### Reservation, registration and allocation are separate
+
+- K22 `drivers/of/fdt.c:512–550,602–607` saves a dynamic node only when
+  `reg` is absent **and `size` exists**. Missing size/reg DI therefore has no
+  generic reservation descriptor. A present zero size instead reaches dynamic
+  allocation. `mm/memblock.c` can return a nonzero address for a zero-byte
+  request without reserving bytes; zero is not uniformly skipped by OF.
+- `drivers/of/of_reserved_mem.c:178–206,264–313` tries matching callbacks until
+  one succeeds. A failed callback does not necessarily remove the reservation:
+  `-ENOENT` preserves it; other final errors clear NOMAP or free the ordinary
+  reservation. Overlap checks log rather than reject; a saved descriptor is
+  not proof of successful reservation or attachment.
+- `kernel/dma/contiguous.c:402–447` requires reusable and rejects no-map;
+  `mm/cma.c:198–236` rejects zero size. The other `shared-dma-pool` callback,
+  `kernel/dma/coherent.c:364–403`, rejects reusable but accepts nonreusable
+  ARM64 regions. Thus secmon's no-map pool is **not CMA**, and the zero-size
+  PPMGR declaration must not be analyzed using its nonmatching vendor callback.
+  Coherent device attachment subsequently rejects zero size (`:38–47,337–349`).
+- D22 `drivers/media/media_main.c:37,70–74` invokes codec_mm, ION and vendor
+  heap initializers, with config guards in `media_main.h` and Makefiles.
+  `common/dma-buf-heaps/amlogic_heap_cma.c` scans `heap-gfx`/`heap-fb` names;
+  `common/ion_dev/dev_ion.c` scans `codec_mm_cma`/`ion-dev`/`ion-fb` names.
+  Registration is bookkeeping, not allocation of every page in each pool.
+  Buffer callbacks call CMA or codec_mm, with corresponding release paths.
+- `common/codec_mm/codec_mm.c:4227–4266,4316–4381,4471–4495` manually installs
+  reserved-carveout ops as well as attaching CMA. Its positive-size gen_pool
+  guard (`:3242–3272`) leaves zero carveout unused while other allocation
+  classes remain. DI mode 4 reaches codec_mm with CMA-first policy, not an
+  invented missing-size DI pool (`deinterlace/deinterlace.c:2040–2137,8722–8764`;
+  `di_multi/di_sys.c:180–270,431–477`).
+
+### Why CMA cannot explain the residual by subtraction
+
+K22 `mm/cma.c:115–184` activates reserved CMA pageblocks.
+`mm/page_alloc.c:2393–2420` clears their reserved state, frees them into buddy
+and calls `adjust_managed_page_count()`, which updates `totalram_pages()`
+(`:8643–8651`). Activation failure also returns pages through
+`free_reserved_page()` (`include/linux/mm.h:2498–2503`). Later buffer allocation
+changes free/used pages, not automatically MemTotal.
+
+The nine positive reusable pool requests in the ledger total **988 MiB** before
+any separate default pool. This is a source-request sum, **not measured CmaTotal,
+not allocated bytes, and not 988 MiB to subtract from RAM**. Global `cma=` can
+override the default, not every named pool. Reservation/activation failures and
+runtime config can change what exists.
+
+`arch/arm64/mm/init.c` and `mm/memblock.c` establish the managed-page map after
+kernel/initrd/early reservations, NOMAP exclusions and later frees.
+`mm/page_alloc.c:6282–6292` sets `si_meminfo.totalram` from `totalram_pages()`
+then calls Android's `si_meminfo` hook; any active hook must also be accounted
+for. No registration for that hook was found in the three inspected D22
+`memory_ext/{memory.c,mem_debug.c,aml_cma.c}` files; this is not a whole-stack
+absence proof. `fs/proc/meminfo.c` prints the resulting count in KiB.
+
+Retained platform evidence contains MemTotal, not a boot allocation log or
+CmaTotal. P-ID's sanitized DT comparison redacts chosen values and records only
+reserve-map addresses/sizes; it cannot settle initrd lifetime or effective
+`mem=`/`cma=`. No full raw bootargs/DT are reconstructed. Next evidence must
+resolve these inputs before assigning the **140,576 KiB** residual to kernel,
+metadata, secure regions or other exclusions.
 
 ## Rights, safety and remaining work
 
@@ -157,13 +235,15 @@ raw bootargs, calibration and secure contents stay private.
 
 Before completing this offline package:
 
-1. Trace exact K22 memory scanner, ARM64 reservations, CMA/heap callbacks and
-   D22 consumers, including zero/missing-size and non-phandle registrations.
-   Verify immutable source bytes and distinguish recipe inputs from execution.
-2. Obtain existing sanitized boot allocation evidence or separately approve
-   bounded collection of cached metadata. Explain effective RAM extent,
-   resolved fixed/dynamic reservations, CMA totals, kernel/metadata exclusions
-   and frees against MemTotal. Do not infer physical capacity from product name.
+1. Use the verified K22/D22 paths above to interpret actual allocation evidence.
+   Resolve remaining external galcore/ISP/adapter consumer sources if those
+   consumers are present; generic pool setup alone does not establish use.
+   Distinguish exact running config/hooks and builder transformations from recipes.
+2. Separately approve bounded cached-metadata collection: memory-only boot-log
+   records, meminfo/CMA totals, resource-map labels/ranges, selected config and
+   memory command-line overrides. Retained artifacts do not contain enough data.
+   Explain effective RAM extent, successful reservations/activation, metadata
+   exclusions and later frees against MemTotal; no physical-memory reads.
 3. Coordinate P-LOADER `drd.77` to establish required secure ranges and handover
    fixups. Then choose a reviewed no-change or smallest board-specific change,
    with focused overlap/accounting checks and applicable build evidence.
@@ -197,8 +277,8 @@ python3 -B .pi/runs/linux-ugoos-am6b-drd.16/P-MEM/check-memory.py
 python3 -B .pi/runs/linux-ugoos-am6b-drd.16/P-MEM/check-negative.py
 ```
 
-Fresh results: candidate assertions pass; 14 S source files and seven D22 blobs
-verify; RAM arithmetic and secure-range intersection checks pass. Ten synthetic
+Initial checkpoint results: candidate assertions pass; 14 S source files and
+seven D22 blobs verify; RAM arithmetic and secure-range intersection checks pass. Ten synthetic
 DTBs independently alter MPIDR, PSCI method, BL31 size, BL32 no-map, CMA no-map,
 add an unexpected pool, or disable BL31, BL32, CMA or a CPU. The prior test accepts
 each defect; the extended test rejects each. Original DTB remains hash-identical.
@@ -207,6 +287,25 @@ regression reproduced that omission before repair. Private logs/manifests record
 commands, expectations and outcomes. New test bytes are not retroactively part
 of P-ID's historical build inputs.
 
+Continuation check:
+
+```sh
+python3 -B .pi/runs/linux-ugoos-am6b-drd.16/P-MEM/allocator/check-allocator.py
+```
+
+This verifies 45 fetched source blobs against pinned tree identities and SHA-256,
+checks source anchors and arithmetic, and tests the blob-integrity predicate
+against a known blob and a changed byte. It is not a compiled allocator test.
+Two read-only peer traces supplied leads; parent source inspection additionally
+resolved coherent-pool callback precedence, initialization glue and DI fallback.
+Private `allocator/README.md` records evidence limits and collection failures.
+No kernel or tracked test code changed in this continuation. Private proposed
+`allocator/collect-memory.py` has synthetic privacy checks and reviewed fixes
+for CMA-failure/free-kind attribution; it has **not run on the board**. Its exact
+scope, target hashes, limits and stop conditions are in `allocator/README.md`;
+new approval is required before execution.
+
 Skipped effects: no board access, memory test, firmware acquisition/load, VM
-startup, new build/schema, kernel edit, deployment or push. Exact accounting and
-firmware qualification—not absence of a new driver—remain the completion limit.
+startup, new build/schema, kernel edit, deployment or push. Public pinned source
+fetches occurred. Exact accounting and firmware qualification—not absence of a
+new driver—remain the completion limit.

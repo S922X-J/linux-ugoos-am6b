@@ -257,6 +257,18 @@ Inventory closure unlocks investigation only; follow-up cannot close on unresolv
 
 **Checks/acceptance:** Source/binding-valid route/clock/pin/supply allocation with every supported rate/concurrency combination and evidence limit; define reproducible sample/channel/clock/AV-sync and safe gain/mute procedures before effects. If topology unknown, downstream integrations remain blocked. No acceptance from source-only graph.
 
+**B-AUDIO refinement (2026-10-16):** [Shared-card contract](work-packages/B-AUDIO.md)
+records unresolved ES8388 supplies/routes/rates, DIN1 capture, optical A_11 versus
+inherited H_4/detect, external mute and shared clock ownership. Follow-up
+`linux-ugoos-am6b-audio-contract` belongs to the project epic, explicitly depends
+on this inventory `drd.12` and P-ID `drd.15`, and directly blocks all four audio
+runtime leaves `drd.44/.72/.74/.76`. Those existing leaves still directly block
+`drd.7`; no terminal leaf or radio-priority edge added. Inventory closure unlocks
+investigation only. Follow-up requires resolved physical facts and reviewed
+single-card candidate/build evidence, not another unresolved inventory. Existing
+A-HBR retains its transport work; deeper clock/mute/jack gaps require exact
+implementation/build tasks before coding. Creation-time snapshot below is unchanged.
+
 ### B-MAINT — Establish security maintenance and first release audit
 
 **Bead:** `linux-ugoos-am6b-drd.13` · **Phase:** offline

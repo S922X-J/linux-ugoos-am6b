@@ -5,7 +5,35 @@
 **Design:** [partial P-ID evidence](../../docs/work-packages/P-ID.md)
 **Date:** 2026-10-16 · **Branch:** `main`
 
-## Goal and authorization state
+## Execution amendment — explicit read-only permission
+
+After this draft, user said: “ok. yes you can look at the machine whenever you
+need as long as it is read-only”. Project `.host-target` supplies target; it was
+overlooked during drafting, not missing. Existing SSH identity and trusted host
+key were resolved locally, and root SSH authenticated successfully. No further
+request for host details is needed. Private `connection.json` under the P-ID run
+directory binds target/account/key metadata without publishing address/secrets.
+
+Approval records `linux-ugoos-am6b-o3f`, `linux-ugoos-am6b-jm2` and
+`linux-ugoos-am6b-t7r` bind that human permission to successive bounded read
+scopes. Five passive SSH sessions ran: preflight, release-field clarification,
+boot hashes/metadata, CRC-checked script/static flags and cached version-format
+check. The latter two separately superseded the draft's binary-script and
+cmdline-read exclusions **only for in-memory parsing with no raw export**.
+No boot script was executed, firmware acquired/exported or board configuration
+changed.
+
+No generic collector was needed: guarded, retained one-shot inspection commands
+provided evidence, with local helper/container fixtures and pre-execution safety
+review. The original custom-collector and single-session assumptions below are
+historical proposal text, not unmet prerequisites to those already authorized
+reads. Existing `ocs.4/.5` hardware/boot gates remain unchanged. Latest findings,
+failures and exact evidence refs are in [P-ID](../../docs/work-packages/P-ID.md).
+Whole task remains partial; read-only access is not safe-boot acceptance.
+
+## Original proposal — historical, superseded where noted above
+
+### Goal and authorization state
 
 Narrow the missing installed/selected-DT and loader evidence without changing
 board state deliberately. This is a **proposal, not execution approval**.

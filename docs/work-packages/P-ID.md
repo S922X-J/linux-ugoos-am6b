@@ -25,24 +25,26 @@ resolving board facts. Changing only `model` would not repair those consumers or
 change the root-compatible-derived lookup. Copying vendor DTS would import incompatible bindings and
 unverified electrical assumptions. Neither is a defensible minimal patch.
 
-Tracked output is this report only. Kernel, binding, Makefile, config, build
-script, source pin and firmware remain unchanged. No board connection, probe,
-measurement, firmware acquisition/load, VM startup, service change, boot,
-deployment or publishing. User's instruction to continue authorizes this offline
-work; historical board/build permissions are not reused.
+Tracked outputs are this report and the
+[passive collection proposal](../../.pi/plans/2026-10-16-p-id-passive-collection-plan.md).
+Kernel, binding, Makefile, config, build script, source pin and firmware remain
+unchanged. Initial offline phase made no board connection. The subsequent
+read-only pass below uses the user's new explicit permission, not historical
+permissions. No probe, measurement, firmware acquisition/load, VM startup,
+service change, reboot, boot, deployment or publishing occurred.
 
 ## Identity and source-to-artifact ledger
 
 | Layer | Exact evidence | Limit / missing link |
 | --- | --- | --- |
 | Intended fixture | User-designated AM6B+; prior R22 observation reports `UGOOS AM6B`, compatible `amlogic, g12b` (space preserved), DT ID `g12b_AM6b_b4g` | No PCB revision/markings, board-population correspondence or physical RAM/SoC identification recovered; software strings are not physical proof |
-| Installed reference | CoreELEC 22.0-Piers_rc1 / Amlogic-no; Linux 5.15.196; advertised C22 `75626f5a6e955cdee0aa1a4c97b0d8660e1ea1af` | Observed previously, not re-observed here; no running config recovered |
+| Installed reference | CoreELEC 22.0-Piers_rc1; Linux 5.15.196 / aarch64; advertised C22 `75626f5a6e955cdee0aa1a4c97b0d8660e1ea1af` | Identity freshly matched below; Amlogic-no device classification remains prior evidence; no running config recovered |
 | Reference source | K22 `968a93c28223f72ff94e706eabb0277292bac878`; D22 `4dbe1c27ae176fde4c1cbef7506618fd7f62b976` | Recipe/source correspondence, not reproduced installed binaries |
 | Installed image | `/flash/kernel.img`, SHA-256 `e22e42506a92fcae1a185f1a26bcb58b3f3b33812f7630777c0e6387b358c7ec` | Stored-file identity, not proof loader selected these bytes |
 | Installed rootfs | `/flash/SYSTEM`, SHA-256 `6cc8c66a516361a87f6244c850337844acb55895b4d8fe932b72ea8681419e94` | No selected mainline rootfs or startup/module policy |
 | Installed DT | `/flash/dtb.img`, SHA-256 `abf2a8d01439d71e5147537cba36286f7ebd259ffe818a5c95374fd57cce19c4` | Exact bytes not retained; no proof selected by loader |
 | Observed live FDT | `/sys/firmware/fdt`, SHA-256 `ab0b6116ea385f5f5a866f89e698b71d38f4a522aca371b3e9621563008856bb` | Hash differs from installed DT; cause unknown. No raw FDT retained because it may contain unit identifiers |
-| Loader / secure firmware | Not identified in recovered evidence | Need attributable version/build and selected image/DT path, transformations, memory/secure fixups and nonpersistent handover procedure; no bootloader/firmware payload acquisition implied |
+| Loader / secure firmware | Still not identified; cached `androidboot.bootloader` is present but not a validated version; two named chosen-version properties absent | Need attributable version/build and selected image/DT path, transformations, memory/secure fixups and nonpersistent handover procedure; no bootloader/firmware payload acquisition implied |
 | Selected stable S | v7.2.11, `a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea`; tree `f485a526dbd9650749eb6c88b10d725cca615da2`; empty patch stack | B-STABLE selected latest stable at its package start; this packet does not refresh source |
 | S config / toolchain | ARM64 defconfig SHA-256 `c9e63778ea1f8127fe671c20ebafe5de8f1c321ba67987c3cb1b0c23e0b7a340`; GCC 16.2.0, binutils 2.46, dtschema 2026.9; exact pinned Nix inputs in B-STABLE | Not a boot-approved AM6B config/rootfs |
 | S Image | SHA-256 `1cd9d4fa25952974d32e3c3ee772796d7655cf8a2d84ab5ae7ff60c1580ab7ea` from B-STABLE | Reused build record; not booted or rehashed here |
@@ -53,6 +55,59 @@ Neither identical model strings nor unequal DT hashes establish where a loader
 obtained its DT. Source, installed, selected and post-fixup identities must remain
 separate. Keep unique unit IDs, bootargs containing secrets, MACs, calibration
 and raw DT private; sanitized reports should retain provenance and hashes only.
+
+## Authorized read-only observation — 2026-10-16
+
+User explicitly permits looking at the machine whenever needed **provided it is
+read-only**. Target is project-root `.host-target`; asking user to supply its
+location again was unnecessary. Existing SSH key and trusted host key worked
+with root account, strict host verification, batch authentication and forwarding
+disabled. Private `connection.json` binds endpoint/account/key metadata; no
+addresses or credentials belong in this report. Approval records `o3f`, `jm2`
+and `t7r` bound the successive read scopes to that explicit permission; none
+permits boot, probes or configuration/storage writes.
+
+Five bounded SSH sessions, no automatic retries:
+
+1. Identity preflight stopped before artifact reads: checker wrongly compared
+   full release label to `VERSION_ID`. Build/kernel/architecture/root DT and
+   read-only `/flash` already matched. Failure was retained, not called drift.
+2. Version-fields-only read established `VERSION=22.0-Piers_rc1` and
+   `VERSION_ID=22.0`. Corrected comparison; no target/install change found.
+3. Rechecked identity and read-only mount, then hashed installed kernel and both
+   DTs. All three hashes equal the ledger above: kernel 24,379,392 bytes, stored
+   DT 76,552 bytes, live FDT 77,952 bytes. This pass read 24,535,961 bytes total.
+   `/flash/SYSTEM` was stat-only (388,239,360 bytes), not rehashed.
+4. Read existing `aml_autoscript` **as data only**, under a separate bounded
+   read scope, and inspected allowlisted cached bootloader hints. No boot script
+   or bootloader command was executed. Full cmdline/script/DT bytes were never
+   returned or retained locally.
+5. A narrower version-format check confirmed the `androidboot.bootloader` hint
+   has six characters and one component; it matches neither initial nor broader
+   dotted-numeric version formats. Its opaque value was not exported. Presence
+   of this hint does not identify executed loader code; do not keep broadening
+   parsers until an arbitrary value appears to be a version.
+
+Fresh negative findings: `/flash/boot.ini`, `uEnv.ini`, `uEnv.txt`,
+`extlinux/extlinux.conf`, the `extlinux` directory and `s905_autoscript` absent.
+Chosen `u-boot,version` and `bootloader-version` properties absent. These are
+bounded path checks, not proof no boot configuration/version exists elsewhere.
+
+`/flash/aml_autoscript` is a 1,382-byte uncompressed legacy script container,
+SHA-256 `8d3f0bbf30a073d4d1b03aa1581065ab1cd62829df9b5a90ce537536ee9146b6`.
+Header/data CRC and single-script length checks passed. Static token scan finds
+`saveenv`, `setenv`, `defenv`, `reboot`, `store`, `fatload`, `autoscr`, `source`,
+`run`, `bootcmd`; it does not find literal `kernel.img` or `dtb.img`. Tokens may
+occur in comments or stored command strings: this does not prove past execution,
+control flow, actual storage writes or selected image/DT. It **cannot establish
+a nonpersistent bootstrap**; source/control-flow and loader-environment evidence
+remain necessary. Neither execute it nor substitute `fw_printenv`/raw storage
+access under this metadata pass.
+
+Ordinary SSH audit records, process/CPU work and read/cache activity are effects;
+this was not zero-impact. No intended device/configuration writes, interface
+probes, firmware loads, service changes or reboot. Software strings/hashes still
+do not resolve PCB population, wiring, secure requirements or physical safety.
 
 ## Source findings and naming decision
 
@@ -185,11 +240,24 @@ valid report links and explicit incomplete disposition.
 Actual focused check: **PASS** for the assertions above; output retained in
 `identity-check.txt`. Private `source-manifest.json` records commit/blob/SHA-256
 identities; `inputs.sha256` records exact local inputs. No executable
-driver/firmware test is represented by the static assertions. Independent
+driver/firmware test is represented by the static assertions. Initial offline
 read-only boundary review returned no findings (`review.json`; delegated result
 `runtime:delegated-results/417063e8-872d-43e0-a52f-aee55fab03b9/child-0.json`).
 Project environment/diff checks are retained in `final-checks.txt` before commit.
 This validates the partial report, not the missing implementation or hardware.
+
+Read-only pass evidence: `live-preflight.json`, `version-fields.json`,
+`live-boot-metadata.json`, `live-loader-metadata.json`, `live-loader-version.json`.
+`inspect-boot.py` and `inspect-loader.py` retain artifact/script inspection code;
+`collection-commands.md` records SSH options, bounds and other exact reads.
+Local `check-inspection.py` covers bounded reads, cumulative limit, leaf/parent
+symlinks and nonregular rejection, not a full synthetic end-to-end collector.
+`test-loader-inspection.py` failed before its implementation existed, then passed
+valid/invalid container size/type/CRC and version-hint redaction fixtures.
+Pre-execution safety review of `inspect-boot.py` found no blockers (private ref
+`runtime:delegated-results/42bb8032-5a3e-4e6e-9ea0-34ec904d8f35/child-0.json`).
+New pass verification is retained separately in `read-only-final-checks.txt`;
+no new kernel build/schema result or original runtime acceptance is claimed.
 
 Not verified: PCB/SoC/RAM population, loader/version/selected bytes/fixups,
 physical electrical facts, firmware rights/compatibility, new candidate build,

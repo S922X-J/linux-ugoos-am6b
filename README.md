@@ -10,6 +10,10 @@ inspection and reproducible baseline builds. **No supported AM6B+ kernel or boot
 Read [source pins, lineage and setup](docs/linux-sources.md) before initializing
 `linux/`. Full upstream and relevant CoreELEC vendor-derived history are kept
 under separate refs. Gitlinks alone do not reproduce those extra refs/remotes.
+An explicit [patch series against pinned S](docs/linux-sources.md#downstream-patch-series)
+adds an independently named AM6B+ source candidate without changing the gitlink.
+[P-ID](docs/work-packages/P-ID.md) records matching DTB builds and schema checks;
+RAM/loader and passive-cooling gates still prohibit boot.
 
 **On case-insensitive macOS volumes, do not clone recursively or run ordinary
 `git submodule update --init`.** Linux has case-colliding filenames. Follow the
@@ -37,8 +41,8 @@ Default shell supports x86_64/aarch64 Linux and Apple Silicon macOS; it remains
 inspection-only. Linux-only `nix develop .#kernel` adds pinned build tools.
 [Current stable build evidence](docs/work-packages/B-STABLE.md) describes the
 approved case-sensitive ARM64 VM; [historical U evidence](docs/baseline-build.md)
-retains the original v7.2 experiment. Bootloader and board configuration remain
-unselected; build tooling does not establish board support.
+retains the original v7.2 experiment. Bootloader and boot-approved board
+configuration remain unselected; build tooling does not establish board support.
 
 Optional tracked shell snippets belong in `.envrc.d/`; private snippets belong
 in ignored `.envrc.local.d/`. Both execute shell code: review before loading.

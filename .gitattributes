@@ -1,0 +1,2 @@
+# Unified diff context has space-only lines; validate added code with git apply.
+patches/linux/*.patch whitespace=-blank-at-eol

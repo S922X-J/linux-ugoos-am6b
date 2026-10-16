@@ -15,7 +15,9 @@ expect_failure() {
 }
 expect_failure 'usage:'
 mkdir "$work/existing"
+printf 'retain existing output\n' > "$work/existing/sentinel"
 expect_failure 'output already exists' "$root/linux" "$work/existing"
+test "$(< "$work/existing/sentinel")" = 'retain existing output'
 git init -q "$work/source"
 git -C "$work/source" -c user.name=Test -c user.email=test@example.invalid commit -q --allow-empty -m fixture
 expect_failure 'source pin mismatch' "$work/source" "$work/new-output"
@@ -23,5 +25,9 @@ expect_failure 'output must be outside source' "$work/source" "$work/source/buil
 test ! -e "$work/source/build"
 ln -s "$work/source" "$work/source-link"
 expect_failure 'output must be outside source' "$work/source-link" "$work/source/build"
+expect_failure 'output must be outside source' "$work/source" "$work/source-link/build"
+test ! -e "$work/source/build"
 test ! -e "$work/new-output"
-printf 'PASS: usage, overwrite, source-pin and nested-output guards; evidence %s\n' "$work"
+# Pin is deliberate: the historical U baseline must not silently remain selected.
+grep -Fx 'pin=a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea' "$script"
+printf 'PASS: stable pin, usage, output preservation and nested-output guards; evidence %s\n' "$work"

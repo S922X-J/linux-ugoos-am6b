@@ -2,8 +2,8 @@
 
 Goal: bring board-specific vendor features to a modern Linux kernel, starting
 with Ugoos AM6B+ and later related boards. Parent repository contains project
-tooling and provenance; `linux/` pins unmodified upstream Linux `v7.2` for
-inspection. **No supported AM6B+ kernel or bootable image yet.**
+tooling and provenance; `linux/` pins unmodified stable Linux `v7.2.11` for
+inspection and reproducible baseline builds. **No supported AM6B+ kernel or bootable image yet.**
 
 ## Kernel sources
 
@@ -35,8 +35,9 @@ nix develop
 `flake.lock` pins the host inspection environment (Git and ripgrep).
 Default shell supports x86_64/aarch64 Linux and Apple Silicon macOS; it remains
 inspection-only. Linux-only `nix develop .#kernel` adds pinned build tools.
-[Baseline build instructions and evidence](docs/baseline-build.md) describe the
-approved case-sensitive ARM64 VM. Bootloader and board configuration remain
+[Current stable build evidence](docs/work-packages/B-STABLE.md) describes the
+approved case-sensitive ARM64 VM; [historical U evidence](docs/baseline-build.md)
+retains the original v7.2 experiment. Bootloader and board configuration remain
 unselected; build tooling does not establish board support.
 
 Optional tracked shell snippets belong in `.envrc.d/`; private snippets belong
@@ -54,19 +55,21 @@ Beads and Pi tooling are host prerequisites, not Nix shell dependencies.
 [AM6B+ feature inventory and provenance gaps](docs/feature-matrix.md) compares
 pinned upstream, vendor and CoreELEC package evidence; inventory alone does not
 establish build or hardware support. [Approved milestone contract](.pi/plans/2026-10-15-porting-milestones-design-plan.md)
-selects an unmodified v7.2 build first, targeted ports and a conditional RTC
-pilot; media/Dolby remain eventual goals pending feasibility. Unmodified ARM64
-Image, DTB and modules now build with matching repeat-build hashes and recorded
-DT-schema checks; see [build evidence](docs/baseline-build.md).
+selected an unmodified v7.2 build first, targeted ports and a conditional RTC
+pilot. The later [reviewed acceptance](docs/non-dolby-acceptance.md) requires
+comprehensive supported non-Dolby parity and latest stable; Dolby is excluded.
+Stable v7.2.11 Image, DTB and 1,655 modules now build twice from clean outputs
+with matching hashes and recorded DT-schema checks; see
+[build evidence](docs/work-packages/B-STABLE.md).
 [Mainline-first audit](docs/mainline-audit.md) identifies existing upstream drivers,
 board-integration gaps and a bounded current-upstream comparison. Read-only SSH
 now supplies vendor-runtime identity and RTC bus/pin evidence; no mainline boot
 has occurred. UART, measurements, backups and tested recovery remain unavailable
-or unverified, so hardware preparation stays blocked. Current work is
-[CoreELEC 22 / kernel 5.15.196 evidence refresh](docs/delivered-software-22.md), including
+or unverified, so hardware preparation stays blocked.
+[CoreELEC 22 / kernel 5.15.196 evidence](docs/delivered-software-22.md) includes
 artifact hashes and selected firmware logs; older 4.9 evidence is historical.
-Recovery is not a prerequisite for
-this collection. Do not flash hardware from this checkout.
+Current [work packages](docs/non-dolby-work-packages.md) separate offline work
+from gated runtime validation. Do not flash hardware from this checkout.
 
 [Non-Dolby completion plan](.pi/plans/2026-10-15-non-dolby-completion-plan.md)
 is encoded in roadmap epic `linux-ugoos-am6b-drd`: three read-only evidence

@@ -1,21 +1,34 @@
 # Linux sources and lineage
 
-Bead: `linux-ugoos-am6b-6q7`. Sources checked 2026-10-14.
+Initial lineage: `linux-ugoos-am6b-6q7` (2026-10-14).
+Stable refresh: `linux-ugoos-am6b-drd.9` (2026-10-16), approval `linux-ugoos-am6b-cpl`.
 
-`linux/` pins an unmodified upstream release for inspection, not a supported
-AM6B+ kernel or a final porting/build baseline. Parent repository owns tooling
-and research; kernel code and its original license notices remain in the
-submodule. No downstream hosting repository or porting branch is selected.
+`linux/` pins unmodified official stable Linux. It is not a supported AM6B+
+kernel or a boot-approved candidate. Parent repository owns tooling and research;
+kernel code and original license notices remain in the submodule. No downstream
+hosting repository or porting branch is selected. Current build evidence and
+limitations belong in [B-STABLE](work-packages/B-STABLE.md).
 
 ## Sources and immutable pins
 
 | Role | Repository | Ref | Commit |
 | --- | --- | --- | --- |
-| Upstream / gitlink | `https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git` | `v7.2` | `8d3ae59288f1e7d58d76558a6ee96d533bc5019f` |
+| Stable / current gitlink | `https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git` | `v7.2.11` | `a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea` |
+| Historical U | `https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git` | `v7.2` | `8d3ae59288f1e7d58d76558a6ee96d533bc5019f` |
 | Vendor-derived comparison | `https://github.com/CoreELEC/linux-amlogic.git` | CoreELEC 21.2 recipe pin, on `amlogic-4.9-20` | `5ad4836e9c34a20ae8b64da126d70c5c0ee3ec3f` |
 | Build metadata (not a submodule) | `https://github.com/CoreELEC/CoreELEC.git` | `21.2-Omega` | `17216dc1e0f47843b8c3bd3d54222384b8daaf5b` |
 
-`v7.2` was the latest final release tag observed on the upstream remote;
+At package start on 2026-10-16, the official [release feed](https://www.kernel.org/releases.json)
+and [homepage](https://www.kernel.org/) identified **7.2.11**, released 2026-10-15,
+as latest stable. Its annotated tag object is
+`8316c24ec1b77dba19ba072ca4fe251b36dc65d3`; the stable remote advertises the
+peeled commit above and `linux-7.2.y` at the same SHA. Torvalds' remote did not
+advertise this tag. Approval cpl selects the official stable URL for `.gitmodules`
+and a local `stable` remote; existing `upstream`/`vendor` refs remain intact.
+HTTPS advertisement and fetched objects were checked, not PGP signer identity.
+No automatic floating or downstream publishing is implied.
+
+Historical finding: `v7.2` was the latest final release tag observed on the upstream remote;
 `v7.3-rc7` was also available. The annotated `v7.2` tag object is
 `237a1c39e8dfd3e1c6f1f023eea37a48ec04cc63`. HTTPS remote advertisement and
 fetched objects were checked; PGP signer identity was **not** verified.
@@ -66,7 +79,9 @@ the pin alone does not reproduce its shipped image.
 ```
 
 The vendor pin's Makefile identifies **4.9.269**. Its reachable history has
-665,011 commits; upstream `v7.2` has 1,465,160. Both have the same four roots:
+665,011 commits; historical `v7.2` has 1,465,160. Stable `v7.2.11` has
+1,470,748 commits, descends from U and retains the same vendor merge base.
+All three have the same four roots:
 
 | Root | Commit subject |
 | --- | --- |
@@ -85,9 +100,9 @@ reconstructed. No grafts, replace refs, synthetic parents or history rewrites.
 ## Reproduce the inspection checkout
 
 **Case-insensitive filesystems cannot hold the full Linux tree.** At this pin,
-13 pairs collide after case-folding. Human-approved
+13 pairs collide after case-folding. The collision set was rechecked on v7.2.11 and is unchanged. Human-approved
 [`linux-inspection.sparse`](linux-inspection.sparse) omits both members of each
-pair: 26 paths, with all objects and history still present. This is an
+pair: 26 paths out of 94,874 tracked files, with all objects and history still present. This is an
 **inspection-only working tree, not a build tree**. Recheck collisions before
 changing revisions, including switching to vendor history. Read omitted or
 vendor files with `git -C linux show <revision>:<path>` instead.
@@ -100,20 +115,28 @@ Budget roughly 6 GiB for this source setup, plus transient fetch space.
 
 ```bash
 set -e
+stable=https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git
 upstream=https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git
 vendor=https://github.com/CoreELEC/linux-amlogic.git
-pin=8d3ae59288f1e7d58d76558a6ee96d533bc5019f
+pin=a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea
 comparison=5ad4836e9c34a20ae8b64da126d70c5c0ee3ec3f
 
 test ! -e linux/.git
-git clone --no-checkout --origin upstream --branch v7.2 "$upstream" linux
-test "$(git -C linux rev-parse 'v7.2^{commit}')" = "$pin"
+git clone --no-checkout --origin stable --single-branch --branch linux-7.2.y \
+  --no-tags "$stable" linux
+git -C linux fetch --no-tags stable refs/tags/v7.2.11:refs/tags/v7.2.11
+test "$(git -C linux rev-parse 'v7.2.11^{commit}')" = "$pin"
 git -C linux config core.sparseCheckout true
 git -C linux config core.sparseCheckoutCone false
 cp docs/linux-inspection.sparse linux/.git/info/sparse-checkout
 git -C linux checkout --detach "$pin"
 git submodule init linux
 git submodule absorbgitdirs linux
+
+git -C linux remote add -t master upstream "$upstream"
+git -C linux config remote.upstream.tagOpt --no-tags
+git -C linux fetch --no-tags upstream \
+  refs/heads/master:refs/remotes/upstream/master refs/tags/v7.2:refs/tags/v7.2
 
 git -C linux remote add -t amlogic-4.9-20 vendor "$vendor"
 git -C linux config remote.vendor.tagOpt --no-tags
@@ -131,7 +154,7 @@ settings. The example creates no local porting branches and does not push.
 
 On a **verified case-sensitive** filesystem, a clean checkout can use
 `git -C linux sparse-checkout disable` to materialize all files. Do not run it
-on this host volume. Build environment selection remains separate work.
+on this host volume. Build environment startup needs its own bounded approval; B-STABLE records this run.
 
 ## Verification
 
@@ -149,13 +172,21 @@ import subprocess
 def git(*args):
     return subprocess.check_output(['git', '-C', 'linux', *args]).decode().strip()
 
-pin = '8d3ae59288f1e7d58d76558a6ee96d533bc5019f'
+pin = 'a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea'
+historical = '8d3ae59288f1e7d58d76558a6ee96d533bc5019f'
 comparison = '5ad4836e9c34a20ae8b64da126d70c5c0ee3ec3f'
-assert git('rev-parse', 'HEAD') == git('rev-parse', 'v7.2^{commit}') == pin
+assert git('rev-parse', 'HEAD') == git('rev-parse', 'v7.2.11^{commit}') == pin
+assert git('rev-parse', 'v7.2.11') == '8316c24ec1b77dba19ba072ca4fe251b36dc65d3'
+assert git('rev-parse', 'v7.2^{commit}') == historical
 entry = subprocess.check_output(['git', 'ls-files', '--stage', 'linux']).decode()
 assert entry.split() == ['160000', pin, '0', 'linux'], entry
 assert git('rev-parse', 'vendor/coreelec-21.2') == comparison
 assert git('rev-parse', '--is-shallow-repository') == 'false'
+assert git('config', '--get', 'remote.stable.url') == (
+    'https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git')
+assert subprocess.check_output([
+    'git', 'config', '-f', '.gitmodules', '--get', 'submodule.linux.url'
+]).decode().strip() == git('config', '--get', 'remote.stable.url')
 assert git('config', '--get', 'remote.upstream.url') == (
     'https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git')
 assert git('config', '--get', 'remote.vendor.url') == (
@@ -168,7 +199,9 @@ for name in ('info/grafts', 'objects/info/alternates', 'shallow'):
 assert git('merge-base', '--all', pin, comparison) == (
     '69973b830859bc6529a7a0468ba0d80ee5117826')
 git('merge-base', '--is-ancestor', comparison, 'vendor/amlogic-4.9-20')
-git('merge-base', '--is-ancestor', pin, 'upstream/master')
+git('merge-base', '--is-ancestor', historical, pin)
+git('merge-base', '--is-ancestor', historical, 'upstream/master')
+git('merge-base', '--is-ancestor', pin, 'stable/linux-7.2.y')
 paths = git('ls-tree', '-rz', '--name-only', pin).split('\0')
 folded = collections.defaultdict(set)
 for path in filter(None, paths):
@@ -199,5 +232,8 @@ historical upstream tag `missingTaggerEntry` warnings, retained unchanged;
 no missing/corrupt objects were reported. Connectivity checks are a faster
 repeat gate, not a replacement for the initial full object check.
 
-No kernel build, boot, device writes, feature-parity tests, source-archive
-checksum check or PGP signature verification was performed.
+Initial lineage work performed no kernel build. Historical U build evidence is
+[baseline-build.md](baseline-build.md); refreshed build status is [B-STABLE](work-packages/B-STABLE.md).
+Neither source inspection nor compilation proves bootability or feature parity.
+No board access, source-archive checksum check or PGP identity verification is
+claimed by this source refresh.

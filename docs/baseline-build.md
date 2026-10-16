@@ -1,4 +1,20 @@
-# Unmodified ARM64 baseline build
+# Historical U: unmodified ARM64 baseline build
+
+This report preserves the original v7.2 (U/B0) experiment unchanged. It is not
+current latest-stable evidence; see [B-STABLE](work-packages/B-STABLE.md).
+The commands below describe the historical environment and require its script,
+not today's `scripts/build-baseline.sh`, which deliberately rejects U. Recover
+the original script from parent commit `50570285e733be029143474c0be9fb780044df08`:
+
+```sh
+# Choose an unused destination; retain the current script and all prior evidence.
+(set -C; git show 50570285e733be029143474c0be9fb780044df08:scripts/build-baseline.sh \
+  > /chosen/new/path/build-baseline-U.sh)
+```
+
+Use that file in the historical Docker copy step below. Use source U, not the
+current gitlink, for historical bundle creation. VM startup and fresh output
+paths still require applicable approval; these old commands grant none.
 
 Work: `linux-ugoos-am6b-ocs.3`. Runtime approval: `linux-ugoos-am6b-55u`.
 [Design and bounds](../.pi/plans/2026-10-15-baseline-build-design-plan.md).

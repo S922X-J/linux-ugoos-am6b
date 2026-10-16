@@ -13,7 +13,7 @@ if [ -e "$out" ]; then
     echo 'output already exists; use a new directory' >&2
     exit 1
 fi
-pin=8d3ae59288f1e7d58d76558a6ee96d533bc5019f
+pin=a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea
 if [ "$(git -C "$src" rev-parse HEAD)" != "$pin" ]; then
     echo 'source pin mismatch' >&2
     exit 1

@@ -174,6 +174,15 @@ Approved maintenance contract:
 feature packages; no background updater, unattended board action or deployment
 is authorized by this policy.
 
+**Subsequent human sequencing decision (2026-10-16):** “this is a wontfix. we
+need to do the work before we do security audits like this.” Close premature
+B-MAINT `drd.13` and its October 23 / November 16 audit successors as wontfix,
+not passed audits. Implement and assemble the candidate first; establish its
+security audit and maintenance schedule at release-candidate stage. These audits
+must not be prerequisites to implementation. Release-stage security requirements
+above remain; neither upstream latest-stable status nor wontfix closure is security
+clearance.
+
 ## Ordering and effect boundaries
 
 1. Resolve safe board/memory/power facts first, including USB GPIO-provider and

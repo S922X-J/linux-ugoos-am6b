@@ -279,17 +279,15 @@ implementation/build tasks before coding. Creation-time snapshot below is unchan
 
 **Checks/acceptance:** First audit has attributable advisory/applicability/mitigation evidence and no known exploitable unmitigated vulnerability on release candidate. Set next review date/owner and recurrence handoff, preserving seven-day trigger independent of monthly schedule. Each update requires pinned build/schema and affected hardware/shared-path validation under applicable effect approval. B-REG and drd.7 recheck freshness, not assume audit stays valid forever.
 
-**B-MAINT review (2026-10-16):** [Partial first audit](work-packages/B-MAINT.md)
-rechecks maintained stable 7.2.11 and three high/critical source fixes but does
-**not** establish complete release-stack identity or advisory coverage.
-`drd.13` remains blocked; no first-audit or release acceptance. Owned follow-through
-`linux-ugoos-am6b-maint-20261023` (Steve Hay; due 2026-10-23T04:58:19Z)
-directly blocks `drd.13`, B-REG `drd.14` and final `drd.7`. Monthly successor
-`linux-ugoos-am6b-maint-20261116` (same owner; due 2026-11-16T04:58:19Z)
-runs independently of first-audit closure and must create its next dated successor.
-Seven-day high/critical awareness trigger and pre-release/EOL rechecks remain
-independent of monthly cadence. No original edge removed or runtime leaf added;
-creation-time snapshot below is unchanged.
+**B-MAINT sequencing revision (2026-10-16):** User directed **wontfix**:
+implementation must precede this release-stack audit. `drd.13` and premature
+successors `linux-ugoos-am6b-maint-20261023` / `linux-ugoos-am6b-maint-20261116`
+close as wontfix, not security passes; their due dates and recurrence are cancelled.
+[Partial evidence and superseding decision](work-packages/B-MAINT.md) remain
+historical. Assemble the candidate first; B-REG/final acceptance retain release-stage
+security requirements and must establish the candidate audit/maintenance schedule
+then. No replacement audit blocks implementation. Historical package instructions
+above and dependency snapshot below do not override this sequencing decision.
 
 ### B-REG — Validate combined stack and cross-subsystem regressions
 
@@ -724,10 +722,13 @@ It audits `docs/non-dolby-acceptance-report.md`, not a new hardware run. Every
 required case has fresh proof at its agreed level or explicit human scope revision.
 Missing equipment, rights, implementation or measurements cannot close that audit.
 
-B-MAINT is a finite first audit plus owned dated recurrence, not a perpetual task
-whose closure waives maintenance. Monthly reviews, seven-day high/critical triage,
-no release with known exploitable unmitigated vulnerabilities, and migration before
-EOL or explicit support stop remain ongoing obligations. B-REG/drd.7 verify current
+B-MAINT was originally scheduled as a finite first audit plus owned dated
+recurrence. The superseding human decision above cancels that premature work;
+re-establish audit and recurrence at release-candidate stage, after implementation.
+Wontfix closure is not a passed audit and does not waive release maintenance.
+Monthly reviews, seven-day high/critical triage, no release with known exploitable
+unmitigated vulnerabilities, and migration before EOL or explicit support stop
+remain release/support obligations. B-REG/drd.7 verify current
 release facts and freshness; newly required updates add exact build/schema/hardware
 validation blockers before acceptance. No background updater or automatic deploy.
 

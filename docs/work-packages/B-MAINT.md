@@ -1,14 +1,33 @@
 # B-MAINT — security maintenance and first-release audit
 
 **Work:** `linux-ugoos-am6b-drd.13` · **Review:** 2026-10-16 UTC
-**Owner:** Steve Hay · **Disposition:** partial audit; first-release acceptance blocked
+**Owner:** Steve Hay · **Disposition:** wontfix — premature audit scheduling
 
 Contract: [acceptance](../non-dolby-acceptance.md),
 [packet rules](../non-dolby-work-packages.md),
 [source provenance](../linux-sources.md), [B-STABLE](B-STABLE.md).
 Private evidence: `.pi/runs/linux-ugoos-am6b-drd.13/B-MAINT/`.
 
-## Result and boundary
+## Superseding human decision
+
+User directed: “this is a wontfix. we need to do the work before we do security
+audits like this.” This supersedes the initial audit's scheduling and blocking
+work below. Close `linux-ugoos-am6b-drd.13`,
+`linux-ugoos-am6b-maint-20261023` and `linux-ugoos-am6b-maint-20261116` as
+**wontfix — premature sequencing**, not as passed security audits. Their dates,
+recurrence assignments and unresolved-audit blockers are cancelled.
+
+Implement and assemble the candidate first. B-REG/final acceptance retain their
+release-stage security requirements; establish the candidate audit and applicable
+maintenance schedule then. No replacement pre-implementation audit task is created.
+This decision neither declares the current baseline secure nor waives security
+review before a supported release. Existing feature, rights and effect gates stay.
+
+The remainder is the historical 2026-10-16 partial review. References to blocked
+status, active due dates and successor obligations describe that superseded state,
+not current work instructions. Retained evidence is not release clearance.
+
+## Historical result and boundary
 
 The pinned baseline is still latest stable at this review. Three high/critical
 Linux CNA advisories have fixes in its source, with final-source guards checked.

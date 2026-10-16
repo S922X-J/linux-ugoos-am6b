@@ -279,6 +279,18 @@ implementation/build tasks before coding. Creation-time snapshot below is unchan
 
 **Checks/acceptance:** First audit has attributable advisory/applicability/mitigation evidence and no known exploitable unmitigated vulnerability on release candidate. Set next review date/owner and recurrence handoff, preserving seven-day trigger independent of monthly schedule. Each update requires pinned build/schema and affected hardware/shared-path validation under applicable effect approval. B-REG and drd.7 recheck freshness, not assume audit stays valid forever.
 
+**B-MAINT review (2026-10-16):** [Partial first audit](work-packages/B-MAINT.md)
+rechecks maintained stable 7.2.11 and three high/critical source fixes but does
+**not** establish complete release-stack identity or advisory coverage.
+`drd.13` remains blocked; no first-audit or release acceptance. Owned follow-through
+`linux-ugoos-am6b-maint-20261023` (Steve Hay; due 2026-10-23T04:58:19Z)
+directly blocks `drd.13`, B-REG `drd.14` and final `drd.7`. Monthly successor
+`linux-ugoos-am6b-maint-20261116` (same owner; due 2026-11-16T04:58:19Z)
+runs independently of first-audit closure and must create its next dated successor.
+Seven-day high/critical awareness trigger and pre-release/EOL rechecks remain
+independent of monthly cadence. No original edge removed or runtime leaf added;
+creation-time snapshot below is unchanged.
+
 ### B-REG — Validate combined stack and cross-subsystem regressions
 
 **Bead:** `linux-ugoos-am6b-drd.14` · **Phase:** runtime

@@ -235,6 +235,16 @@ Existing IDs and the generated IDs below are canonical Beads, not proposals.
 
 **Checks/acceptance:** Evidence-backed rail/clock/pin/timing table and coexistence/start-stop sequence including effect audit; incompatible or unmeasured waveform/consumer facts keep integration blocked. Source-only check of mapping against each tree's GPIO provider. No radio startup, scan, HCI, rfkill or firmware load.
 
+**B-RADIO refinement (2026-10-16):** [Source/consumer contract](work-packages/B-RADIO.md)
+records unresolved AO_10 rail-versus-enable, shared LPO waveform/lifetime, reset/wake
+and external RTC consumer facts. Child `linux-ugoos-am6b-drd.11.1` owns their
+qualification followed by reviewed shared candidate/build; no speculative driver
+or effect authority. It follows P-ID `drd.15` and B-RADIO parent completion via
+Beads hierarchy. Added direct blockers `drd.40 -> drd.11.1` and
+`drd.42 -> drd.11.1`; existing terminal leaves still directly block `drd.7`.
+The creation-time snapshot below is unchanged; this paragraph records later edges.
+Inventory closure unlocks investigation only; child cannot close on unresolved facts.
+
 ### B-AUDIO — Resolve one shared audio card and clock topology
 
 **Bead:** `linux-ugoos-am6b-drd.12` · **Phase:** offline

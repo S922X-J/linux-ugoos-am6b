@@ -63,8 +63,9 @@ board-integration gaps and a bounded current-upstream comparison. Read-only SSH
 now supplies vendor-runtime identity and RTC bus/pin evidence; no mainline boot
 has occurred. UART, measurements, backups and tested recovery remain unavailable
 or unverified, so hardware preparation stays blocked. Current work is
-[read-only delivered-software inventory](docs/delivered-software.md), including
-artifact hashes and selected firmware logs; recovery is not a prerequisite for
+[CoreELEC 22 / kernel 5.15.196 evidence refresh](docs/delivered-software-22.md), including
+artifact hashes and selected firmware logs; older 4.9 evidence is historical.
+Recovery is not a prerequisite for
 this collection. Do not flash hardware from this checkout.
 
 [Non-Dolby completion plan](.pi/plans/2026-10-15-non-dolby-completion-plan.md)

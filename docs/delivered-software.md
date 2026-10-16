@@ -1,5 +1,9 @@
 # Delivered CoreELEC software inventory
 
+**Historical CoreELEC 21 / kernel 4.9 evidence.** Device upgraded since this
+inspection; see [current CoreELEC 22 refresh](delivered-software-22.md).
+The accompanying `delivered-software.sha256` remains historical, not current.
+
 Inspected 2026-10-15 under `linux-ugoos-am6b-ocs`. User vouches for installation
 being as advertised on this board. This assurance is accepted as installation
 provenance; a signed-image or reproducible-build verification was not requested.

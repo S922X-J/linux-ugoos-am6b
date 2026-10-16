@@ -76,6 +76,37 @@ while pending:
         pending.append((node.rstrip("/") + "/" + child, available))
 assert seen == blocked, blocked - seen
 assert serials == [console] and len(cpus) == 6
+
+# P-MEM: freeze the inherited description, not a qualified firmware layout.
+for mpidr in (0, 1, 0x100, 0x101, 0x102, 0x103):
+    node = f"/cpus/cpu@{mpidr:x}"
+    assert node in cpus
+    assert string(node, "status") in ("<absent>", "okay", "ok")
+    assert fdt("-t", "x", str(dtb), node, "reg") == f"0 {mpidr:x}"
+    assert string(node, "compatible") == ("arm,cortex-a53" if mpidr < 2 else "arm,cortex-a73")
+    assert string(node, "enable-method") == "psci"
+assert string("/psci", "compatible") == "arm,psci-1.0"
+assert string("/psci", "method") == "smc"
+reserved = "/reserved-memory"
+assert set(fdt("-l", str(dtb), reserved).splitlines()) == {
+    "secmon@5000000", "secmon@5300000", "linux,cma",
+}
+for name, base, size in (("secmon@5000000", 0x5000000, 0x300000),
+                         ("secmon@5300000", 0x5300000, 0x2000000)):
+    node = f"{reserved}/{name}"
+    assert string(node, "status") in ("<absent>", "okay", "ok")
+    assert fdt("-t", "x", str(dtb), node, "reg") == f"0 {base:x} 0 {size:x}"
+    props = fdt("-p", str(dtb), node).splitlines()
+    assert "no-map" in props and "reusable" not in props
+cma = reserved + "/linux,cma"
+assert string(cma, "status") in ("<absent>", "okay", "ok")
+assert string(cma, "compatible") == "shared-dma-pool"
+assert fdt("-t", "x", str(dtb), cma, "size") == "0 10000000"
+assert fdt("-t", "x", str(dtb), cma, "alignment") == "0 400000"
+props = set(fdt("-p", str(dtb), cma).splitlines())
+assert {"reusable", "linux,cma-default"} <= props
+assert not props & {"reg", "no-map"}
+print("PASS: six MPIDRs/types/PSCI, exact adjacent no-map BL31/BL32, dynamic reusable 256 MiB CMA")
 for zone in ("cpu", "ddr"):
     node = f"/thermal-zones/{zone}-thermal"
     assert "cooling-maps" not in fdt("-l", str(dtb), node).splitlines()

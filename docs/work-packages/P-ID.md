@@ -1,10 +1,14 @@
 # P-ID — board identity and minimal DTS
 
 **Work:** `linux-ugoos-am6b-drd.15` · **Date:** 2026-10-16
-**Partial; independent source candidate implemented, build/schema passed.**
+**Offline deliverables complete; final review/preservation governs closeout.**
+Independent source candidate implemented; reproducible DTB/schema checks passed.
 Selected `meson-g12b-ugoos-am6b-plus.dts` / `ugoos,am6b-plus` for the user-identified
 product, not a measured PCB revision. No boot-ready candidate or hardware
-acceptance. Full P-ID acceptance and runtime validation `ocs.5` remain open.
+acceptance. Unresolved stored-loader qualification now belongs to `drd.77`;
+terminal P-ID runtime acceptance belongs to `ocs.5`, not this offline package.
+Beads records closeout status. Recovery/boot work is not a reverse dependency
+of `drd.15`.
 
 Contract: [packet rules](../non-dolby-work-packages.md),
 [acceptance](../non-dolby-acceptance.md). Direct prerequisites:
@@ -35,9 +39,13 @@ three scoped Linux source changes represented by
 Shared AM6/W400 includes, drivers, config, baseline build script, source pin and
 firmware remain unchanged. User subsequently requested all five steps through
 implementation, approved validation and verified disposition. Read-only machine
-permission does not authorize boot or build-VM startup. No probe, measurement,
-firmware acquisition/load, board service change, reboot, boot, deployment or
-publishing occurred. Subsequent approval `0n4` authorized one isolated build-VM
+permission does not authorize boot or build-VM startup. No interface probe,
+electrical measurement, firmware download/install/load, board service change,
+reboot, boot, deployment or publishing occurred. Later explicit flash-inspection
+permission initially covered in-memory bootloader-region inspection without raw
+export. Later approvals `0fv`/`cnj` authorized one private, hash-bound 4 MiB host
+capture and offline analysis; no raw firmware is published. Approval `0n4`
+authorized one isolated build-VM
 startup for the exact patch; validation passed and dedicated VM/container are
 stopped again.
 
@@ -53,7 +61,7 @@ stopped again.
 | Installed DT | `/flash/dtb.img`, SHA-256 `abf2a8d01439d71e5147537cba36286f7ebd259ffe818a5c95374fd57cce19c4` | Gzip AML v2 bundle, four AM6b entries; unique `g12b_AM6b_b4g` entry matches live identity; raw bytes not exported |
 | Matching stored entry | Offset 229376 in decompressed bundle; slot 75776 bytes, FDT totalsize 74533; SHA-256 `4a3e643d1c911af25299f9cf85ecc3d1a15c946730832b2500b008dbb0f27533` | Identity and semantic correspondence, not a trace of loader's selection operation |
 | Observed live FDT | `/sys/firmware/fdt`, SHA-256 `ab0b6116ea385f5f5a866f89e698b71d38f4a522aca371b3e9621563008856bb` | Decoded differences now bounded below; no raw FDT retained because it may contain unit identifiers |
-| Loader / secure firmware | Cached hint says `U-Boot`, not a version; installed `aml_autoscript`, `cfgload` and `cfgload_env` match pinned C22 source/recipe | Executed loader binary/version, secure firmware identity and nonpersistent handover still unproven; static correspondence is not execution evidence |
+| Loader / secure firmware | Cached hint says `U-Boot`, not a version; installed boot scripts match pinned C22; saved configured environment CRC passes and its boot-selection commands match that bootstrap; eMMC bootloader region privately fingerprinted | Binary contents remain unclassified; saved environment is not proof of executed loader/version, secure firmware identity or nonpersistent handover |
 | Selected stable S | v7.2.11, `a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea`; tree `f485a526dbd9650749eb6c88b10d725cca615da2`; empty patch stack | B-STABLE selected latest stable at its package start; this packet does not refresh source |
 | S config / toolchain | ARM64 defconfig SHA-256 `c9e63778ea1f8127fe671c20ebafe5de8f1c321ba67987c3cb1b0c23e0b7a340`; GCC 16.2.0, binutils 2.46, dtschema 2026.9; exact pinned Nix inputs in B-STABLE | Not a boot-approved AM6B config/rootfs |
 | S Image | SHA-256 `1cd9d4fa25952974d32e3c3ee772796d7655cf8a2d84ab5ae7ff60c1580ab7ea` from B-STABLE | Reused build record; not booted or rehashed here |
@@ -179,14 +187,234 @@ Private evidence: `step1-loader-private.json`, `stored-dt-container-header.json`
 Original failed comparison files and diagnostics remain retained. dtc emitted
 105 stored / 104 live diagnostic lines; decoding success is not schema success.
 
+## Read-only flash inspection and equipment limits
+
+User explicitly authorized flash/eMMC inspection and states **no serial UART or
+spare test board is available**. **PCB photographs and physical markings
+collection are outside this work plan, not closure prerequisites.** Reliable
+facts relevant to enabled features are still required; this does not waive RAM,
+power, thermal, observation or recovery requirements in their owning packages.
+
+Approval `c6c` covered four SSH sessions: two metadata passes, then two bounded
+inspection passes. Results:
+
+- CoreELEC `/flash` and `/storage` are on USB (`sda1` read-only, `sda2` read-write).
+  They are not the eMMC bootloader partition.
+- `/dev/bootloader` is block `179:1`, an unmounted logical partition of
+  `mmcblk0`'s user area: offset 0, exactly 4 MiB. This mapping was checked through
+  sysfs and device identity before raw reads. It is not `mmcblk0boot0`/`boot1`.
+- Each inspection read that same 4 MiB region twice: **16 MiB aggregate raw
+  reads**, no whole-device dump. All returned-byte hashes matched; hashes remain
+  private. Buffered repeat reads are not independent physical-media checks.
+- No plaintext U-Boot version or initially checked `@AML`, TF-A FIP, BL2/BL31
+  markers found. Follow-up found no supported duplicate-`AMLC` control block.
+  **Contents remain unclassified:** absent signatures do not prove encryption,
+  corruption, secure-boot state or which storage copy executed.
+
+Pinned [D22 partition code](https://raw.githubusercontent.com/CoreELEC/common_drivers/4dbe1c27ae176fde4c1cbef7506618fd7f62b976/drivers/mmc/host/mmc_partitions.c)
+explains named partitions and byte-to-sector mapping. Pinned K22 MMC/block read
+paths were reviewed before access. Opens used `O_RDONLY|O_NOFOLLOW`; no writes,
+ioctls, partition-switch utilities, mounts or unlocks. Hardware boot areas,
+RPMB, other partitions and secure memory were untouched. Normal SSH, cache/I/O
+and possible kernel recovery effects remain; read-only is not zero-impact.
+
+Pinned [C22 Generic configuration](https://raw.githubusercontent.com/CoreELEC/CoreELEC/75626f5a6e955cdee0aa1a4c97b0d8660e1ea1af/projects/Amlogic-ce/devices/Amlogic-no/bootloader/subdevice_config.sh)
+selects cfgload, not a `DEVICE_UBOOT` binary. Separate `ceemmc` and `inject_bl301`
+recipes reference proprietary tools; neither was acquired or run. These sources
+do not establish the installed or executed vendor loader. Public
+[gxlimg format source](https://raw.githubusercontent.com/repk/gxlimg/8c570878f2e479da5a4e861c8dde126f4b68bf67/amlcblk.c)
+grounded the second header check, not a successful decoding claim. No decryption,
+key/IV export, firmware extraction or execution occurred.
+
+Private evidence: `flash-inspection/README.md`, layout/result JSON, frozen
+collectors, source manifests and synthetic fixtures. All four `c6c` sessions are
+consumed. Exact binary attribution/format analysis remains open in `drd.77`;
+do not guess a version or substitute an unverified loader. Existing `ocs.4` serial/recovery gate
+is unmet with available equipment. Any equivalent observation/recovery approach
+needs explicit acceptance; SSH into existing CoreELEC is not pre-kernel recovery.
+
+## Deeper offline bootloader and boot-chain investigation
+
+User expects internal Ugoos firmware to be unmodified and custom software to live
+on USB. Treat this as reference-system history, not a verified factory-binary
+match or proof the boot environment was never saved. User does not know stock
+firmware version; no Android reboot is requested to obtain it.
+
+### Private capture and binary findings
+
+Approval `0fv` permitted an exact private 4 MiB capture. First attempt failed
+before login: adding `IdentitiesOnly=yes` excluded the agent fallback used by
+previous successful sessions. Explicit key was loaded but rejected by target;
+no firmware was read. Approval `cnj` allowed one corrected attempt with existing
+agent fallback, unchanged trusted host key and no forwarding. It succeeded.
+The actually accepted public-key fingerprint is recorded privately; earlier
+`connection.json` names a requested key, not proof that key authenticated.
+
+Capture rechecked OS/DT/mount/device/extent, read only `/dev/bootloader` offset 0,
+verified the previously observed hash **before export** and on host, and retained
+4 MiB under private `bootloader-re/` (directory `0700`, payload `0600`). Both
+attempts are retained. No further device access occurred in this analysis.
+
+- First nonzero byte: `0x200`; active bytes end at `0x167770`, followed by zero
+  padding. An internal zero run starts at `0x87600`, length 368.
+- Most full active 64 KiB blocks have entropy about 7.997 bits/byte. Repeated
+  aligned blocks and roughly 2 KiB repeated spans provide structural leads.
+- No checked ELF, gzip/XZ/LZ4, FDT, standard FIP, `AMLC`/`@AML` markers or selected
+  ASCII/UTF-16 bootloader names matched. No version or valid decoder identified.
+- These observations **do not prove encryption, secure-boot enforcement or
+  corruption**. Generic GXL decoding is not automatically applicable to G12B.
+  No speculative key trials, protected-key retrieval, decryption or arbitrary
+  ciphertext disassembly was performed. REA is unavailable; results are from
+  ordinary local tools/stdlib, not REA analysis or decompilation.
+
+Private records: `bootloader-re/capture-manifest.json`, `layout.json`,
+`structure-details.json`, frozen capture/receiver code and tests. Payload and
+arbitrary strings stay private; no firmware upload or redistribution. Public
+format peer review is retained at
+`runtime:delegated-results/e42ba419-22d5-4eb9-9ea2-8375e469fb32/child-0.json`.
+
+### Two distinct boot-selection stages
+
+The [U-Boot G12/SM1 boot-flow documentation](https://docs.u-boot.org/en/v2023.01/board/amlogic/boot-flow.html)
+describes boot-strap-dependent ROM ordering. The documented normal production
+setting (`POC=1/1/1`) is **NAND/eMMC → SD → USB Device**. This unit's straps are
+not measured. Within eMMC, the documented ROM search tries the user area, then
+hardware boot0/boot1, looking for an image at sector 1 (`0x200`). Captured data's
+start is consistent with that placement, not proof of a valid or executed image.
+
+**ROM USB Device boot is not USB-thumb-drive boot.** It exposes a device-side
+recovery/download protocol to a host computer. The
+[primary pyamlboot implementation](https://github.com/superna9999/pyamlboot)
+explicitly distinguishes the G12A/G12B/SM1 protocol and includes S922X. This is
+public protocol evidence, not tested recovery or permission to enter that mode.
+No recovery wiring, pin manipulation, storage erasure or RAM-loaded code is
+proposed or performed here.
+
+The [S922X/W400 U-Boot documentation](https://docs.u-boot.org/en/v2026.04/board/amlogic/w400.html)
+packages BL2/board DDR configuration, DDR training firmware, BL30/BL301, BL31 and
+U-Boot as **BL33**. It also documents LZ4 compression for BL33 and vendor binary
+packaging tools; tool names and `.enc` suffixes alone do not classify our capture.
+W400 is a reference design, not permission to use its firmware on this board.
+[TF-A's stage descriptions](https://trustedfirmware-a.readthedocs.io/en/latest/design/firmware-design.html)
+explain BL31 as EL3 runtime software, optional BL32 as a secure payload, and BL33
+as non-trusted firmware. These describe roles, not this unit's installed versions.
+
+After those early stages, U-Boot can independently choose where to load Linux.
+Our **installed, source-matched**
+[CoreELEC bootstrap](https://raw.githubusercontent.com/CoreELEC/CoreELEC/75626f5a6e955cdee0aa1a4c97b0d8660e1ea1af/projects/Amlogic-ce/devices/Amlogic-no/bootloader/scripts/aml_autoscript.src)
+sets ordinary `bootcmd` flow to:
+
+```text
+SD cfgload → USB-storage cfgload → eMMC cfgload → vendor storeboot fallback
+```
+
+This is attempted control-flow order; successful boot transfers control rather
+than returning to try every device. `bootfromnand=1` is an exception: clear the
+flag, save environment and bypass those external/CoreELEC paths for `storeboot`.
+The meaning of vendor `storeboot` is not established from this script alone.
+Script MMC numbering is a U-Boot convention, not Linux `mmcblkN` numbering.
+
+The bootstrap itself runs `defenv`/`setenv` and `saveenv`, then attempts SD, USB
+and eMMC. Matched `cfgload` reads `resolution.ini`/`config.ini`, loads `kernel.img`
+and `dtb.img` from the selected device and invokes `bootm`. Thus stock internal
+bootloader code and a USB-resident OS are compatible with the evidence, even if
+setup changed persistent boot environment. Saved `bootcmd` is now evidenced
+below; imported configuration effects and actual executed path remain unproven.
+Neither script presence nor current Linux USB mounts proves that path executed.
+
+### Checksum-validated saved environment
+
+User explicitly authorized read-only collection; approval `47v` covered two
+sessions, both consumed. First established `/dev/env` as unmounted block `179:4`,
+a logical eMMC user-area partition. Live `/etc/fw_env.config` is byte-identical
+to [pinned C22 configuration](https://raw.githubusercontent.com/CoreELEC/CoreELEC/75626f5a6e955cdee0aa1a4c97b0d8660e1ea1af/projects/Amlogic-ce/packages/tools/u-boot-tools/config/fw_env.config):
+64 KiB at offset zero in `/dev/env`, plus an absent `/dev/nand_env` alternative.
+No `/dev/bootenv` exists. The remainder of the 8 MiB partition was not read.
+
+`fw_printenv` was **not executed**: its
+[pinned configuration-discovery patch](https://raw.githubusercontent.com/CoreELEC/CoreELEC/75626f5a6e955cdee0aa1a4c97b0d8660e1ea1af/projects/Amlogic-ce/packages/tools/u-boot-tools/patches/u-boot-tools-0002-allow-multiple-entries.patch)
+opens candidates with `O_RDWR`. Instead a tested collector made one exact
+65,536-byte `pread` through `O_RDONLY|O_NOFOLLOW`, with identity, configuration,
+partition extent and mount guards before/after. Matching tool-source layout is
+one four-byte little-endian CRC32 followed by 65,532 data bytes. CRC passed and
+105 entries parsed; no compiled defaults substituted, no redundant-copy search,
+no raw environment export and no command/script execution.
+
+| Saved variable | Observed value/result |
+| --- | --- |
+| `bootcmd` | Exact match to pinned bootstrap: ordinary SD → USB → eMMC → `storeboot` sequence, with `bootfromnand=1` bypass branch |
+| `bootfromnand` | `0`: bypass flag not set in this saved copy |
+| `bootfromsd`, `bootfromusb`, `bootfromemmc` | All exact pinned-template matches |
+| `cfgloadsd`, `cfgloadusb`, `cfgloademmc`, `cfgload_env` | All exact pinned-template matches |
+| `ce_on_emmc` | `no` |
+| `bootdelay` | `1` second |
+| `upgrade_step` | `2` |
+| `reboot_mode` | Saved text `cold_boot`; not independently observed reboot history |
+| `preboot`, `storeboot`, `storeargs` | Present; unknown literal values withheld, only public-token lexical hints retained |
+
+This confirms **saved normal boot policy prioritizes USB over eMMC, after SD**.
+It does not identify who/when saved it or prove a bootloader-binary modification.
+`preboot`, imported scripts/configuration and RAM-time changes can alter behavior;
+this is not a trace of the last boot. One accessible configured copy is not proof
+that no other copy exists or that the opaque loader uses no other location.
+CRC is integrity evidence, not authenticity or execution attestation.
+
+Private records: `saved-environment/README.md`, `metadata.json`,
+`saved-environment.json`, source/read manifests, tests and frozen collectors.
+Whole-environment checksum/fingerprint stays private. Export permits only exact
+public-template values, constrained scalars and explicitly allowlisted reference
+names/tokens. Two pre-read privacy findings were fixed and regression-tested:
+arbitrary lexical names and per-withheld-value hashes are not exported. Final
+pre-read review `runtime:delegated-results/b0188109-05d3-4997-9ba6-30f063837a9c/child-0.json`
+found no blockers. No writes, reboot, firmware execution or further board access.
+
+### Offline disposition and explicit follow-on ownership
+
+`drd.15` delivers the independent DTS/binding/Makefile patch, two matching checked
+DTBs, source/artifact/loader-evidence ledger, complete candidate static inventory
+and radio naming handoff. Stored binary investigation ends here with the explicit
+finding **unclassified**, not an invented version or a claim of exhausted research.
+
+**`linux-ugoos-am6b-drd.77` — P-LOADER** now owns exact stored-loader
+provenance/format and documented mainline handover qualification. It consumes this
+packet, sits under the roadmap epic and directly blocks `ocs.5`. It cannot close
+on another unresolved inventory: require attributable byte/source/stage/version
+correspondence and handover requirements, reproducible checks, rights/provenance
+and resolved ambiguity. It starts from retained private capture/manifests,
+`bootloader-re/README.md`, `saved-environment/README.md`, script-source checks and
+stored/live DT comparison; capture grants are consumed. No new acquisition or
+execution authority transfers. Any required scope relaxation needs human decision.
+
+This is bounded refinement of unresolved loader work, not removal of the P-ID
+row requirement. No new terminal validation leaf is added: existing `ocs.5`
+retains the final-acceptance edge to `drd.7`. P-LOADER does not duplicate serial,
+recovery or actual executed-copy validation. P-MEM still owns reservation
+accounting; P-POWER/P-THERM own clock/voltage/cooling facts. Their Beads now carry
+exact surviving clock-provider and missing-throttling findings from this packet.
+No reverse dependency makes offline P-ID wait for its downstream qualification.
+
+The candidate-specific static inventory and radio naming handoff below are
+recorded; unresolved effects remain owned downstream requirements, not inventory
+omissions. Build checks and portable patch need not be repeated merely because
+runtime evidence is pending.
+
+Saved configured environment is now evidenced. RAM-time environment/loader
+handover and actual selected image/DT behavior still need evidence at their
+proper boundary. `ocs.4` owns observation/recovery
+readiness; `ocs.5` owns terminal P-ID/P-SERIAL boot evidence. P-MEM, P-POWER,
+P-THERM and other safe-board packages gate that boot independently. Those are
+not reverse dependencies requiring hardware boot before offline `drd.15` can
+close. No full row/hardware acceptance is claimed, and no requirement is waived.
+
 ## Source findings and naming decision
 
 Fresh inspection uses S, not the matrix's historical U. The six-file AM6 include
 chain remains byte-identical to U `8d3ae59288f1e7d58d76558a6ee96d533bc5019f`:
 AM6 → W400 → G12B / S922X → G12 → G12-common. B-FACTS retains the full flattened
 565-node inventory and 141 compatible/reservation/GPIO entries, including
-status inherited from ancestors. This packet hashes those retained inventories;
-it does not claim another complete traversal or driver-effect audit.
+status inherited from ancestors. Those historical inventories remain unchanged.
+The candidate-specific traversal below now covers the separately built AM6B+
+DTB; neither traversal proves actual probe order or physical safety.
 
 D22 retained source captures are verified against blob IDs in the complete
 retained D22 tree, accepting only exact bytes or the fetch helper's one extra
@@ -242,7 +470,7 @@ fallback does not establish compatibility. No payload rename/copy, calibration
 substitution or new override is proposed. Payload ABI, use/redistribution terms
 and board-specific calibration remain unresolved with radio owners.
 
-## Baseline effect disposition: still blocked
+## Baseline effect disposition: still blocked for boot
 
 [B-FACTS's complete inherited-consumer ledger](B-FACTS.md#complete-inherited-consumer-disposition)
 is retained without narrowing parity. P-ID owns the final combined disposition,
@@ -264,6 +492,85 @@ rootfs startup, cpufreq, regulator late cleanup and secure/SoC-info calls. Basel
 eMMC remains unmounted/unwritten, but that alone cannot satisfy this audit.
 `ocs.6` remains the first runtime integration pilot after `ocs.5`; no arbitrary
 RTC enablement, loader replacement, BL301 injection or persistent boot changes.
+
+## Candidate-specific static effect inventory — 2026-10-16
+
+Fresh host-only traversal of retained candidate DTB `221fe654…b5bc` and config
+`c9e63778…a340` covers **502 nodes; 119 compatible/reservation/GPIO entries**:
+**42 DT-available, 77 unavailable through own/ancestor status**. Each entry has
+an explicit group/owner in private `static-effects/disposition.tsv`; full property
+values, including non-compatible descendants, remain in `nodes.json`.
+`available` means DT status only, not a bound driver or approved effect.
+No board access, VM startup, rebuild, schema rerun or kernel/config edit occurred.
+
+`static-effects/source-manifest.json` verifies 38 inspected/referenced source
+files against the retained build's full source manifest. `config-selection.json`
+records 43 exact config selections. `y` below means built-in, `m` means module;
+module availability is not a no-probe policy. Source paths below are under S's
+Linux tree with the already-built three-file patch, not the vendor runtime tree.
+
+### Surviving initialization and use paths
+
+| Candidate nodes/group | Config and static effect / owner |
+| --- | --- |
+| Root, aliases/chosen, buses and HHI/AO syscons | OF population and syscon mapping remain. Root identity also affects radio lookup. Metadata/pinctrl child nodes are descriptions, not independent probes. P-ID integrates final loader/DT/rootfs manifest; `ocs.5` verifies selected bytes |
+| Six CPUs, two cache descriptions, `/psci` | `ARM_PSCI_FW=y`, `ARM_PSCI_CPUIDLE=y`; PSCI SMC discovery/secondary CPU bring-up and later power operations remain. No CPU OPP/supply or `cpu-idle-states` property; no claim all idle/firmware effects disappear. `drivers/firmware/psci/psci.c`, `arch/arm64/kernel/psci.c`; P-MEM `drd.16`, P-PM `drd.36` |
+| `/reserved-memory/*` | No RAM node; loader memory contract still required. Inherited no-map BL31 3 MiB at `0x05000000`, BL32 32 MiB at `0x05300000`; reusable default CMA 256 MiB, 4 MiB alignment. `CMA=y`, `DMA_CMA=y`; DT pool is distinct from config's 32 MiB fallback. `drivers/of/{fdt,of_reserved_mem}.c`, `kernel/dma/contiguous.c`; P-MEM owns fixups/non-overlap/accounting |
+| `/opp-table-gpu` and seven children | Table remains available as data, but only GPU's DT OPP reference is under disabled GPU; no CPU OPP reference. It does not itself authorize/set a voltage or prove safe inherited firmware clocks. P-POWER `drd.26`, M-GPU `drd.45` |
+| `/secure-monitor`, AO-secure syscon | `MESON_SM=y`: probe issues shared-buffer address SMCs and maps two 4 KiB buffers; registered `serial` sysfs read can issue chip-ID SMC. `MESON_GX_SOCINFO=y` separately finds AO-secure and reads SoC revision through syscon, despite disabled efuse. `drivers/firmware/meson/meson_sm.c`, `drivers/soc/amlogic/meson-gx-socinfo.c`; P-MEM/P-PM own handover/privacy, `ocs.5` owns rootfs read policy |
+| CPU/DDR thermal sensors and zones/trips | `AMLOGIC_THERMAL=y`: **G12 uses AO-secure syscon trim reads** at offsets `0x128`/`0xf0`, not T7's SMC calibration branch. Probe enables sensor clock and config bits; thermal core polls/registers interfaces. Both cooling maps absent; passive cooling unavailable, critical trips retained but not validated safety limits. `drivers/thermal/amlogic_thermal.c`; P-THERM `drd.28` with P-POWER |
+| Main/AO clock providers, 24 MHz fixed clock | `COMMON_CLK_G12A=y`, `COMMON_CLK_MESON_AO_CLKC=y`; clock registration, MPLL initialization writes, critical enables/notifiers and late unused-clock cleanup remain. G12B does **not** use G12A's top-level `g12a_init_regs`, but shared per-clock initialization still writes. `drivers/clk/meson/{g12a,g12a-aoclk,meson-clkc-utils,clk-mpll}.c`, `drivers/clk/clk.c`; P-POWER |
+| HHI power-domain provider | `MESON_EE_PM_DOMAINS=y`. **Still available with VPU disabled:** six assigned clock entries request VPU/VAPB parent selection and nonzero rates 666666666/250000000 Hz. `drivers/base/platform.c` applies `of_clk_set_defaults()` before driver probe. Provider may enable VPU clocks when firmware left domain on; shutdown may power domains off. `drivers/clk/clk-conf.c`, `drivers/pmdomain/amlogic/meson-ee-pwrc.c`; P-POWER/P-PM/D-MODE `drd.61` must resolve this surviving effect before boot |
+| Both pinctrl/GPIO providers and bank children | `PINCTRL_MESON_G12A=y`, `GPIO_CDEV=y`; mapping/registration and consumer mux/bias/direction operations remain, plus userspace GPIO surface. No GPIO hog exists in candidate. Only available `pinctrl-0` consumer is UART-AO, TX/RX GPIOAO_0/1. Unselected pin groups do not mean all pins are driven. `drivers/pinctrl/meson/pinctrl-meson*.c`; P-POWER and `ocs.4` |
+| Main reset provider, GIC, GPIO interrupt mux, architected timer | `RESET_MESON=y`, `ARM_GIC=y`, `MESON_IRQ_GPIO=y`, `ARM_ARCH_TIMER=y`; controller registration, IRQ/timer initialization and consumer reset/IRQ operations remain. No blanket inert-provider exemption. `drivers/reset/amlogic/reset-meson*.c`, `drivers/irqchip/{irq-gic,irq-meson-gpio}.c`, `drivers/clocksource/arm_arch_timer.c`; P-MEM/P-POWER/P-PM |
+| UART-AO `serial@3000` | `SERIAL_MESON=y`, console `y`; pinmux, clock enables, port reset, console/register writes and transmission are effects even without attached adapter. `drivers/tty/serial/meson_uart.c`; attachment/recovery `ocs.4`, selected console/boot evidence `ocs.5` |
+
+The power-provider assignments are source facts, **not measured frequencies or
+newly approved settings**. Do not disable a shared provider or add ignore-unused
+boot arguments as an unreviewed workaround. P-POWER must select the smallest
+justified change/no-change and build it; changed combined artifacts invalidate
+this exact inventory and require a fresh traversal.
+
+### Isolated or absent groups retain full parity owners
+
+| Candidate disposition | Required follow-up owners |
+| --- | --- |
+| SDIO `mmc@ffe03000` and UART-A `serial@24000` disabled; no Wi-Fi/BT child, board supply, pwrseq or `wifi32k` node | `radio-contract`, R-WIFI `drd.39`, R-BT `drd.41`. `MMC_MESON_GX=y`, `PWRSEQ_SIMPLE=y`, `COMMON_CLK_PWM=y`, `PWM_MESON=m`, `BRCMFMAC=m`, `BT_HCIUART=m` remain compiled |
+| SD/eMMC controllers disabled; no independent pwrseq/regulator nodes | P-SD `drd.20`, P-EMMC `drd.22`, P-POWER. No enumeration through these unchanged DT nodes; not a claim firmware stopped controllers |
+| USB glue and descendant DWC2/DWC3 unavailable; both USB2 PHYs and USB3/PCIe PHY independently disabled; no USB board supplies | P-USB `drd.24`, P-POWER; ancestor-status assertion covers DWC3's absent own status |
+| MAC/MDIO and independently disabled MDIO mux; internal PHY unavailable through mux | P-ETH `drd.18`; no external board PHY/reset node imported |
+| Audio controllers/interfaces, audio clocks/reset arbiter and analog codec disabled; no board card, ES8388 or SPDIF DIT | `audio-contract`, `drd.43/.71/.73/.75`; no dummy supplies or erased audio parity |
+| VPU/HDMI/CEC/simplefb, DSI/MIPI PHYs disabled; board HDMI/CVBS connectors absent | D-MODE `drd.61`, D-CEC `drd.69`; inherited CVBS capability question remains. Power-domain clock effects above survive |
+| GPU, VDEC, canvas, DDR PMU, NPU disabled | M-GPU `drd.45`, M-DECODE `drd.47`, P-MEM, D-MODE; no accelerator/firmware acceptance or unsupported-feature inference |
+| PWM pairs/clock measurement, efuse/RNG, watchdog/VRTC disabled | P-POWER, P-MEM, P-PM. Disabled watchdog driver does not stop a firmware watchdog; disabled efuse does not suppress secure-monitor/SoC-info paths |
+| IR, I²C, other UARTs, SPI, PCIe, SARADC disabled; RTC/key/LED board nodes absent | P-IR `drd.30`, R-RTC `drd.38`, A-ANALOG `drd.43`, P-KEY `drd.32`, P-LED `drd.34`; P-ID/P-POWER/P-PM retain unused-controller disposition |
+
+### Non-DT and final runtime policy handoff
+
+- `CPUFREQ_DT=y`/schedutil does not alone establish transitions: S's
+  `cpufreq-dt-platdev.c` has no matching root allowlist entry and CPU0 lacks
+  OPP-v2, so this automatic creation path returns `-ENODEV`. Clock-provider
+  initialization still exists; this is not a guarantee against every other path.
+- Clock late cleanup remains active unless final command line changes it;
+  `CLK_IGNORE_UNUSED` on some gates is not a global freeze. Regulator late
+  cleanup remains compiled and can affect registered regulators; candidate has
+  no fixed/PWM board regulators to register through those DT descriptions.
+- `MODULES`, firmware loader, OF overlays, GPIO character devices, `/dev/mem`,
+  suspend and hibernation are enabled in retained defconfig. Selected rootfs,
+  initramfs, command line, autoload/udev, services, access policy and any loader
+  fixups are **not frozen**. `ocs.5` must bind/review these with P-ID's artifact
+  packet and specialist owners before effect approval. No permission to use
+  these interfaces, load firmware, apply overlays or change services follows.
+- `ocs.4` observation/recovery remains unmet; no UART/spare unit and no accepted
+  alternative. That blocks boot, not this offline inventory. No PCB-photo
+  prerequisite is reintroduced. No new implementation gap or terminal leaf is
+  created by recording existing provider effects; existing owners remain.
+
+Fresh checks: host `fdtget` traversal/status assertions, all-entry ownership and
+source/config checks, and existing `tests/test-am6b-dts.py` **compiled-property
+checks against retained DTB** pass. This reruns property assertions, not dtc,
+DT schema, full kernel compilation or hardware tests. Private reproduction and
+limits: `static-effects/README.md`.
 
 ## Smallest remaining implementation and checks
 
@@ -287,7 +594,9 @@ Focused source check failed before board existed, then passed. Two clean DTB
 builds, compiled-property assertions and schema checks now pass (below).
 Missing hardware facts block boot/full acceptance, not this narrowly declared
 offline coding work. No deeper new driver/API gap was
-established; existing owners cover remaining gates. **drd.15 stays unfinished**.
+established; existing owners and P-LOADER `drd.77` cover remaining qualification
+and boot gates. **Offline closeout follows final review and verified preservation;
+it does not wait for serial boot or downstream safety packages.**
 
 Affected paths to review at that boundary:
 
@@ -310,9 +619,10 @@ Complete probe/module/rootfs policy review remains a boot prerequisite. Schema
 success cannot catch an in-range wrong GPIO provider.
 
 Before `ocs.5`, existing recovery gate and exact target/media/effect approval
-must cover selected loader procedure. Serial evidence must bind actual selected
-image/DT, post-fixup reservations, target and boot behavior to the candidate.
-Inventory, source checks and unchanged AM6 build results cannot pass that gate.
+must cover selected loader procedure. Required observation must bind actual
+selected image/DT, post-fixup reservations, target and boot behavior to the
+candidate. Current `ocs.4` serial requirement is unmet; no alternative has been
+accepted. Inventory, source checks and unchanged AM6 builds cannot pass that gate.
 
 ## Approved build evidence — Step 4
 
@@ -362,7 +672,8 @@ hardware acceptance occurred. Decision `140` selects a portable patch series aga
 is byte-identical to the built input; [reproduction](../linux-sources.md#downstream-patch-series)
 keeps original baseline script semantics and makes patched test inputs explicit.
 No downstream remote or parent gitlink change is needed. Inspection checkout
-edits remain present; cleanup/deletion was not authorized by that format choice.
+edits are a disposable view of the committed patch, not its canonical storage;
+removing that exact view requires separate scoped approval and byte/hash checks.
 Final bounded source/evidence review found no issues:
 `runtime:delegated-results/10fd6346-7bcd-4460-bd93-17260ba851a0/child-0.json`.
 Fresh local evidence checks are retained in `candidate-final-checks.txt`; they
@@ -371,14 +682,17 @@ or full P-ID acceptance.
 
 ## Reproducible checks and limits
 
-Current source check, from project root:
+Candidate check, from project root with the patch applied to the explicitly
+selected source and a retained/built DTB (see [reproduction](../linux-sources.md#downstream-patch-series)):
 
 ```sh
-python3 tests/test-am6b-dts.py
+python3 tests/test-am6b-dts.py "$DTB" "$SRC"
 ```
 
 Actual: **PASS** for independent identity, binding/Makefile registration and
-unchanged AM6/W400 hashes; source-only invocation reports compiled checks NOT RUN.
+unchanged AM6/W400 hashes. Historical source-only invocation without arguments
+checked the then-patched `linux/` inspection copy and reported compiled checks
+NOT RUN; it is not a test for a clean unpatched S checkout.
 Both approved guest builds separately passed the compiled checks using candidate
 DTB and explicit Linux source path. Results: `candidate-source-checks.txt` and
 `build-evidence/candidate-check-{1,2}.txt`.

@@ -221,12 +221,69 @@ Selected source-review files at S (no edits):
   `clock/pwm-clock.yaml`, `net/bluetooth/brcm,bluetooth.yaml`,
   `net/wireless/brcm,bcm4329-fmac.yaml`.
 
-P-ID must select actual board DTS filename/compatible before candidate edits;
-no speculative AM6B path chosen. Current S no-change decision means **retain for
-analysis**, not that current DTS suffices for radio parity. Future changes need
+At this inventory's original closeout P-ID had not selected a board identity.
+P-ID has since delivered the independent candidate and naming handoff below.
+The original S no-change decision means **retain for analysis**, not that current
+DTS suffices for radio parity. Future changes need
 relevant binding/target-DTB checks, reviewed built-in/module effects, exact
 source/config/patch/toolchain identity and bounded build authority. Source
 reachability/attribution gates still apply before any gitlink change.
+
+## P-ID candidate handoff — 2026-10-16
+
+[P-ID's built candidate and static effect inventory](P-ID.md#candidate-specific-static-effect-inventory--2026-10-16)
+now select `arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts`, first
+compatible `ugoos,am6b-plus`, then `amlogic,s922x`, `amlogic,g12b` (no AM6
+fallback). This names the user-identified product, not measured PCB/population.
+Base remains S `a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea`; ordered portable
+[`patches/linux/series`](../../patches/linux/series) contains patch SHA-256
+`5accc63bd4d9e88d1cd66fa4674f3ce48f374915a3e3ff6f7070d9a564bdbe2d`.
+Built DTB SHA-256 is
+`221fe6547322157d97123ceb53ea55b935b17a07483b05261c7f80648963b5bc`;
+config remains `c9e63778ea1f8127fe671c20ebafe5de8f1c321ba67987c3cb1b0c23e0b7a340`.
+This supersedes “name not yet selected” only; it grants no enablement or build
+permission and does not claim radio qualification or payload rights.
+
+Both transport controllers are disabled; no Wi-Fi/BT child, board supply,
+pwrseq, LPO provider or `brcm,board-type` override exists in this candidate.
+Inherited W400 radio nodes are not candidate nodes. Existing AM6/W400 files
+remain comparison inputs, not the place to apply AM6B-specific wiring changes.
+`radio-contract` must consume this exact identity/patch before selecting its
+shared candidate; R-WIFI `drd.39` and R-BT `drd.41` retain payload/driver work.
+
+At S, `brcmfmac/of.c` defaults board type to **first root compatible**;
+`sdio.c` maps BCM43752 requests to `brcmfmac43752-sdio`, and `firmware.c` tries
+board-qualified paths before canonical fallback. Future names include:
+
+```text
+brcm/brcmfmac43752-sdio.ugoos,am6b-plus.bin
+brcm/brcmfmac43752-sdio.ugoos,am6b-plus.txt
+brcm/brcmfmac43752-sdio.ugoos,am6b-plus.clm_blob
+```
+
+These are source-derived lookup candidates, not selected or compatible files.
+Request optionality/NVRAM fallback is not evidence of valid calibration or rights.
+Wi-Fi's explicit `brcm,board-type` override, if later justified, does **not**
+control Bluetooth. `btbcm_get_board_name()` independently uses root compatible.
+For UART **only if** controller subversion maps to `BCM4362A2` (`0x1111`), order is:
+
+```text
+brcm/BCM4362A2.ugoos,am6b-plus.hcd
+brcm/BCM4362A2.hcd
+brcm/BCM.ugoos,am6b-plus.hcd
+brcm/BCM.hcd
+```
+
+No HCI command established that subversion here. Changing only `model` would not
+change these paths. Do not rename/copy payloads or substitute another board's
+NVRAM; generic fallback does not prove compatibility. Exact binary/NVRAM/CLM/HCD
+hashes, ABI, calibration provenance and attributable use/redistribution terms
+remain R-WIFI/R-BT gates. Shared AO_10/X_6, X_17/X_19, LPO waveform/lifetime and
+RTC CLKOUT conflicts above remain unresolved. No dependency or runtime gate
+removed; `radio-contract` cannot close on this naming handoff.
+
+Private fresh source/config/DTB checks and handoff record:
+`.pi/runs/linux-ugoos-am6b-drd.15/P-ID/static-effects/`.
 
 ## Reproducible checks and actual evidence
 

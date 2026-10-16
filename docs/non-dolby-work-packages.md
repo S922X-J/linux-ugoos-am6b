@@ -313,6 +313,16 @@ Each packet inherits its row criterion from the reviewed acceptance contract.
 
 **Checks/acceptance:** DT binding/target-DTB checks, source-to-artifact/loader manifest; baseline serial evidence must match actual selected DT and target. Reconcile inherited nodes and all boot-time probe effects before boot.
 
+**P-ID refinement (2026-10-16):** [P-ID packet](work-packages/P-ID.md) delivers
+independent `meson-g12b-ugoos-am6b-plus.dts`, portable patch, reproducible checked
+DTBs and candidate effect/radio handoffs. Follow-on **`linux-ugoos-am6b-drd.77`
+(P-LOADER)** owns unresolved stored-loader provenance/format and documented
+handover qualification; it depends on `drd.15` and directly blocks `ocs.5`.
+It cannot close on unresolved attribution or another blocker inventory. Existing
+`ocs.4` recovery and `ocs.5` executed-loader/selected-image/DT/serial roles remain;
+no reverse boot dependency on offline P-ID, new terminal leaf or parity waiver.
+The creation-time dependency snapshot below remains historical.
+
 ### P-MEM — CPU and reservation accounting
 
 **Evidence:** `docs/platform-evidence.md`. **O:** `linux-ugoos-am6b-drd.16`. **V:** `linux-ugoos-am6b-drd.17`.

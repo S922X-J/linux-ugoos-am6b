@@ -12,7 +12,8 @@ Contract: [packet rules](../non-dolby-work-packages.md),
 [historical inventory](../feature-matrix.md),
 [source keys](../non-dolby-completion-matrix.md).
 Private evidence: `.pi/runs/linux-ugoos-am6b-drd.24/P-USB/`.
-Only `.26`, `.24` and their referenced artifacts were recovered; no transcript.
+Recovery used this Bead and cited artifacts, including P-POWER; no transcript.
+Continuation driver/history evidence is under private `continuation/`.
 
 ## Outcome and change boundary
 
@@ -37,7 +38,8 @@ candidate/build work stays in `.24`; this checkpoint cannot close it.
 
 No board connection/probe, physical attachment, USB role/power write, firmware
 acquisition/load, VM startup, new build/schema run, service change, deployment
-or push occurred. Earlier read-only and VM grants are not reused.
+or push occurred. Continuation fetched eight exact-revision D22 source files;
+no source checkout/ref/pin changed. Earlier board and VM grants are not reused.
 
 ## Frozen evidence and rights
 
@@ -57,7 +59,8 @@ or push occurred. Earlier read-only and VM grants are not reused.
 with revision/path/blob/SHA-256 and exact local bytes. S/V are checked against
 local Git objects; D22 against the retained complete immutable tree, removing
 only the fetch helper's extra terminal newline when necessary. `inputs.json`
-freezes retained DTBs/config/patch and passive evidence. No new source fetch.
+freezes retained DTBs/config/patch and passive evidence. These are the original
+checkpoint's inputs; additional verified sources are recorded below.
 
 S DTS notices retain GPL-2.0+ OR MIT; glue/PHY drivers GPL-2.0; fixed-regulator
 and PHY core GPL-2.0-or-later; inspected DWC2 files GPL-2.0+ OR BSD-3-Clause;
@@ -118,14 +121,107 @@ Source findings in `drivers/usb/dwc3/dwc3-meson-g12a.c`:
   a power-off command**. System suspend/resume alters VBUS in host mode and
   PHY state; runtime PM gates clocks. Coordinate those cases with P-PM.
 
-Historical V AM6 declares `otg = <1>` and `default-host`; current D22 inherits
-CoreELEC `otg = <0>`. W400's DWC2 `controller-type = <3>` is outside its adjacent
-comment's documented 0–2 values. Do not translate that number into standard
-`dr_mode` without matching vendor-driver semantics. R22 DWC3 host metadata does
-not settle gadget/OTG support on the physical board. Neither current host-only
-configuration nor historical OTG strings justify silently excluding supported
-roles or connecting two powered hosts. No new driver fix is selected from
-these static observations alone.
+Historical V AM6 declares `otg = <1>` and `default-host`; D22 inherits CoreELEC
+`otg = <0>`. Matching drivers now resolve the numeric ambiguity: **3 means
+`USB_OTG`**, not an invalid value or standard `dr_mode` enum. The adjacent 0–2
+comment is incomplete. D22's zero disables ID IRQ setup, **not every role/power
+path**. Neither those strings nor R22 DWC3 host metadata settle physical gadget
+support or permit connecting powered hosts. Detailed trace follows.
+
+## Continuation: matching consumers and board history
+
+### GPIO declarations are not equivalent power behavior
+
+V paths below are relative to `drivers/amlogic/usb/`; D22 paths to
+`drivers/usb/`. Both revisions retain matching V2 PHY drivers, not the similarly
+named non-V2 variants. `continuation/source-manifest.json` adds **21 blobs**:
+eight fetched D22 files, seven local V files and six historical DTS versions.
+Each is checked by Git blob and SHA-256; D22 blobs match the previously retained
+complete immutable tree. No installed-kernel/source attestation is implied.
+
+| Boundary | Verified V / D22 consumer behavior | Resolution / remaining limit |
+| --- | --- | --- |
+| USB2 GPIOA_8 | V `phy/phy-aml-new-usb2-v2.c`; D22 `usb2phy/phy-aml-new-usb2-v2.c`: neither reads `gpio-vbus-power`/`gpios` nor calls `gpiod_*` | A_8 declaration is **unconsumed by these matching PHY drivers**. S fixed-regulator/PHY supply path actively drives it. Vendor DT is not evidence of an equivalent A_8 switching sequence; firmware, other owners and physical wiring remain unresolved |
+| USB3 GPIOAO_7 | V `phy/phy-aml-new-usb3-v2.c:547–554`; D22 `usb3v2phy/phy-aml-new-usb3-v2.c:553–559`: property presence gates index-0 GPIO acquisition with `GPIOD_OUT_LOW`, before OTG IRQ condition | String `GPIOAO_7` is not a pin-name translator. `gpios` selects provider and offset. V uses unmanaged acquisition; D22 uses `devm_gpiod_get_index`. Both request logical low, then role helper requests logical 1/0; direction-operation errors are ignored |
+| Provider semantics | V `drivers/gpio/gpiolib-of.c` resolves GPIO phandle/cells; `drivers/gpio/gpiolib.c:gpiod_direction_output` applies active-low inversion | V active-high AO declaration requests low/high without inversion. S main-provider offset 7 remains Z_7. No special vendor translation makes main-bank GPIOAO_7 correct |
+| Shared GPIOH_8 | Initial mainline AM6 actively describes open-drain/high VCC_5V; D22 W400 comments out GPIO control, retained R22 node has none | Absence of vendor control is not proof rail is permanently on, absent, or safe to drive. Keep shared-rail qualification with `drd.80`; HDMI remains a shared S consumer |
+
+USB2 init's `IDPULLUP0`/`DRVVBUS0` writes are PHY register fields, **not writes
+to GPIOA_8**. DWC2 also has a GPIO lookup, but it reads its own node, not the
+USB2 PHY node; inspected board DWC2 declaration has no `gpio-vbus-power`.
+This closes the apparent source-equivalence question without guessing loader
+pin state or removing required USB2 power support.
+
+### Role conflict resolved in software, not on connectors
+
+Both `include/linux/amlogic/usbtype.h` versions define `USB_OTG=3` and
+`USB_PORT_TYPE_SLAVE=2`. W400's controller type 3 coexists with inherited DWC2
+`port-type=2`: peripheral controller participates in glue-controlled routing,
+not a claim of SuperSpeed gadget support. `default-host` has no consumer in
+V `drivers/` or `include/`, nor in the inspected D22 matching PHY/DWC2 sources.
+Do not treat it as an enforced role policy.
+
+D22 trace, at the frozen revision:
+
+1. `dwc_otg/310/dwc_otg_driver.c:1127–1133` reads controller/port types.
+   `usbphy.c:set_device_mode_v2()` selects device routing during clock setup.
+2. At successful probe tail (`dwc_otg_driver.c:1553–1559`), controller type
+   `USB_OTG`, inherited `phy-interface=2` and absent/default-zero `phy-otg`
+   select `aml_new_usb_v2_init()`.
+3. `usb3v2phy/phy-aml-new-usb3-com.c:81–88` dispatches the registered callback;
+   `phy-aml-new-usb3-v2.c:101–150` handles `otg==2` separately, otherwise reads
+   hardware ID, including when **otg==0**. ID=0 requests AO VBUS on, notifies
+   device-stop, then routes host. ID=1 has no corresponding initial else action
+   on that branch. Global-pointer availability/probe success still matter.
+4. Nonzero OTG enables IRQ setup. ID worker host transition requests VBUS on
+   before notification/routing; device transition routes/notifies **before**
+   requesting VBUS off. Neither V nor D22 USB3 shutdown explicitly deasserts
+   that GPIO. These paths do not establish an all-port-off or backfeed guarantee.
+
+V has the same basic controller-type/init relationship and ID-driven host
+initialization. D22's zero therefore means **no automatic ID IRQ switching**, not
+“no DWC2,” “VBUS never driven,” or proven host-only physical support. Recipe config
+retained by the platform audit requests vendor DWC_OTG and USB2/USB3 PHY support;
+it is not the running `.config`. No vendor lifecycle bug is imported or patched,
+and no unsupported-role exclusion follows from these static findings.
+
+### Attributable history, not new electrical evidence
+
+Paths are under `arch/arm64/boot/dts/amlogic/`. Commit objects remain in local
+`linux` Git; scoped diffs/logs are retained in `continuation/history/`.
+
+| Commit | Verified change and consequence |
+| --- | --- |
+| `2cd2310fca4cd3b42ef07f7424b7a5aa7ba86b68` | Initial `meson-g12b-ugoos-am6.dts` already contains wrong `&gpio GPIOAO_7`, A_8 supply on both USB2 PHYs, and H_8 active-high/open-drain rail. Defect did not originate in W400 extraction |
+| `4e025fd91ba32a16ed8131158aa63cd37d141cbb` | Replaces `vbus-regulator` with `vbus-supply`, connecting standard supply lookup; does not correct provider or qualify power wiring |
+| `3cb74db9b2561a25701b9024b9d5c0077c43e214` | Extracts W400 include. All three regulator bodies match initial AM6 and S, ignoring node-name changes |
+| `cb57d2b376ea4dde9da3e3a5253af926c0dbda45` | Vendor AM6 introduction already distinguishes main A_8 from AO_7; USB blocks survive rename through V |
+| `f4ce63ce0e600908d79eb3ea6fec52128187f6f7` | Vendor AM6B inherits AM6 without USB override. Inheritance is source intent, not a unit wiring survey |
+| `c9206b42ccbe339e1c72481cf9fefd3b26d79345` | X96 Max donor analogue has H_8 open-drain **active-low**, unlike AM6. AM6 introduction's “USB config copied” and Tested-by do not explain or validate this polarity difference |
+
+S W400 is also included by GT-King, GT-King Pro, GS-King X and Dreambox family.
+A shared-W400 edit would affect unrelated boards. Any qualified AM6B+ change
+belongs in its independent DTS, with existing standard providers/consumers.
+Mainline/V history is local and complete for these queries; D22 **history was
+not fetched**, only exact pinned files. Author dates on imported vendor commits
+are not proof of transfer chronology.
+
+**Decision:** AO_7 is now an evidenced vendor software consumer, while A_8 is
+not consumed by the matching vendor USB2 drivers. This strengthens the bank
+correction rationale but rules out treating an AO-only change as equivalent
+power behavior. Keep current isolated candidate unchanged. Next facts needed:
+A_8/rail initial ownership and state, AO_7 connection/polarity, H_8 shared-rail
+contract, connector/ID mapping and current/backfeed limits. Use attributable
+board/loader evidence or separately approved collection, not guessed GPIO writes.
+No new deeper implementation gap is established; `.24` retains candidate/build
+work and all existing acceptance/dependency gates.
+
+New D22 PHY/helper/header files retain `(GPL-2.0+ OR MIT)` notices. Vendor DWC2
+entry file retains its distinct Synopsys notice; no blanket GPL assertion or
+vendor code import. Exact bytes stay private with notices. One raw-text fetch
+failed Git-blob verification because UTF-8 replacement changed legacy bytes;
+GitHub's base64 blob response restored and verified exact bytes. Rejected capture
+is retained, never used as source authority.
 
 ## Capability and fixture ledger
 
@@ -210,6 +306,7 @@ From project root:
 
 ```sh
 python3 -B .pi/runs/linux-ugoos-am6b-drd.24/P-USB/check-usb.py
+python3 -I -B .pi/runs/linux-ugoos-am6b-drd.24/P-USB/continuation/check-continuation.py
 ```
 
 **Expected and actual:** 29 pinned blobs and frozen inputs verify; compiled
@@ -225,7 +322,14 @@ that unreferenced bank has no phandle in this compiled AM6 DTB. It does not mean
 the AO controller is absent. Checks use actual main-provider phandle and symbolic
 provider paths, not a fabricated AO number.
 
-Private `README.md` records reproduction, checks and review evidence. Project
-shell/Nix/diff checks cover documentation preservation only. **Not verified:**
+Continuation check verifies 21 additional pinned blobs, V/D22 consumer and
+role-init assertions, unchanged historical regulator bodies and wrong-provider
+negative control. Initial compatible check omitted V's literal space after the
+comma; corrected checker against exact V DTS/driver strings, then passed. These
+are source assertions, not C execution or a new compiled candidate.
+
+Private `README.md` and `continuation/README.md` record reproduction, checks and
+review evidence. Project shell/Nix/diff checks cover documentation preservation
+only. **Not verified:**
 physical wiring, electrical limits, complete supported port/role matrix, external
 SuperSpeed, fresh USB-enabled schema/build or hardware parity. `.24` stays open.

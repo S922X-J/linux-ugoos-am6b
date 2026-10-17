@@ -393,8 +393,12 @@ in `drd.20`; no acceptance or dependency changes.
 S's wrong main-bank GPIOZ_7, shared USB2 PHY supply and glue's probe-time VBUS /
 manual-role effects. Retained P-ID candidate isolates controllers/PHYs and omits
 board supplies; no USB-enabled implementation or safe no-change acceptance.
-Port/electrical/role qualification and candidate/build remain open in `drd.24`;
-no acceptance or dependency changes.
+Continuation traces V/D22 matching drivers: A_8 declaration is unconsumed by
+USB2 PHY drivers; AO_7 is requested independently of OTG IRQ enablement.
+`controller-type=3` means vendor `USB_OTG`; D22 `otg=0` still permits the initial
+role callback. History traces wrong provider to initial mainline AM6, not W400
+extraction. Port/electrical qualification and candidate/build remain open in
+`drd.24`; no acceptance or dependency changes.
 
 ### P-POWER — Regulators clocks and DVFS
 

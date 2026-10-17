@@ -61,7 +61,7 @@ stopped again.
 | Installed DT | `/flash/dtb.img`, SHA-256 `abf2a8d01439d71e5147537cba36286f7ebd259ffe818a5c95374fd57cce19c4` | Gzip AML v2 bundle, four AM6b entries; unique `g12b_AM6b_b4g` entry matches live identity; raw bytes not exported |
 | Matching stored entry | Offset 229376 in decompressed bundle; slot 75776 bytes, FDT totalsize 74533; SHA-256 `4a3e643d1c911af25299f9cf85ecc3d1a15c946730832b2500b008dbb0f27533` | Identity and semantic correspondence, not a trace of loader's selection operation |
 | Observed live FDT | `/sys/firmware/fdt`, SHA-256 `ab0b6116ea385f5f5a866f89e698b71d38f4a522aca371b3e9621563008856bb` | Decoded differences now bounded below; no raw FDT retained because it may contain unit identifiers |
-| Loader / secure firmware | Cached hint says `U-Boot`, not a version; installed boot scripts match pinned C22; saved configured environment CRC passes and its boot-selection commands match that bootstrap; eMMC bootloader region privately fingerprinted | Binary contents remain unclassified; saved environment is not proof of executed loader/version, secure firmware identity or nonpersistent handover |
+| Loader / secure firmware | Cached hint says `U-Boot`, not a version; installed scripts and eight saved definitions match C22. P-MEM's local `AM6_0.5.4n.7z` bootloader payload matches all three stored copies; P-LOADER reverified full chain below | Internal format/stages remain unclassified; package match is not publisher authentication, executed-loader identity or qualified secure/nonpersistent handover |
 | Selected stable S | v7.2.11, `a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea`; tree `f485a526dbd9650749eb6c88b10d725cca615da2`; empty patch stack | B-STABLE selected latest stable at its package start; this packet does not refresh source |
 | S config / toolchain | ARM64 defconfig SHA-256 `c9e63778ea1f8127fe671c20ebafe5de8f1c321ba67987c3cb1b0c23e0b7a340`; GCC 16.2.0, binutils 2.46, dtschema 2026.9; exact pinned Nix inputs in B-STABLE | Not a boot-approved AM6B config/rootfs |
 | S Image | SHA-256 `1cd9d4fa25952974d32e3c3ee772796d7655cf8a2d84ab5ae7ff60c1580ab7ea` from B-STABLE | Reused build record; not booted or rehashed here |
@@ -375,12 +375,18 @@ DTBs, source/artifact/loader-evidence ledger, complete candidate static inventor
 and radio naming handoff. Stored binary investigation ends here with the explicit
 finding **unclassified**, not an invented version or a claim of exhausted research.
 
-**`linux-ugoos-am6b-drd.77` — P-LOADER** now owns exact stored-loader
-provenance/format and documented mainline handover qualification. It consumes this
-packet, sits under the roadmap epic and directly blocks `ocs.5`. It cannot close
-on another unresolved inventory: require attributable byte/source/stage/version
-correspondence and handover requirements, reproducible checks, rights/provenance
-and resolved ambiguity. It starts from retained private capture/manifests,
+**`linux-ugoos-am6b-drd.77` — P-LOADER offline evidence** owns hash-bound
+stored-loader identity, static control-flow analysis and passive metadata.
+User approved separating console-dependent qualification into **`drd.79`**;
+that ticket depends on existing `ocs.4` readiness and blocks `ocs.5`, `drd.17`
+and final `drd.7` acceptance. No memory/handover safety requirement is waived.
+Exact source/build ancestry, every stage/version and complete packaging
+reconstruction remain outside mandatory scope. The two final non-UART checks
+now have bounded results: saved-control/import classification and diagnosis of
+the cached-pointer/mapping interface limit, recorded below. `drd.77` is ready
+for permitted offline closeout; closure means evidence delivered, not boot
+qualification.
+It starts from retained private capture/manifests,
 `bootloader-re/README.md`, `saved-environment/README.md`, script-source checks and
 stored/live DT comparison; capture grants are consumed. No new acquisition or
 execution authority transfers. Any required scope relaxation needs human decision.
@@ -405,6 +411,235 @@ readiness; `ocs.5` owns terminal P-ID/P-SERIAL boot evidence. P-MEM, P-POWER,
 P-THERM and other safe-board packages gate that boot independently. Those are
 not reverse dependencies requiring hardware boot before offline `drd.15` can
 close. No full row/hardware acceptance is claimed, and no requirement is waived.
+
+## P-LOADER continuation: matched bytes and handover requirements
+
+**Current owners:** `drd.77` for offline/passive evidence; `drd.79` for
+console-dependent installed-loader qualification. Both remain open. User has
+no UART path; no console-experiment preparation or execution is planned.
+The scope split supersedes older statements below that make all runtime
+qualification a closure condition of `drd.77`. P-MEM's own acceptance remains
+unchanged; no reverse recovery dependency is added to offline work.
+
+Private evidence: `.pi/runs/linux-ugoos-am6b-drd.77/P-LOADER/README.md`,
+`FLOW-METADATA.md`, `offline-checks/README.md` and `scope-split/`.
+This continuation supersedes the earlier missing-reference finding, not the
+unclassified internal-stage finding. P-MEM's existing report was left untouched.
+
+Fresh execution of P-MEM's unchanged `reference-package/check-references.py`
+verified all four archive/image/container/selected-item chains. The entire
+1,471,856-byte `0.5.4n` bootloader item equals all three captured copies at
+byte 512; tails are zero. Other three candidates do not match. Offset-zero and
+changed-byte controls reject. The package name is not a whole-installed-release
+or publisher-signature claim. No raw payload or unit fingerprint is published.
+
+### Saved routing is not a nonpersistent handover procedure
+
+Pinned C22 scripts and retained saved-environment evidence establish these
+additional static limits; none requires executing the scripts:
+
+- Bootstrap `aml_autoscript` calls `defenv` and unconditional `saveenv`.
+  Subsequent saved `bootcmd` differs: normal SD → USB → eMMC → `storeboot`,
+  with a saving bypass branch when `bootfromnand=1`. Saved value was zero.
+- SD/USB paths sequence `source`, `autoscr`, then `cfgload_env` without explicit
+  success guards between them. That fallback is inside the successful initial
+  `cfgload` load branch, not a fallback for missing `cfgload`. The eMMC loop
+  has neither that environment fallback nor an explicit break after returning
+  script execution.
+- `Generic_cfgload.src:14–15` imports `resolution.ini` and `config.ini` without
+  a variable allowlist. Subject to loader import semantics, values can affect
+  later device/address choices and boot arguments. Installed file contents or
+  absence are not established by this packet. Existing bootargs are appended,
+  not replaced with a clean mainline command line.
+- Kernel/DT loads and `bootm` calls at `:33–40` lack explicit load-failure
+  guards. DT is loaded separately, with no explicit DT argument to `bootm`.
+  Returned attempts can leave changed variables/buffers for subsequent commands.
+  Filename `kernel.img` does not identify a supported mainline image format.
+- Withheld `preboot`, `storeboot` and `storeargs` values remain unknown.
+  Allowlisted lexical hints are not a complete call graph or proof of writes.
+  Neither ordinary routing nor absence of a literal write in cfgload establishes
+  whole-path nonpersistence.
+
+### Kernel-side requirements, not installed-firmware guarantees
+
+Twenty retained source identities were freshly verified: S's boot ABI and
+PSCI/Meson sources against P-ID's built-source manifest, C22 fetch bodies against
+Git blob/SHA-256 records, and D22 secmon against its pinned manifest.
+
+| Boundary | Source-backed requirement / unresolved correspondence |
+| --- | --- |
+| ARM64 entry | S `Documentation/arch/arm64/booting.rst` requires initialized usable RAM, reserved firmware-owned memory, valid Image placement/size/decompression, aligned DTB, correct initrd placement, DMA quiescence, registers, exception level, cache/MMU, timer and coherency state. Loader `bootm` implementation/build and exact selected image must establish compliance; scripts alone cannot |
+| PSCI | S `drivers/firmware/psci/psci.c` probes `PSCI_VERSION`; both 0.2/1.0 DT paths reach negotiation. `arch/arm64/kernel/psci.c` supplies MPIDR and physical secondary entry to CPU_ON. Firmware service and secondary holding memory must remain protected. DT compatible strings and unsupported migration queries cannot establish negotiated version or BL32 absence |
+| Meson shared buffers | S `drivers/firmware/meson/meson_sm.c` queries bases through `0x82000020`/`0x82000021`, then maps 4 KiB each with `ioremap_cache()`. No size negotiation, reserved-memory lookup or reservation creation occurs there. Valid accessible bases, compatible cache policy and protected backing throughout service use require firmware evidence; addresses are not established here |
+| Vendor comparison | D22 `drivers/secmon/secmon.c` defaults to 24 KiB input/4 KiB output, with optional size-query function supplied by DT. Separate 3 MiB `reserve_mem_size` is not shared-buffer size. Locally commented `USE_CMA` controls allocation/MMU-clear code; it does not identify Android package compiler flags or installed firmware behavior |
+| DT transformation | Stored CoreELEC 3 MiB/no-map → live 4 MiB/no-map remains observed, not causally explained. Matched package's 4 MiB/reusable declaration corroborates dimensions, not writer, lifetime or mapping policy. Neither source trace supplies the loader fixup implementation |
+
+P-MEM `drd.16` and owner qualification `drd.78` receive these requirements, not
+new physical ranges. Preserve candidate BL31/BL32 descriptions pending evidence:
+combined containment of observed secmon is insufficient; enlarging BL31 alone
+creates overlap, and removing BL32 or copying `reusable` is unjustified.
+`ocs.4` owns recovery/procedure readiness; `ocs.5` owns actual selected-copy,
+image/DT and post-fixup evidence. No dependency or acceptance requirement changed.
+
+Next evidence needed: applicable monitor/shared-buffer and DT-fixup contract
+for the matched loader, plus privacy-safe imported configuration and relevant
+control definitions for the nonpersistent path. Exact source/build reconstruction
+is no longer mandatory under the approved scope revision. Retained redactions
+cannot reconstruct withheld values.
+At that first checkpoint no new collection or acquisition had occurred. The
+subsequent authorized read-only continuation follows; neither pass establishes
+a completed no-change qualification.
+
+### Read-only continuation: candidate fixup mechanism and observed ABI
+
+User explicitly reaffirmed static-analysis and read-only boot-configuration
+permission. Approval record `s8j` binds one scoped SSH collection to that
+instruction; it succeeded in 0.495 seconds with 17,751 sanitized bytes and no
+stderr. Collector ran from stdin without installing a device file. No device
+configuration writes or boot-script/bootloader-command execution; no register or
+secure-content reads. Ordinary SSH audit/cache/read-I/O effects remain. Private evidence:
+`P-LOADER/config-read/{execution.json,collection.json,reconciliation.json}`.
+
+| Fresh reference observation | Meaning / limit |
+| --- | --- |
+| Cached PSCI 1.0, SMCCC 1.1; migration query unsupported | Reported reference boot ABI, not negotiated mainline result, stage version or BL32-absence proof |
+| Root and reserved-memory each use two address/two size cells | Resolves previously missing live cell-width metadata for this collection; older snapshots remain historical |
+| Live secmon pool 4 MiB at `0x05000000`; consumer `reserve_mem_size` 3 MiB | Distinguishes rounded pool description from consumer field; neither establishes required firmware ownership |
+| Consumer `clear_range = <0x05100000 0x01e00000>` | 30 MiB declaration, not an observed clear operation or a secure-buffer size |
+| Consumer SMC IDs `0x82000020`, `0x82000021`, size-query `0x8200002a` | DT-described interface. No physical buffer bases/sizes matched the fixed cached-log parser; no direct SMC or memory read attempted |
+| Saved environment whole-copy hash unchanged; address values recovered numerically | Preserves prior eight script matches. Saved `loadaddr=0x01080000`, DT address `0x01000000`, `fdt_high=0x20000000` are not approved candidate load addresses |
+| Both imported config files exist | Resolution file has three recognized assignment names; config has `keymap` plus one unclassified active assignment. Values remain withheld by strict filter; complete import/control-flow interpretation remains open |
+
+Public-source work now identifies a **concrete comparative fixup implementation**,
+not merely arithmetic similarity. Nine source blobs from Hardkernel's G12B
+U-Boot branch were verified at `7d5876d36f4120034f1902b12d6799b147bec884` by
+Git blob ID and SHA-256; exact manifest in `P-LOADER/research/`.
+
+- Amlogic-attributed [`common/cmd_rsvmem.c`](https://raw.githubusercontent.com/hardkernel/u-boot/7d5876d36f4120034f1902b12d6799b147bec884/common/cmd_rsvmem.c)
+  reads firmware-populated reservation registers in its own boot-time execution,
+  then rounds the `shared-dma-pool` size/allocation window up to 4 MiB while
+  preserving `no-map`/`reusable` flags. It writes the unrounded size into
+  `/secmon/reserve_mem_size`. This can produce the observed 3 MiB consumer /
+  4 MiB pool distinction. Contiguous BL31/BL32 handling can merge sizes and
+  alter `clear_range`; observed dimensions alone cannot identify those stages.
+- With `CONFIG_CMD_RSVMEM`, [`common/bootm.c`](https://raw.githubusercontent.com/hardkernel/u-boot/7d5876d36f4120034f1902b12d6799b147bec884/common/bootm.c)
+  calls `rsvmem check` for non-standalone images and returns its failure.
+  **Conditional candidate incompatibility:** the current mainline DT lacks
+  `/reserved-memory/linux,secmon` and `/secmon`, which this implementation
+  expects. If the installed path enforces this code, the existing DT fails
+  that fixup. Renaming nodes or copying vendor reservations is not an approved
+  workaround; installed implementation/build applicability must be established.
+- The inspected memory fixup writes `reg` without replacing `linux,usable-memory`.
+  W400 source includes a 128 MiB top-hide constant, but additional bank clamping
+  and a later Hardkernel-specific override prevent claiming an exact reconstruction
+  of this unit's `0xed000000` value. G12B shared-buffer callers corroborate SMC
+  base-query IDs, not firmware buffer capacity or lifetime.
+- The [vendor AM6B Plus page](https://ugoos.com/ugoos-am6b-plus-2021) explicitly
+  lists 0.5.4n, dated September 25, 2024, with added DDR-chip support. It supplies
+  release attribution, not authentication of the local archive or a loader build
+  manifest. The inspected Hardkernel commit is later and is **not established
+  as Ugoos source**.
+
+Collector RED/GREEN tests, inherited-helper identity checks and independent safety
+review passed after fixing output-size accounting, PATH lookup, config/DT parent
+symlink handling and timeout cleanup. Full relevant source/collection checks pass;
+no build/schema/boot result is implied. P-MEM receives these observed fields and
+conditional compatibility findings; its existing edits remain untouched. Continue
+loader-specific compatibility and configuration classification within the authorized
+read-only scope. Under the subsequent approved scope revision, internal stage
+identity is not a closure prerequisite. Required secure-memory protections/lifetimes
+and candidate DT-path behavior remain unresolved; irreversible changes are not
+the next prerequisite.
+
+### Control-flow and reservation-metadata follow-up
+
+User authorized further read-only checks, not a RAM-DT or boot experiment.
+Two one-shot collections (`czx`, `9bh`) succeeded without device configuration
+writes or stored-command execution. Environment/config fingerprints remain
+unchanged. Private evidence: `P-LOADER/FLOW-METADATA.md` and `flow-read/`.
+
+- Secmon driver is bound to the expected device. Consumer/pool status properties
+  are absent, `secmon/no-memory` is absent, and the pool retains `no-map` without
+  `reusable`. Expanded cached-message matching found input-base candidate
+  `0x050fe000`, output-base candidate `0x050ff000`, and 3 MiB `reserve_mem_size`.
+  The earlier prefix-restricted parser missed these source-message suffixes.
+  Cached records are not authenticated caller or complete firmware-footprint proof.
+- Both bases, and hypothetical mainline 4 KiB mappings at them, fit inside the
+  observed 4 MiB pool and inherited 35 MiB union. **Buffer capacities remain
+  unknown.** A separately bounded join against `/proc/vmallocinfo` returned
+  `mapping_missing_or_ambiguous`; no extent was derived and no retry occurred.
+  Adjacent bases do not establish one-page capacities or lifetime guarantees.
+- Eight C22 saved definitions still match exactly. Six more definitions match
+  verified public W400 defaults, including `factory_reset_poweroff_protect`
+  and `upgrade_check`. These establish command-text correspondence, not installed
+  implementation ancestry. Failed-wipe flags can select recovery; upgrade step3
+  selects `update`. Saved step2 does not prove the value after earlier commands.
+- Expanded `preboot`/`storeboot` outlines identify recovery/update reachability.
+  A returning vendor boot attempt can continue through `storeargs` into `update`;
+  removable recovery can execute `aml_autoscript`. Some custom tokens and
+  transitive definitions remain withheld/uncollected. Lexical outlines lose
+  quoting information and are not a complete execution graph.
+- Resolution/keymap values are partly classified; one config assignment remains
+  outside inspected source vocabulary. Imports and implicit loader effects are
+  still not fully qualified. No evidence supports treating the existing normal,
+  bootstrap or recovery chain as a nonpersistent test wrapper.
+
+A separate DT copy changed only in RAM normally leaves the stored copy intact,
+which a normal boot reloads. That is **not a guaranteed recovery procedure**:
+wrong addresses or fixups can hang firmware, SSH may be unavailable, and persistent
+writes would survive reboot. Any later experiment needs verified-safe placement,
+early observation, power-cycle/known-good-media recovery and explicit stop-on-failure
+rather than default-script fallthrough. No RAM-DT load, fixup, boot or reboot was
+performed. Full firmware exclusions, buffer contract and candidate DT-path behavior
+remain open; P-MEM is unchanged.
+
+### Final passive checks and offline handoff
+
+Private evidence: `P-LOADER/passive-final/README.md`, collection/execution records,
+source checks and frozen input manifest. No boot, command-script execution,
+security-setting change, register/SMC or secure-content read occurred.
+
+- Saved environment and both INI file hashes remain unchanged. Literal-reference
+  inspection covers 27 present saved definitions. `usb_burning` (`update 1000`)
+  and `sdc_burning` (`sdc_burn ${sdcburncfg}`) now exactly match public W400
+  defaults. This raises comparative saved-default matches from six to eight;
+  the original eight C22 matches also persist. This is text correspondence,
+  not proof of installed built-in implementations or executed branches.
+- One custom literal `run` target is present; its name/value remain private and
+  it has no further recognized literal `run` references. The current unknown
+  INI assignment is single-quoted data, does not replace an inspected control
+  definition and is not referenced by inspected Generic/saved script text.
+  Neither observation proves arbitrary command effects absent. Lexical outlines
+  preserve quote tokens now but remain incomplete hush semantics; runtime
+  expansion, built-ins and hidden effects belong to `drd.79` qualification.
+- `ceboot` is absent from the saved copy but `/flash/cfgload_env` is present and
+  exactly matches the 2,245-byte text generated by pinned C22's
+  [script recipe](https://raw.githubusercontent.com/CoreELEC/CoreELEC/75626f5a6e955cdee0aa1a4c97b0d8660e1ea1af/projects/Amlogic-ce/packages/tools/u-boot-script/package.mk)
+  from `Generic_cfgload.src`. That resolves the fallback-file correspondence,
+  not actual import/boot execution or files on other media. Local reproduction
+  showed the initial parser rejects that continuation syntax; the failed remote
+  attempt did not identify its error location. Both records are retained.
+  A separately approved exact-template comparison succeeded without parsing or
+  exporting unknown script text.
+- Mapping diagnosis found two `secmon_probe` caller records with reported areas
+  of 8,192 and 28,672 bytes. Their displayed address differences do not equal
+  those sizes; no cached pointer matched a displayed start or contained range.
+  All 2,289 records parsed numerically; none had zeroed ranges or whitespace
+  mismatches. Thus the old failed join does **not** establish missing mappings.
+  Observed `kptr_restrict=0` is not raw-pointer permission:
+  [pinned K22 `%pK` formatting](https://raw.githubusercontent.com/CoreELEC/linux-amlogic/968a93c28223f72ff94e706eabb0277292bac878/lib/vsprintf.c)
+  hashes pointers by default. This explains the unusable address join under
+  inspected source; pointer policy was not changed. Subtracting K22's guard page
+  conditionally yields 4 KiB and 24 KiB mapped extents, consistent with D22
+  defaults, but neither assigns records to input/output bases nor establishes
+  firmware capacities, ownership or lifetime.
+
+These bounded results satisfy the two remaining passive questions; they do not
+claim all conceivable passive research exhausted. Runtime memory/buffer contract,
+installed DT-path compatibility and nonpersistent failure/return behavior remain
+with blocked `drd.79`; `ocs.4` owns readiness and `ocs.5` actual mainline evidence.
+Inherited reservations and P-MEM acceptance remain unchanged. No console-dependent
+experiment preparation resumes without access and approval.
 
 ## Source findings and naming decision
 
@@ -594,7 +829,7 @@ Focused source check failed before board existed, then passed. Two clean DTB
 builds, compiled-property assertions and schema checks now pass (below).
 Missing hardware facts block boot/full acceptance, not this narrowly declared
 offline coding work. No deeper new driver/API gap was
-established; existing owners and P-LOADER `drd.77` cover remaining qualification
+established; existing owners and P-LOADER `drd.79` cover remaining qualification
 and boot gates. **Offline closeout follows final review and verified preservation;
 it does not wait for serial boot or downstream safety packages.**
 

@@ -363,6 +363,12 @@ The creation-time dependency snapshot below remains historical.
 
 **Checks/acceptance:** Schema and polarity/provider assertions; card detection/insertion/removal and supported timing/I/O integrity on exact disposable removable medium. Bind every write range and recovery; no internal writes inferred.
 
+**Source checkpoint (2026-10-17):** [P-SD](work-packages/P-SD.md) traces D22's
+matching AXG driver inversion: vendor active-high and S active-low both mean
+low-present for valid reads. No polarity flip is justified. Physical bias,
+supplies/timing, disposable fixture and SD-enabled candidate/build remain open
+in `drd.20`; no acceptance or dependency changes.
+
 ### P-EMMC — Internal eMMC read parity
 
 **Evidence:** `docs/platform-evidence.md`. **O:** `linux-ugoos-am6b-drd.22`. **V:** `linux-ugoos-am6b-drd.23`.

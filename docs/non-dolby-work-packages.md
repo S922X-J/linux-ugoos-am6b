@@ -395,9 +395,20 @@ in `drd.20`; no acceptance or dependency changes.
 
 **Files/source boundaries:** `arch/arm64/boot/dts/amlogic/meson-g12b-w400.dtsi`; `arch/arm64/boot/dts/amlogic/meson-g12b-s922x.dtsi`; `drivers/clk/meson/g12a.c`; `drivers/pwm/pwm-meson.c`; `drivers/regulator/pwm-regulator.c`; `drivers/cpufreq/cpufreq-dt.c`; `Documentation/devicetree/bindings/regulator/pwm-regulator.yaml`.
 
-**Smallest work:** Reconcile 1500 ns table PWM versus 1250 ns inverse-duty U, regulator transfer function and A53/A73 safe supported OPPs. B-FACTS supplies conservative boot safety; this package establishes full supported transitions. No selecting maxima from either tree or overclock authority.
+**Smallest work:** Reconcile 1500 ns table PWM versus 1250 ns inverse-duty U, regulator transfer function and A53/A73 safe supported OPPs. B-FACTS identifies unresolved boot-safety facts; it does not establish a safe voltage/frequency envelope. This work establishes full supported transitions. No selecting maxima from either tree or overclock authority.
 
 **Checks/acceptance:** Unit-safe voltage/duty/frequency assertions and schema; instrumented rail/frequency transitions, stability and supported clocks within reviewed limits/stop conditions. P-THERM supplies calibration/cooling safety before load.
+
+**Human-approved refinement (2026-10-17):** [P-POWER inventory](work-packages/P-POWER.md)
+closes `drd.26` only as verified offline evidence/handoff. `linux-ugoos-am6b-drd.80`
+owns unresolved rail/PWM/CPU-DVFS qualification and candidate/build, including all
+retained OPP rows and the vendor A73 downward-voltage step. `linux-ugoos-am6b-drd.81`
+owns surviving shared-clock/provider handover, assignments, MPLL initialization,
+cleanup and shutdown qualification/build. Each depends on `drd.26` and directly
+blocks `ocs.5`, `drd.27` and `drd.7`; no reverse runtime edge. Exact files,
+fixtures, focused tests, build/schema and initial-state/electrical gates remain
+in those Beads and the report. No kernel correction, safe no-change conclusion
+or scope reduction is implied. Runtime `drd.27` and P-THERM requirements remain.
 
 ### P-THERM — Thermal sensors and cooling
 

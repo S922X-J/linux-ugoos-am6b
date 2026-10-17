@@ -146,6 +146,69 @@ transition, actual clock accuracy or sustained load. Candidate CPU OPP isolation
 also means passive CPU cooling cannot be restored by guessing a supply table;
 `drd.80` coordinates actual cooling bindings/registration with P-THERM.
 
+## USB-rail ownership follow-up — `drd.80`
+
+User authorized read-only inspection of the existing CoreELEC reference unit.
+Private evidence: `.pi/runs/linux-ugoos-am6b-drd.80/USB-rails/`, including
+`live/{target-lines.json,dt-topology.json,pinctrl-analysis.json}`. Identity checked
+as UGOOS AM6B, CoreELEC, Linux 5.15.196. No GPIO line request/value operation,
+register/debugfs/SMC access, role/power change, reboot or physical attachment.
+This finishes a bounded evidence pass, **not `.80` qualification or closure**.
+
+| Pin / boundary | Fresh observation and matching source | Limit |
+| --- | --- | --- |
+| GPIOA_8 | Vendor main-provider offset58: no GPIO consumer, v2 flags4 (`INPUT`). USB2 PHY driver is bound; live DT retains A_8 declaration, which matching V/D22 V2 driver does not consume | **Input flag is not hardware direction readback**, as explained below. Initial loader owner/state, mux and pulls remain unknown |
+| GPIOH_8 | Vendor main-provider offset25: no GPIO consumer, flags4. Live VCC_5V fixed regulator is bound, but has no GPIO or `pinctrl-0`; boot/always-on and 70000µs delay remain declarations | Does not establish pin release, measured voltage, permanent-on rail or safe disable |
+| GPIOAO_7 | AO-provider offset7: consumer `ffe09080.usb3phy`, flags9 (`USED\|OUTPUT`), active-low flag clear. Live DT provider and bound `amlogic-new-usb3-v2` driver agree | Driver ownership/output request established; current output value, switch wiring and backfeed protection not measured |
+| USB topology | Hub `1a40:0101` at `1-1`, storage `0781:5567` at `1-1.3`, both 480Mbit/s; separate SuperSpeed root hub reports 5000Mbit/s | No external SuperSpeed device, physical connector mapping or rail-current measurement. Hub descriptor power flags and four downstream ports are declarations, not electrical topology |
+
+**Correction to initial live-read shorthand:** D22
+`drivers/gpio/pinctrl/pinctrl-meson.c:742–755` registers direction-input/output
+callbacks but **no `get_direction`**. K22 `drivers/gpio/gpiolib.c:756–766`
+initializes `FLAG_IS_OUT` from callback availability when readback is absent;
+`drivers/gpio/gpiolib-cdev.c:2023–2105` exports descriptor direction/bias flags.
+Thus “unclaimed inputs” meant framework metadata, not verified physical inputs.
+A_8/H_8 may retain firmware state unknown to this interface. No GPIO request was
+made to refresh it. Missing line names also match D22's disabled name-assignment
+block. The legacy line-info ioctl returned EINVAL; v2 succeeded. Installed
+configuration was not recovered, so the precise legacy rejection cause is open.
+
+Live DT supplies no selected A_8/H_8 pull configuration. A_8's `pdm_din0_a`
+group remains unreferenced, with no parent phandle or matching PDM consumer;
+AO_7's JTAG group is referenced only by disabled `/jtag`. These facts exclude
+those **declared active DT paths**, not firmware muxing or every possible writer.
+K22 `drivers/regulator/fixed.c` uses empty normal fixed-voltage ops and optional
+GPIO acquisition; the GPIO-less VCC_5V node is not a rail readback mechanism.
+
+Comparative Hardkernel W400 source at
+`7d5876d36f4120034f1902b12d6799b147bec884` narrows intended behavior but is not
+matched Ugoos firmware. Its SCP `pwr_ctrl.c` releases H_8 output-enable for 5V on
+and enables output for off; the off path does **not** explicitly clear the output
+latch. This agrees with D22's “Output disable= Enable VCC5V” comment, not measured
+AM6B+ behavior. Its loader USB callback selects **H_6**, so it cannot establish
+A_8/AO_7 ownership. The historical V BL301 manager's `enable_system_power` setting
+is sent through a sysfs-triggered SCPI handler, not argument parsing alone; no
+current invocation or matching R22 firmware policy is established.
+
+The primary [Silergy SY6280/SY6280A Rev1.0E datasheet](https://www.silergy.com/download/downloadFile?id=4369&type=product&ftype=note)
+specifies active-high EN,
+programmable ISET current limit, reverse blocking **after disable**, and
+**no automatic output discharge for SY6280A**. The mainline part comment belongs
+to A_8, not AO_7. Neither fitted part, ISET resistor, orientation, EN pulls,
+bypass paths nor actual connector branches are established. Component protection
+must not be promoted to board-wide backfeed safety.
+[Ugoos's family USB FAQ](https://ugoos.com/usb-interface-tips-and-policy) supports
+retaining OTG/PM investigation, but supplies no pin-level electrical contract.
+
+**Remaining gate:** attributable A_8 initial hardware state and switch connection,
+H_8 shared-rail control/loads, AO_7 topology and current/backfeed/discharge limits.
+Metadata cannot resolve these. Matching board/loader evidence or a separately
+bounded electrical investigation is required; no blind toggles or switching of
+reference USB storage. Searches found comparison sources, not an attributable
+AM6B+ schematic or matching initial-power implementation. No absence-of-hardware
+claim, speculative candidate change, build exemption or dropped requirement follows.
+`.24` retains USB candidate/port/role work; all broader `.80` obligations remain.
+
 ## Surviving shared-clock and power-provider effects
 
 `drd.81` owns these candidate-specific effects. Source paths refer to S and the

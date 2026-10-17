@@ -223,6 +223,24 @@ failed Git-blob verification because UTF-8 replacement changed legacy bytes;
 GitHub's base64 blob response restored and verified exact bytes. Rejected capture
 is retained, never used as source authority.
 
+### Live ownership follow-up in `drd.80`
+
+[P-POWER's USB-rail follow-up](P-POWER.md#usb-rail-ownership-follow-up--drd80)
+records fresh authorized reference-OS metadata and matching pinctrl/gpiolib
+source. AO_7 is owned by `ffe09080.usb3phy`; A_8/H_8 have no reported GPIO
+consumer. Their `INPUT` flags are **descriptor bookkeeping, not hardware
+readback**: matching vendor pinctrl lacks `get_direction`. Do not infer released
+pins, rail state or pulls from the initial “unclaimed inputs” shorthand.
+
+Live DT retains unused USB2 A_8 declaration and GPIO-less VCC_5V regulator.
+No selected A_8/H_8 pull configuration was found; candidate A_8 PDM group is
+unreferenced and AO_7 JTAG consumer disabled. Hub/storage remain enumerated at
+480Mbit/s; no chassis/rail mapping follows. Comparative W400 firmware is not
+matched Ugoos firmware. SY6280A has no automatic output discharge, and its
+mainline comment belongs to A_8, not AO_7. Initial state, actual switches and
+backfeed limits remain unresolved. No line/value operation, USB power/role
+change or candidate edit occurred; full `.24` acceptance stays unchanged.
+
 ## Capability and fixture ledger
 
 Historical [product inventory](../feature-matrix.md) records advertised

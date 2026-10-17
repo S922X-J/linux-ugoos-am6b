@@ -25,9 +25,9 @@ requirements. Both directly block baseline `ocs.5`, power runtime `drd.27` and
 final acceptance `drd.7`. No requirement is removed, no hardware result is
 upgraded, and no reverse runtime prerequisite is added to offline analysis.
 
-Only this report and its package-map entry change tracked project documentation.
-Private checks and Beads preserve exact evidence and decisions. Kernel, tests,
-patch series, config, dependencies and gitlink remain unchanged.
+The original inventory changed this report and its package-map entry; later
+checkpoints update this report. Private checks and Beads preserve exact evidence
+and decisions. Kernel, tests, patch series, config and gitlink remain unchanged.
 
 ## Source, stack and rights ledger
 
@@ -229,6 +229,129 @@ shutdown unresolved. Blind provider disable or `clk_ignore_unused` /
 `pd_ignore_unused` workaround is not selected. A no-change conclusion needs an
 applicable initial-state/shared-consumer contract plus build/test evidence.
 
+## Shared-provider continuation — `drd.81`
+
+**2026-10-17 offline checkpoint; qualification remains open.** Private evidence:
+`.pi/runs/linux-ugoos-am6b-drd.81/P-POWER/` (E81), containing 25 immutable S
+source copies, input hashes, `check-provider.py`, `static-check.json` and the
+state/error ledger in `README.md`. No kernel, patch, config or gitlink changed.
+The retained 502-node inventory and candidate DTB/config hashes above still apply;
+this is a deeper source interpretation, not a newly built successor inventory.
+
+### Initialization and assignment are separate effect boundaries
+
+`drivers/clk/meson/meson-clkc-utils.c:29–57` registers every non-null clock in the
+selected G12B table before publishing its provider. CCF invokes each `.init`
+before resolving its parent and establishing critical-clock references
+(`drivers/clk/clk.c:3958–4060`). The four MPLL initialization sequences therefore
+remain even with no enabled audio/display client. Their helper checks regmap
+acquisition, but does not propagate initialization write errors; success is not
+verified hardware state (`clk-mpll.c:127–155`, `parm.h:30–42`).
+
+**Additional initialization effects:** registered GP0 and HIFI PLL DCOs use
+`meson_clk_pll_init()`, assert reset, write six CNTL1–6 constants and release
+reset. Neither selected descriptor has `CLK_MESON_PLL_NOINIT_ENABLED`, so its
+already-enabled bypass does not apply. HIFI's round-closest flag is unrelated.
+See `g12a.c:397–451,537–592,4825–4826` and `clk-pll.c:310–340`.
+GP0/HIFI can feed VPU/display paths; disabling Linux consumers is not permission
+to disturb firmware use. These sequences also discard write errors. They extend
+the original MPLL finding, not prove a glitch occurred. SYS/SYS1 have no such
+initialization table; critical registration can still enable them. PCIe uses
+regmap-only `.init`, not its later enable-time PLL sequence.
+
+The six power-controller assignments execute only after clocks become resolvable,
+through `platform_probe()` before domain attachment and driver probe. Exact order:
+VPU_0_SEL parent, VPU final parent, VAPB_0_SEL parent, VAPB final parent, then
+VPU_0 rate and VAPB_0 rate. Zero slots skip setters. Lookup/parse/allocation errors
+can abort after earlier changes; parent/rate **setter** failures log and continue.
+No transaction restores earlier assignments (`clk-conf.c:15–196`,
+`drivers/base/platform.c:1413–1448`). A later probe failure is not an unchanged
+clock tree; retry may reapply defaults. Requests remain 666666666/250000000 Hz,
+not measured rates or approved limits.
+
+### Shared-consumer and cleanup map
+
+| Surviving boundary | Source-bound ancestry and protection | Remaining limit |
+| --- | --- | --- |
+| `clk81` | Read-only parent mux admits xtal, FCLK_DIV7, MPLL1, MPLL2, FCLK_DIV4, FCLK_DIV3, FCLK_DIV5; critical enable recursively counts its **selected** ancestors | Does not protect all possible parents, undo earlier MPLL init or establish actual selection |
+| CPUs | Six DT declarations select CPU_CLK (A53) or CPUB_CLK (A73). G12B paths use SYS1/SYS respectively or dynamic xtal/FCLK_DIV2/FCLK_DIV3 paths. SYS/SYS1 DCO and FCLK_DIV2/3 are critical | Missing OPP/supply links do not eliminate provider registration effects; no DVFS transition qualified |
+| AO and console | AO `mpeg-clk` input is `clk81`; AO peripheral gates, including UART, directly use that input. Selected UART obtains enabled pclk/xtal/baud handles | AO's separate read-only clk81 mux also admits RTC-derived input; do not conflate it with every AO gate. Firmware RTC/CEC users remain unknown |
+| Reset, IRQ, buses | Main reset and GIC/GPIO-IRQ DT nodes have no explicit clock properties. HHI describes reset/GIC/DDR/bus gates under `clk81`, with `CLK_IGNORE_UNUSED` | Absence of DT clock edges is not absence of physical dependence or firmware users |
+| Thermal | Both available sensors declare CLKID_TS, whose read-only divider uses xtal; thermal driver prepares/enables that gate | Not an MPLL path; divider state/calibration and cooling qualification remain P-THERM |
+| VPU/VAPB | Branch gates retain `CLK_IGNORE_UNUSED`; firmware-on VPU initialization takes VPU/VAPB references | Leaf ignore flag alone does not acquire ancestor references. Firmware-off branch takes none |
+
+Evidence: `g12a.c:207–325,856–917,1068–1414,2522–2579,2808–2929,3093–3235,
+4154–4184,4398–4486`; `g12a-aoclk.c:41–69,294–322`;
+`meson_uart.c:665–684`; selected reset/thermal sources in E81.
+`static-check.json` preserves all 12 available DT nodes with `clocks` properties,
+including both provider inputs and six CPU declarations—not 12 proven active
+hardware consumers or a complete firmware consumer list.
+
+Late clock cleanup visits children first, then each node's software counts and
+ignore flag. Roots and orphans both participate. Critical references protect their
+selected ancestor chain; an ignored child with no counts does not prevent another
+ancestor from being gated (`clk.c:1445–1558`). Thus “all MPLLs will be disabled”
+and “critical clk81 protects all MPLLs” are both unsupported. Firmware ownership,
+selected parents and actual counts are needed; no ignore-unused workaround chosen.
+
+### Domain states, normal cleanup, errors and shutdown
+
+G12A-compatible power provider on G12B registers VPU, ETH, NNA and ISP. Only VPU
+has the expected 11 resets and two clocks. Its state predicate reads sleep bit8;
+NNA/ISP use masks16–17/18–19. **Any set masked bit is classified OFF**, including
+partial two-bit states. Memory, isolation, reset and clock state are not checked;
+`regmap_read()` errors are ignored. ETH has no predicate and initializes software
+OFF without measuring or switching its memory state (`meson-ee-pwrc.c:85–125,
+238–288,349–356,431–495`). Driver descriptors do not prove all IP is usable on S922X.
+
+| Entry/state | Source behavior | Qualification gap |
+| --- | --- | --- |
+| VPU sleep-clear at init | Prepare/enable both clocks; set `GENPD_FLAG_ALWAYS_ON`; initialize genpd ON | Does not validate pipeline state or undo preceding assignments/PLL writes |
+| VPU sleep-set at init | Initialize OFF, without clock enable or ALWAYS_ON | Inconsistent memory/isolation/clock state can remain unrecognized |
+| NNA/ISP sleep-clear | Initialize ON without VPU's clock accounting/ALWAYS_ON | Firmware users lack a declared handover policy |
+| Normal cleanup | With selected `CONFIG_PM_GENERIC_DOMAINS_OF=y`, initially-on domains receive `stay_on`; provider registration installs sync-state handling, which clears it and attempts normal power-off. Late unused-domain work also queues power-off | Exact sync/probe timing matters. ALWAYS_ON still protects VPU through normal genpd guards; NNA/ISP may become eligible after sync, even before shutdown |
+| Power-on callback | Clear sleep, wait20µs; clear memory masks, wait20µs; assert reset; clear isolation; deassert reset; prepare/enable clocks | Register errors ignored. Reset/clock errors return after earlier writes, without whole-domain rollback |
+| Power-off callback | Set sleep, wait20µs; set memory masks, wait20µs; set isolation; if clocks exist wait20ms then disable/unprepare | No reset assertion or checked register results; returns success. Clock decrement need not gate hardware if another reference remains |
+| Init/provider failure | No driver-side removal of earlier initialized genpds or balancing of a successful VPU enable after later failure | Managed clock-handle release is not disable/unprepare. Bulk-enable failure unwinds its own references, not prior domain writes |
+| Bound-driver shutdown | Directly call OFF for sleep-clear VPU/NNA/ISP; skip ETH | Bypasses ALWAYS_ON, `stay_on`, consumer/subdomain guards and genpd accounting. Failed probe is distinct: platform shutdown dispatch requires bound driver |
+
+Evidence: `meson-ee-pwrc.c:359–575`; `drivers/pmdomain/core.c:950–1088,
+1365–1387,2375–2459,2750–2846,3684–3702`; `clk-devres.c:240–276`;
+`clk-bulk.c:178–248`. E81 distinguishes attempted effects from observed results.
+No injected failure, register measurement, actual domain transition or damage is
+claimed. These paths require focused C/state/failure tests before any fix; source
+string/order assertions alone cannot qualify them.
+
+### Candidate disposition and next boundary
+
+**Retain candidate solely as unqualified evidence.** Neither a board-local
+correction nor safe no-change is selected. Deleting assignments cannot resolve
+PLL initialization, missing firmware references, sync-state cleanup or shutdown.
+Blind shared-provider disable, guessed rates and blanket ignore flags remain out.
+
+Required handover contract must bind the installed loader context and candidate
+entry state, not current vendor runtime alone: all affected PLL/divider/mux/gate
+states and consumers (including firmware-only display/AO paths); domain
+sleep/memory/isolation/reset consistency; ownership transfer; permitted transitions,
+error recovery and shutdown policy. [Retained P-LOADER evidence](P-ID.md#offline-disposition-and-explicit-follow-on-ownership)
+associates the `0.5.4n` payload with three stored copies, but does not establish
+these clock/domain entry fields. Its approved scope excludes mandatory exact
+source/build ancestry, every internal stage/version and complete package
+reconstruction; this checkpoint does not reinstate them. Console-dependent
+qualification remains with `drd.79`. A comparable W400 implementation or version
+string alone cannot supply the missing contract. Unknowns are not implicit OFF.
+
+Next source-only work may resolve fields from attributable retained evidence;
+otherwise separately scope a bounded pre-baseline diagnostic with exact
+unit/loader/rootfs/source, lawful payloads, measurement uncertainty, effects,
+limits, stop conditions and recovery/rollback **before approval**. No raw register,
+SMC/debugfs, board, firmware acquisition/execution, VM or build authority is added.
+Then review exact smallest correction/files and failing state tests; approved pinned
+build/schema/target-DTB checks, original AM6 regression and refreshed combined
+inventory remain mandatory even for no-change. `.81` keeps direct blockers on
+`ocs.5`, `drd.27` and `drd.7`; PM/display owners retain `.36/.37` and `.61/.62`.
+No inventory-only closure or reverse dependency on baseline boot is introduced.
+
 ## Other rails and full capability scope
 
 [B-FACTS F3/F4](B-FACTS.md#f3--rails-pwm-transfer-and-initial-opps) retains the
@@ -289,6 +412,7 @@ From project root:
 
 ```sh
 python3 -I -B .pi/runs/linux-ugoos-am6b-drd.26/P-POWER/check-power.py
+python3 -I -B .pi/runs/linux-ugoos-am6b-drd.81/P-POWER/check-provider.py
 PATH=/nix/store/52xxmh7wpswd3dwzvzpy6xng4rcacqg3-dtc-1.7.2/bin:$PATH \
 python3 -I -B tests/test-am6b-dts.py \
   .pi/runs/linux-ugoos-am6b-drd.15/P-ID/build-evidence/meson-g12b-ugoos-am6b-plus.dtb \
@@ -302,6 +426,12 @@ candidate regulator/CPU-OPP isolation and surviving provider assignments.
 `E/numeric-evidence.json` retains complete derived tables. Assertions model source
 arithmetic; they do not execute C or reproduce analog behavior. No TDD claim for
 a production change: none was made.
+
+The `.81` provider check additionally passes 25 pinned source blobs, frozen
+candidate inputs, six compiled assignments, four MPLL descriptors, GP0/HIFI
+initialization, critical ancestry/cleanup and domain source-order/lifetime
+assertions, plus all 12 available DT clock-declaration nodes. This verifies the
+static report, not executed C error handling, firmware ownership or safe handover.
 
 Existing compiled-property checks use retained P-ID DTB and reconstructed source;
 no new compilation/schema result is claimed. B-STABLE/P-ID builds remain their

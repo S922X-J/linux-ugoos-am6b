@@ -431,6 +431,18 @@ or scope reduction is implied. Runtime `drd.27` and P-THERM requirements remain.
 
 **Checks/acceptance:** Calibration/units/cooling-map review and schema; approved sensor plausibility then bounded sustained-load/throttle checks at fixed ambient with stop limits. Probe configures hardware; thermal acceptance cannot follow an unsafe stress run.
 
+**Partial source checkpoint (2026-10-17):** [P-THERM](work-packages/P-THERM.md)
+verifies the G12 syscon calibration path, source arithmetic and retained candidate
+sensor/trip paths; no cooling maps or CPU OPP links, GPU disabled. Vendor validity,
+sampling, clock/reset and hardware-reboot behavior differs from S; upstream
+`step_wise` ignores hot trips, so the inherited hot map is not added throttling.
+`drd.82` owns sensor/calibration/fail-safe qualification and build, `drd.83` owns
+both CPU policies' qualified cooling with P-POWER `.80/.81`, and `drd.84` owns
+GPU/core and DDR/SoC-zone cooling with M-GPU. All three directly block `.29` and
+`.7`; `.82/.83` also block `.28`, `.27` and `ocs.5`; `.84` blocks `.46`.
+Existing terminal validation gates remain. `.28` stays open: no implementation,
+safe no-change, calibration, new build/schema or thermal acceptance claimed.
+
 ### P-IR — IR handset and rc-core events
 
 **Evidence:** `docs/platform-evidence.md`. **O:** `linux-ugoos-am6b-drd.30`. **V:** `linux-ugoos-am6b-drd.31`.

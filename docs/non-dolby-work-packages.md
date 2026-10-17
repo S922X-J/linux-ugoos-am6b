@@ -389,6 +389,13 @@ in `drd.20`; no acceptance or dependency changes.
 
 **Checks/acceptance:** Provider/bank/pin assertion and target DTB schema; exact-device negotiated speed, transfer integrity, port power/role tests. 5000 Mbit/s root hub alone cannot pass SuperSpeed. Power/backfeed limits required before connection.
 
+**Source checkpoint (2026-10-17):** [P-USB](work-packages/P-USB.md) confirms
+S's wrong main-bank GPIOZ_7, shared USB2 PHY supply and glue's probe-time VBUS /
+manual-role effects. Retained P-ID candidate isolates controllers/PHYs and omits
+board supplies; no USB-enabled implementation or safe no-change acceptance.
+Port/electrical/role qualification and candidate/build remain open in `drd.24`;
+no acceptance or dependency changes.
+
 ### P-POWER — Regulators clocks and DVFS
 
 **Evidence:** `docs/platform-evidence.md`. **O:** `linux-ugoos-am6b-drd.26`. **V:** `linux-ugoos-am6b-drd.27`.

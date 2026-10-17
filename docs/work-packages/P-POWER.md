@@ -352,6 +352,122 @@ inventory remain mandatory even for no-change. `.81` keeps direct blockers on
 `ocs.5`, `drd.27` and `drd.7`; PM/display owners retain `.36/.37` and `.61/.62`.
 No inventory-only closure or reverse dependency on baseline boot is introduced.
 
+## Vendor-side handover audit — `drd.81`
+
+**2026-10-17 source-only continuation; qualification still open.** Evidence:
+`E81/vendor-audit/{README.md,source-manifest.json,inputs.json,static-check.json}`.
+Twenty-seven source/config/recipe copies are bound to D22, K22 or C22 Git blobs
+and SHA-256. Public source retrieval only: no firmware acquisition, target
+connection, register/SMC/debugfs access, VM/build or kernel change. Source notices
+remain intact; no vendor implementation or binary is imported into the project.
+
+C22's retained Amlogic-no config requests vendor G12A clocks, VPU and dynamic VPU
+adjustment; it disables upstream `COMMON_CLK_G12A` and `MESON_EE_PM_DOMAINS`.
+The recipe copies D22 into K22. These select the comparison path, not attest the
+running binary or prove every package transformation. Cached live DT names
+`amlogic,g12b-clkc`; it does not reveal clock parents, rates or reference counts.
+
+### PLL settings and shared consumers
+
+The [D22 clock provider][d22-clock] selects `g12b_hw_onecell_data` and registers
+all its non-null entries through `meson_eeclkc_probe()`. Like S, G12B omits the
+G12A-wide `HHI_MPLL_CNTL0` initialization but retains individual PLL initialization.
+K22 calls clock `.init` before critical references are established.
+
+| Boundary | Pinned vendor behavior | Meaning for candidate |
+| --- | --- | --- |
+| MPLL0–3 | Write `0x40000033` to CNTL2/4/6/8, set fractional enable bit30 and clear spread-spectrum bit29 in CNTL1/3/5/7. Initialization does not select `n2`/`sdm` coefficients. Output gates have neither critical nor ignore-unused flags | Same initialization intent as S, not evidence inherited values match or writes are harmless. No fixed MPLL frequency can be inferred |
+| GP0 | Same six CNTL1–6 constants as S; helper asserts reset, writes sequence, releases reset | Already enabled is not an initialization bypass. No GP0 rate or lock outcome established |
+| HIFI | Nine writes: CNTL0 `0x08010496`, `0x38010496`; CNTL1–6 `0x00010e56`, `0`, `0x6a285c00`, `0x65771290`, `0x39272000`, `0x56540000`; CNTL0 `0x18010496`, inside helper reset sequence | **Not S's sequence:** S initializes six CNTL1–6 registers and writes CNTL1=0. Vendor declares 19-bit fraction versus S's 17-bit descriptor. Difference requires consumer/state qualification, not copying constants or claiming silicon defect |
+| Init exemption | Vendor `CLK_MESON_PLL_IGNORE_INIT` can skip PLL init, but selected GP0/HIFI descriptors do not request it | Generic RTOS/CPU comment is not evidence these PLLs are protected or an RTOS is active on this unit |
+| `clk81` / AO | Critical `clk81` admits MPLL1/2 and fixed-clock parents; EE DDR/reset/GIC/UART gates descend from it. AO gates take `mpeg-clk` and use ignore-unused | Selected ancestry matters. A gate name or exemption does not establish all firmware consumers or protect all alternate MPLLs |
+| Display ancestry | VPU branches can select MPLL1/GP0; VCLK parents additionally include HIFI. VPU/VAPB branch gates use ignore-unused; vendor VPU driver requests clock references | Linux-disabled media does not imply firmware-off hardware; references depend on actual successful binding and calls |
+
+Source anchors: `drivers/clk/meson/g12a.c:1226–1288,1446–1524,1953–2226,
+2447–2571,2896–3052,5165–5241,5549–5660,6660–6692`;
+`clk-pll.c:549–572`; `clk-mpll.c:134–157`; `meson-eeclk.c:17–68`;
+`g12a-aoclk.c:40–71`; K22 `drivers/clk/clk.c:3707–3712,3787–3810`.
+K22 unused cleanup also traverses children before roots/orphans and checks counts,
+ignore flags and provider sync-state handling (`clk.c:1330–1451`). D22 G12B
+provider declares no sync-state callback. Neither vendor source nor retained
+loader metadata supplies an actual active-consumer/refcount inventory.
+
+### G12B VPU handover and shutdown differ from S
+
+The AM6B include chain reaches D22 `mesong12b.dtsi:373–394`: enabled
+`amlogic, vpu-g12b`, level8, and five handles—VAPB, interrupt gate, VPU branch0,
+branch1 and final mux. [Vendor VPU][d22-vpu] selects `vpu_data_g12b`, whose
+power callbacks directly use AO/HHI/reset registers, not the newer secure-domain
+provider. That provider has no G12A/G12B compatible; its other-SoC NNA/ISP tables
+cannot settle S922X ownership or physical capability.
+
+| Phase | Vendor source behavior | Limit / comparison |
+| --- | --- | --- |
+| Initial-state test | Read final VPU mux bit31, then selected branch gate bit24 or bit8. Enabled means skip `vpu_power_init()` | Unlike S's sleep-bit predicate; neither checks complete sleep/memory/isolation/reset consistency |
+| Probe clocks | Regardless of that test, enable VAPB/interrupt clock, request final VPU parent branch0 and enable VPU; then request configured VPU level | Not an untouched-firmware path. Parent selection can precede rate correction; errors are not consistently propagated |
+| VPU rate | Level8 targets **666666667 Hz**, nominal FCLK_DIV3. Adjustment outside ±100000 Hz uses branch1 at default rate, switches there, changes branch0 rate, switches back | Source tolerance is driver policy, not approved hardware tolerance. Nominally matches S's 666666666 Hz request, not a measured result or transition-safety proof |
+| VAPB rate | DTS provides `vapb_clk`, not `vapb_clk0/1`; driver fallback enables final VAPB handle without requesting rate/parent | Inspected path does **not** establish vendor VAPB=250 MHz or justify S's assignment |
+| Conditional power init | If original selected gate was off: clear sleep, power memories, assert/release resets, remove isolation. G12B has no module-init table; `mem_pd_init_off()` is empty | Gate-only test can miss inconsistent domain states. Already-on path still receives earlier clock operations |
+| Suspend/resume | G12B enters `chip_type >= VPU_CHIP_SC2` because SC2 enum is zero. Requests VPU25 MHz and later saved level. VAPB helper nominally targets50 MHz/restoration but rejects missing branch handles first | Caller ignores VAPB error; source does not prove VAPB reached50 MHz. PM behavior is not a permitted-transition contract |
+| Shutdown | G12B `gp_pll_valid=0`, so VPU-disable branch is skipped; interrupt clock is disabled if acquired. This callback does not power off domain or disable VAPB | Material difference from S's direct VPU/NNA/ISP power-off. Other drivers/firmware may act; this is not a whole-system shutdown trace |
+
+Source anchors: `vpu.c:81–138,2485–2526,2855–2856,2931–3059`;
+`vpu_clk.c:265–298,332–430`; `vpu_power.c:18–34,52–184`;
+`vpu_ctrl.h:18–21,50–53,77–92,123–136`; `vpu.h:14–41`;
+`drivers/power/sec_power_domain.c:960–1061`. Clock API rates are derived software
+values, not independent frequency measurements. No reported source error is
+claimed to have occurred on this board; no PM/shutdown experiment was performed.
+
+### Remaining facts and one bounded diagnostic proposal
+
+Retained loader evidence still establishes **stored** `0.5.4n` payload association,
+not selected/executed loader or clock/domain entry state. Saved `preboot` text
+references `init_display`; saved display settings and comparable W400 calls to
+VPU/VPP/HDMI initialization make a display owner plausible, not observed active.
+Comparator: retained Hardkernel `7d5876d36f4120034f1902b12d6799b147bec884`,
+`board/amlogic/g12b_w400_v1/g12b_w400_v1.c:685–693`, hash-checked against
+P-LOADER's source manifest; **not installed Ugoos attribution**.
+A current Linux clock summary would be **after** provider/consumer mutations and
+cannot substitute for entry evidence. No extra firmware-stage reconstruction
+requirement is introduced.
+
+**Recommended next action:** when verified console or accepted equivalent becomes
+available, have `drd.79` scope **one VPU/VAPB pre-kernel handover observation** with
+`ocs.4` readiness. This is a conditional measurement specification, **not an
+executable procedure or approval**; operational preparation remains parked under
+`.79` while only SSH access is available.
+
+- Bind exact private unit identity, stored-loader association and separately
+  evidenced selected path, image/DT/config/rootfs hashes, plus observer identity.
+  Observe after final loader clock/display actions and before kernel effects.
+  A loader-prompt snapshot is insufficient unless intervening effects are resolved.
+- Fixed requested fields: VPU/VAPB selected branches, parents, dividers and gates;
+  their selected supplying PLL enable/reset/lock and rate inputs; VPU sleep,
+  memory-power, isolation and reset state; display activity/owner acknowledgment
+  if an attributable interface exposes it. Record each field's validity, read
+  error, order and uncertainty; unavailable fields remain unknown.
+- Bound to **one observation set**, no retry, sweep, toggle or candidate boot;
+  no secure-content access, persistent writes, script fallthrough or shutdown
+  test. No observer implementation, address allowlist or hardware read-safety
+  contract is yet established. Those, duration/output caps and all boot/observer
+  effects must be fixed before requesting execution approval—do not invent them.
+- Stop before any effect on missing interface safety, identity/path mismatch,
+  unavailable recovery or scope drift. Require explicit abort/return path,
+  original-media protection and verified return checks beyond SSH. No automatic
+  default boot/recovery route. If Linux instrumentation is required, seek explicit
+  pre-baseline sequencing and separately scoped implementation/effect children.
+
+Expected discriminator: establish whether a powered/display-active path and its
+selected clock ancestry are present, absent, inconsistent or unobservable at
+handover. A successful observation could narrow VPU/VAPB retention/order choices;
+**it cannot prove safe transitions, all MPLL consumers, NNA/ISP policy or shutdown**.
+Those contracts, focused failure tests and approved build/schema/combined inventory
+remain open. Keep `.81` and direct `ocs.5`/`.27`/`.7` blockers; no inventory-only
+closure, new reverse baseline dependency, workaround or safe no-change selected.
+
+[d22-clock]: https://raw.githubusercontent.com/CoreELEC/common_drivers/4dbe1c27ae176fde4c1cbef7506618fd7f62b976/drivers/clk/meson/g12a.c
+[d22-vpu]: https://raw.githubusercontent.com/CoreELEC/common_drivers/4dbe1c27ae176fde4c1cbef7506618fd7f62b976/drivers/media/common/vpu/vpu.c
+
 ## Other rails and full capability scope
 
 [B-FACTS F3/F4](B-FACTS.md#f3--rails-pwm-transfer-and-initial-opps) retains the

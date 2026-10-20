@@ -1,1 +1,2 @@
 0001-arm64-dts-amlogic-add-ugoos-am6b-plus.patch
+0002-pwm-meson-propagate-clock-errors.patch

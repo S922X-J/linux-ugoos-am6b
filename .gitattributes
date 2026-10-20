@@ -1,2 +1,3 @@
-# Unified diff context has space-only lines; validate added code with git apply.
-patches/linux/*.patch whitespace=-blank-at-eol
+# Unified diff context adds a space before tabs and on blank lines.
+# Validate added source with git apply --check --whitespace=error-all.
+patches/linux/*.patch whitespace=-blank-at-eol,-space-before-tab

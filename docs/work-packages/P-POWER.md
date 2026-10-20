@@ -12,9 +12,10 @@ Private evidence: `.pi/runs/linux-ugoos-am6b-drd.26/P-POWER/` (E below).
 ## Decision and closure boundary
 
 Reuse upstream regulator, PWM, OPP, cpufreq, clock and power-domain interfaces.
-**No rail, OPP, clock-rate or provider correction is selected.** Neither source
-voltage envelope is established safe for this unit; even their common 1 GHz
-entries differ. Retaining source unchanged pending qualification is not an
+**No rail, OPP, requested clock-rate or shared-provider correction is selected.**
+A narrow [PWM error-propagation correction](#pwm-clock-error-software-checkpoint)
+is now integrated; it does not enable regulators or DVFS. Neither source voltage
+envelope is established safe for this unit; even their common 1 GHz entries differ. Retaining source unchanged pending qualification is not an
 approved no-change implementation.
 
 The user selected: **“Split exact follow-ups; close .26 inventory only, then .24.”**
@@ -27,7 +28,8 @@ upgraded, and no reverse runtime prerequisite is added to offline analysis.
 
 The original inventory changed this report and its package-map entry; later
 checkpoints update this report. Private checks and Beads preserve exact evidence
-and decisions. Kernel, tests, patch series, config and gitlink remain unchanged.
+and decisions. The later PWM checkpoint adds one portable driver patch and test
+material; config, board activation and kernel gitlink remain unchanged.
 
 ## Source, stack and rights ledger
 
@@ -96,8 +98,10 @@ Important source effects:
   source clock and integer high/low counts.
 - `drivers/pwm/pwm-meson.c:meson_pwm_enable` logs a failed `clk_set_rate()` but
   continues programming; its void return cannot propagate that error to
-  `meson_pwm_apply()`. `drd.80` must qualify applicability and add an exact failing
-  regression before any proposed fix. No observed failure or generic fix claimed.
+  `meson_pwm_apply()`. This describes unmodified S; the later
+  [PWM checkpoint](#pwm-clock-error-software-checkpoint) observes the failure with
+  native CCF/PWM tests and integrates the narrow correction. No physical clock
+  failure or electrical safety is established.
 - The isolated candidate contains no fixed/PWM board regulators or CPU supplies,
   has all PWM controllers disabled and no CPU OPP-v2 links. Thus these regulator
   declarations are comparison evidence, not active candidate properties.
@@ -496,8 +500,9 @@ Unknown cases remain with `drd.80/.81` and subsystem owners, not implicit exclus
 comparisons, `drivers/regulator/{pwm-regulator,fixed,core}.c`,
 `drivers/pwm/{pwm-meson,core}.c`, `include/linux/pwm.h`,
 `drivers/cpufreq/{cpufreq-dt,cpufreq-dt-platdev}.c`, `drivers/opp/core.c` and
-applicable regulator/PWM/OPP bindings. It resolves electrical limits and initial
-OPPs before choosing properties or any error-path fix.
+applicable regulator/PWM/OPP bindings. Electrical limits and initial OPPs remain
+prerequisites for selecting power properties. The separately scoped PWM API
+error-propagation correction below changes no rail/OPP selection.
 
 `drd.81` binds the independent board/common/G12B DTS, `drivers/base/platform.c`,
 `drivers/clk/{clk.c,clk-conf.c,meson/g12a.c,meson/clk-mpll.c,meson/meson-clkc-utils.c}`,
@@ -556,3 +561,72 @@ historical evidence, not qualification of full power support. `E/README.md` and
 No board/VM action, probe, firmware load, rail/frequency measurement or fresh
 build occurred. Unresolved physical and firmware-state facts remain blocking
 work in `drd.80/.81`, not conclusions drawn from schema or source constants.
+
+## PWM clock-error software checkpoint
+
+**2026-10-20, `drd.80`: scoped software validation and tracked integration.**
+Broader `.80` and thermal `.82` remain open. Fresh authority `linux-ugoos-am6b-0je`
+covered one offline production-validation session and this local integration;
+its VM allowance is consumed. No board access, deployment or power enablement.
+
+The second entry in `patches/linux/series`,
+`0002-pwm-meson-propagate-clock-errors.patch`, changes only
+`drivers/pwm/pwm-meson.c`: `meson_pwm_enable()` returns the exact `clk_set_rate()`
+error before locking/writing PWM registers; both apply callers return it. Success
+and ordinary disable behavior remain unchanged. This covers normal enable and
+legacy inverted-disable; G12's hardware-polarity disable path is distinguished.
+No CCF/PWM-core, regulator, DTS, requested rate, OPP or thermal correction is added.
+
+- Patch SHA-256: `3c9f2f7e777c1828a04728e0f287dcde01119bd73a262460e6c3b77cc81431a7`.
+- Corrected driver SHA-256: `0e333c9deec7a87bc959e05c9b47178678e40524f0b42ea8de91c89f003398e2`.
+- Base: pinned S plus unchanged board patch `5accc63b…`; gitlink stays S.
+- [Frozen native fixture and reproduction boundary](../../tests/kernel/README.md).
+
+| Evidence | Observed result and limit |
+| --- | --- |
+| Native test-first regression | Four PWM veto cases produced 16 intended baseline failures before correction; same fixture then passed all ten PWM cases and 40 retained thermal cases. Real CCF/PWM APIs, synthetic clock and RAM MMIO; not physical probe/rail proof |
+| Exact production source | All 94,874 pinned Git entries compared with retained inventory; board patch changes three paths, PWM patch one. Thermal driver restored to pure S; no test hooks or private thermal/HDMI fixes in production |
+| Affected incremental build | Pinned ARM64 defconfig, Image, modules and both DTBs succeeded; actual PWM and thermal compilation/link steps recorded. Not a clean rebuild or complete historical provenance for every intermediate object |
+| Artifact regression | 1,659 artifacts: config, both DTBs and 1,654 unaffected modules byte-identical to prior thermal cache. PWM module changed; Image changed from removing private thermal fixes |
+| Fresh schema | PWM, fixed/PWM regulator, OPP, thermal and board binding checks; checked DTBs, direct validation and compiled-property checks passed with no build/schema diagnostics. Original AM6 DTB unchanged |
+| Patch/test integration | Exact zero-fuzz/offset series application, unchanged reviewed C/fixture, checkpatch zero errors/warnings (`--no-tree --no-signoff`; no DCO assertion) |
+| Operational bounds | One 138.59-second session, 106,602,496-byte guest growth (<512 MiB), minimum guest free 5,958,852,608 bytes (>5 GiB). Container/VM stopped, no OOM or teardown errors; context/profile preserved |
+
+Production `CONFIG_PWM_MESON=m`: the correction is in `pwm-meson.ko`, **not built
+into Image**. New Image SHA-256 is
+`dab1b5cc0570d05efd73b3335447a47e7ae0e3605026e30bd922478d490baf56`;
+PWM module is `dce37499d485bd1bb7fbd8ef972ca9e7f5136267180dc8e1a95c5cc64cd91873`.
+Config remains `c9e63778ea1f8127fe671c20ebafe5de8f1c321ba67987c3cb1b0c23e0b7a340`;
+AM6B+/AM6 DTB hashes remain those in the source ledger above. No board PWM node,
+CPU supply or OPP was activated. Existing shared-provider effects remain unresolved.
+
+**Cache provenance changed deliberately.** Named private production cache
+`/workspace/drd.82/g12-validation-01/{production-linux,production-out}` now holds
+S + board + PWM, not `.82`'s four-thermal-fix candidate. Pure S thermal source
+SHA-256 is `d52830cdfe8250131a4fdd1a54774aa471c78fb4a8d529716f4f6c340c602b12`.
+The historical file named `source-original.json` actually describes S + board +
+two earlier thermal fixes; it must not be treated as pristine S. New expected
+production inventory replaces that thermal entry and adds PWM correction.
+Retained native tree's 16-entry overlay, historical Images/archives and prior
+PWM/thermal packet verifiers remained unchanged. Historical thermal evidence is
+not evidence that those fixes remain in the current production cache.
+
+Private packet:
+`.pi/runs/linux-ugoos-am6b-drd.80/P-POWER/pwm-production-integration/`.
+It retains frozen inputs, source proof, exact commands, toolchain/config, fresh
+artifact hashes, changed Image/module payloads, schema/DTB evidence and teardown.
+Unchanged modules are retained in the prior archive and freshly hash-verified;
+they are not duplicated in the new export. `verify.py` is read-only.
+
+Independent controller discovery/fresh verification confirmed two stop-boundary
+bugs before execution: killing only the Docker client did not cancel guest work,
+and diagnostics were checked after subsequent phases. Focused tests reproduced
+both; immediate failed-path container stop and immediate phase gates passed all
+22 controller/export checks. No runtime retry or repair was needed. These are
+sampled resource checks, not filesystem quotas.
+
+Remaining `.80` requirements are unchanged: attributable rail/transfer/initial
+state, vendor nonmonotonic OPP pair, safe full transition and cooling contract,
+physical waveform/voltage stability and shared-consumer qualification. Native
+error handling and successful compilation do not satisfy those gates or `.82`'s
+calibration/protection/PM acceptance. No success closure of either task follows.

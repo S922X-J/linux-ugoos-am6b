@@ -11,7 +11,10 @@ Read [source pins, lineage and setup](docs/linux-sources.md) before initializing
 `linux/`. Full upstream and relevant CoreELEC vendor-derived history are kept
 under separate refs. Gitlinks alone do not reproduce those extra refs/remotes.
 An explicit [patch series against pinned S](docs/linux-sources.md#downstream-patch-series)
-adds an independently named AM6B+ source candidate without changing the gitlink.
+adds an independently named AM6B+ source candidate and a narrow Meson PWM
+clock-error correction without changing the gitlink. [PWM evidence](docs/work-packages/P-POWER.md#pwm-clock-error-software-checkpoint)
+records native tests and exact-series incremental production validation, not rail
+or DVFS qualification; [test material](tests/kernel/README.md) preserves the fixture.
 [P-ID](docs/work-packages/P-ID.md) records matching DTB builds and schema checks;
 RAM/loader and passive-cooling gates still prohibit boot.
 

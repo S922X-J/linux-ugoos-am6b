@@ -10,7 +10,7 @@ Kernel base and original license notices remain in the submodule; apply patches
 only to a reviewed working/build copy. No downstream hosting repository or
 porting branch is selected, and gitlink remains official S. Baseline evidence
 belongs in [B-STABLE](work-packages/B-STABLE.md); patched candidate evidence in
-[P-ID](work-packages/P-ID.md).
+[P-ID](work-packages/P-ID.md) and the [PWM checkpoint](work-packages/P-POWER.md#pwm-clock-error-software-checkpoint).
 
 ## Sources and immutable pins
 
@@ -77,28 +77,44 @@ the pin alone does not reproduce its shipped image.
 
 Decision `linux-ugoos-am6b-140` selects portable patches against official S rather
 than an unreachable local kernel commit or a new remote. Ordered list:
-[`patches/linux/series`](../patches/linux/series). Current single patch:
-[`0001-arm64-dts-amlogic-add-ugoos-am6b-plus.patch`](../patches/linux/0001-arm64-dts-amlogic-add-ugoos-am6b-plus.patch),
-SHA-256 `5accc63bd4d9e88d1cd66fa4674f3ce48f374915a3e3ff6f7070d9a564bdbe2d`.
+[`patches/linux/series`](../patches/linux/series):
+
+1. [`0001-arm64-dts-amlogic-add-ugoos-am6b-plus.patch`](../patches/linux/0001-arm64-dts-amlogic-add-ugoos-am6b-plus.patch),
+   SHA-256 `5accc63bd4d9e88d1cd66fa4674f3ce48f374915a3e3ff6f7070d9a564bdbe2d`.
+2. [`0002-pwm-meson-propagate-clock-errors.patch`](../patches/linux/0002-pwm-meson-propagate-clock-errors.patch),
+   SHA-256 `3c9f2f7e777c1828a04728e0f287dcde01119bd73a262460e6c3b77cc81431a7`.
+
 Base is exactly S `a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea`; no automatic
 application, floating base or change to `.gitmodules`/gitlink.
 
-Patch adds independent `meson-g12b-ugoos-am6b-plus.dts`, binding enum and DTB
-target. It is byte-identical to the patch used for two matching checked builds.
-AM6/W400 users remain unchanged. **Not boot-ready:** no established RAM/loader
-contract or passive cooling; unverified peripherals/DVFS remain isolated.
-Original Image/modules build evidence is reused, not claimed newly rebuilt.
+Patch 1 adds independent `meson-g12b-ugoos-am6b-plus.dts`, binding enum and DTB
+target. It is byte-identical to the patch used for two matching checked builds;
+AM6/W400 device trees remain unchanged. Patch 2 propagates Meson PWM clock-setting
+errors before register writes, with native regression evidence and an exact-series
+incremental production build under approval `linux-ugoos-am6b-0je`.
+[Evidence](work-packages/P-POWER.md#pwm-clock-error-software-checkpoint) distinguishes
+PWM module changes from the Image change caused by restoring pure S thermal code.
+No private thermal/HDMI correction or test hook is in this series.
+**Not boot-ready:** no established RAM/loader contract or passive cooling;
+unverified peripherals/DVFS remain isolated. Build success does not qualify rails.
 
 In an approved case-sensitive full S checkout and pinned Linux kernel shell,
 with source/output/patch paths explicitly resolved and output initially absent:
 
 ```sh
 # SRC: clean full S working copy; OUT: new output outside SRC.
-# PATCH: absolute path to the one series entry above; PROJECT: this repository.
-git -C "$SRC" apply --check --whitespace=error-all "$PATCH"
-patch --batch --dry-run -d "$SRC" -p1 < "$PATCH"
-patch --batch -d "$SRC" -p1 < "$PATCH"
+# PROJECT: absolute path to this repository. Stop on any command failure.
+set -e
+while IFS= read -r entry; do
+  PATCH="$PROJECT/patches/linux/$entry"
+  git -C "$SRC" apply --check --whitespace=error-all "$PATCH"
+  patch --batch --fuzz=0 --dry-run -d "$SRC" -p1 < "$PATCH"
+  patch --batch --fuzz=0 -d "$SRC" -p1 < "$PATCH"
+done < "$PROJECT/patches/linux/series"
 make -C "$SRC" O="$OUT" ARCH=arm64 defconfig
+# Build environment/reproducibility settings and authority must be supplied separately.
+make -C "$SRC" O="$OUT" ARCH=arm64 -j8 Image modules \
+  amlogic/meson-g12b-ugoos-am6b-plus.dtb amlogic/meson-g12b-ugoos-am6.dtb
 make -C "$SRC" O="$OUT" ARCH=arm64 -j2 \
   DT_SCHEMA_FILES=arm/amlogic.yaml dt_binding_check
 make -C "$SRC" O="$OUT" ARCH=arm64 -j2 CHECK_DTBS=1 \
@@ -109,8 +125,10 @@ dt-validate -m -s "$OUT/Documentation/devicetree/bindings/processed-schema.json"
   "$OUT/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dtb"
 ```
 
-Patch framing may contain space-only context lines; `.gitattributes` exempts
-only patch artifacts from end-of-line whitespace warnings. The strict
+Patch framing contains space-only context lines and a leading context space
+before kernel tabs. `.gitattributes` exempts only patch artifacts from those two
+format warnings. Approval `linux-ugoos-am6b-13r` added the indentation exemption;
+a malformed added-source negative control still fails strict Git validation. The strict
 `git apply --check` above still checks added source whitespace without applying
 anything or changing an index/ref.
 
@@ -118,9 +136,10 @@ Stop on pin/hash mismatch, existing modifications, occupied output or patch
 failure; do not force/reverse/reset to recover. Verify direct validation is
 silent and inspect make diagnostics, not exit status alone. Repeat with a second
 initially absent output against the same unchanged patched source; compare
-artifact/config manifests. P-ID retains actual two-output evidence and original
-AM6 regression hash. These commands do
-not authorize VM startup or board boot. `scripts/build-baseline.sh` deliberately
+artifact/config manifests. P-ID's actual two-output evidence and original AM6
+regression hash cover the board-only patch, not two clean builds of the expanded
+series. The PWM checkpoint supplies affected incremental validation only.
+These commands do not authorize VM startup or board boot. `scripts/build-baseline.sh` deliberately
 continues to require clean official S and original AM6 target; do not use it on
 a patched source or silently change historical baseline semantics.
 

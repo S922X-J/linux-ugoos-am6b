@@ -80,10 +80,12 @@ quantization, not output measurements or exact resulting voltages.
 R22's 770000 µV and 820000 µV rows instead encode 76% and 62%, respectively,
 at 1500 ns. All 37 rows match both D22 regulator tables. Upstream already
 supports standard `voltage-table`; no vendor driver transplant is justified by
-table presence. This does **not** prove matching vendor driver semantics:
-`drd.80` must inspect the selected K22/D22 regulator/PWM/cpufreq implementation
-and recipe selection before claiming that correspondence. Vendor
-`max-duty-cycle` is not a property to copy into the S binding.
+table presence. The [pinned vendor-driver audit](../vendor-power-driver-audit.md)
+now traces selected K22/D22/C22 implementation and recipe context: initial-selector
+inference, clock/count quantization, stepping and failure semantics differ.
+Driver-semantic parity is not established. Vendor `max-duty-cycle` has no consumer
+in the inspected regulator/PWM-core/provider bodies and is not a property to copy
+into the S binding.
 
 Important source effects:
 
@@ -143,6 +145,11 @@ need qualification. S `cpufreq-dt` converts kHz to Hz for `dev_pm_opp_set_rate()
 OPP core orders regulator/clock operations by transition direction. A downward
 voltage step on an upward frequency transition needs explicit review, not an
 assumption that every table is monotonic or a claim of observed instability.
+The [vendor-driver audit](../vendor-power-driver-audit.md#a73-inversions-are-not-normalized-by-the-driver)
+finds seven inversion pairs across all rows. D22 v1 steps voltage selectors but
+still orders by frequency direction; it does not normalize these inversions.
+Its tolerance fallback and failure paths are not safety contracts to import.
+Source mechanisms are now traced; intended electrical limits remain unresolved.
 
 Retained policies report `arm-big-little`, CPUs 0–1 / 2–5, limits 500000–1800000
 and 500000–2208000 **kHz**. Policy limits do not establish any completed

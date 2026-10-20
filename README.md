@@ -73,7 +73,9 @@ or unverified, so hardware preparation stays blocked.
 [CoreELEC 22 / kernel 5.15.196 evidence](docs/delivered-software-22.md) includes
 artifact hashes and selected firmware logs; older 4.9 evidence is historical.
 Current [work packages](docs/non-dolby-work-packages.md) separate offline work
-from gated runtime validation. Do not flash hardware from this checkout.
+from gated runtime validation. [Comparative source/configuration triage](docs/comparative-source-triage.md)
+consolidates partial-ticket progress, private implementation milestones and the
+next bounded thermal correction proposal. Do not flash hardware from this checkout.
 
 [Non-Dolby completion plan](.pi/plans/2026-10-15-non-dolby-completion-plan.md)
 is encoded in roadmap epic `linux-ugoos-am6b-drd`: three read-only evidence

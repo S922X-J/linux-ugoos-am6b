@@ -11,4 +11,5 @@
 .direnv/
 .pi/runs/
 .pi/peer-runs/
+.pi/reviews/
 .pi/build/

@@ -1,0 +1,19 @@
+Subject: [PATCH] arm64: dts: amlogic: meson-g12b-w400: fix usb_pwr_en GPIO controller
+
+usb_pwr_en uses GPIOAO_7, which belongs to the AO GPIO controller
+(&gpio_ao), not the main peripheral bank (&gpio). Using &gpio resolves
+pin offset 7 to GPIOZ_7 instead of GPIOAO_7.
+
+---
+diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-w400.dtsi b/arch/arm64/boot/dts/amlogic/meson-g12b-w400.dtsi
+--- a/arch/arm64/boot/dts/amlogic/meson-g12b-w400.dtsi
++++ b/arch/arm64/boot/dts/amlogic/meson-g12b-w400.dtsi
+@@ -144,7 +144,7 @@
+ 		vin-supply = <&vcc_5v>;
+ 
+ 		/* Connected to USB3 Type-A Port power enable */
+-		gpio = <&gpio GPIOAO_7 GPIO_ACTIVE_HIGH>;
++		gpio = <&gpio_ao GPIOAO_7 GPIO_ACTIVE_HIGH>;
+ 		enable-active-high;
+ 	};
+ 

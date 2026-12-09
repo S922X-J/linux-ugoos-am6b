@@ -1,2 +1,3 @@
-0001-arm64-dts-amlogic-add-ugoos-am6b-plus.patch
-0002-pwm-meson-propagate-clock-errors.patch
+0001-arm64-dts-amlogic-fix-w400-usb-pwr-en-gpio-provider.patch
+0002-arm64-dts-amlogic-add-ugoos-am6b-plus.patch
+0003-pwm-meson-propagate-clock-errors.patch

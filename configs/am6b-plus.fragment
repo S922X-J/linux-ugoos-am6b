@@ -1,0 +1,12 @@
+# Ugoos AM6B+ (Amlogic S922X-J / G12B) config fragment layered on arm64 defconfig.
+
+# Build Meson PWM in so CPU voltage regulators (vddcpu_a / vddcpu_b) probe at
+# boot without requiring initramfs module loading before cpufreq/thermal bind.
+CONFIG_PWM_MESON=y
+
+# Build board RTC and polled power button in for early boot availability.
+CONFIG_RTC_DRV_HYM8563=y
+CONFIG_KEYBOARD_GPIO_POLLED=y
+
+# Match CoreELEC/vendor 200 ms delayed forced emergency thermal poweroff fallback.
+CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS=200

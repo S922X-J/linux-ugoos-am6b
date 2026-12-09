@@ -24,8 +24,7 @@ Host checks:
 bash -n .envrc
 nix flake check --no-build --all-systems
 bash tests/test-build-baseline.sh
-python3 tests/test-am6b-dts.py
-python3 tests/test-pwm-patch.py
+python3 tests/test-patch-series.py
 git diff --check
 ```
 

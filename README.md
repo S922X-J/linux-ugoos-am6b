@@ -16,11 +16,18 @@ sibling repository `../dovi-ko-reverse-eng`.
   reproduce deterministically and pass DT-schema checks
   ([docs/work-packages/B-STABLE.md](docs/work-packages/B-STABLE.md)).
 - **Current patch series** (`patches/linux/series`):
-  - `0001-arm64-dts-amlogic-add-ugoos-am6b-plus.patch` — initial AM6B+ DTS
-    scaffold (in progress: expanding from minimal UART-only skeleton to full
-    board support)
-  - `0002-pwm-meson-propagate-clock-errors.patch` — Meson PWM clock error
+  - `0001-arm64-dts-amlogic-fix-w400-usb-pwr-en-gpio-provider.patch` — fix
+    upstream W400 `usb_pwr_en` GPIO controller (`&gpio_ao GPIOAO_7`)
+  - `0002-arm64-dts-amlogic-add-ugoos-am6b-plus.patch` — full Ugoos AM6B+ DTS
+    (S922X-J/A311D OPPs, 1500 ns PWM CPU regulators, 4 GiB memory window,
+    BCM43752 SDIO Wi-Fi + UART-A BT, HYM8563 RTC, ES8388 analog + 8ch HDMI +
+    GPIOA_11 S/PDIF audio, RTL8211F GbE, eMMC HS200, LED/key, passive thermal
+    cooling; passes `CHECK_DTBS=y` with zero warnings)
+  - `0003-pwm-meson-propagate-clock-errors.patch` — Meson PWM clock error
     propagation fix
+- **Kernel config & build:** `configs/am6b-plus.fragment` + `scripts/build-am6b.sh`
+  build `Image` (40 MB), `meson-g12b-ugoos-am6b-plus.dtb` (55 KB), and 1,652
+  modules cleanly in `am6b-build`.
 - **Hardware status:** Live AM6B+ is currently accessed via SSH to running
   CoreELEC 22 (kernel 5.15.196); no mainline hardware boot has occurred yet.
 

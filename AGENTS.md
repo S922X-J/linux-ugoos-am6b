@@ -1,23 +1,49 @@
-# AGENTS.md
+# Project Instructions
 
-This file is currently meant to bootstrap the project and can be replaced when bootstrapping is done.
+## Purpose
 
-## Project Purpose
+Build a modern, full-featured mainline Linux kernel (currently targeting stable
+`v7.2.11`+) for the Ugoos AM6B+ (Amlogic S922X-J / G12B), porting board-specific
+device tree definitions and vendor features cleanly to upstream standards, and
+eventually supporting related G12B boards and Dolby Vision integration with
+`../dovi-ko-reverse-eng`.
 
-The intent of this project is to create a current, modern, fully featureful version of the Linux kernel that incorporates all vendored features into current mainline Linux.  We will start with specifically targeting the ugoos-AM6B+ and then expand to other boards with the same chipset.
+## Engineering Workflow
 
-A problem with many vendored kernels is that they stem from often very old forks of the linux kernel for android that were never merged into mainline linux. This therefore presents a challenge. The hope is that we can successfully trace, or reverse engineer the traceability of the unique vendored parts of the kernel source that enable the chip's custom features, and port them over to modern Linux.
+- Work autonomously toward concrete, runnable milestones:
+  1. Complete AM6B+ device tree and defconfig/fragment so mainline `v7.2.11` has
+     real board support (memory, UART, SD/eMMC, Ethernet, USB, power/clocks,
+     thermal, HDMI/display, audio, Wi-Fi/BT, RTC).
+  2. Build, DT-schema-check, and boot-test (QEMU/offline first; real hardware
+     only with an explicit safe boot/recovery plan).
+  3. Port missing vendor media/display/codec capabilities (HEVC 10-bit, deep
+     color/HDR, audio, hardware video pipeline) cleanly on top.
+- Maintain Linux mainline patch hygiene: atomic commits, clean C/DTS style,
+  accurate provenance and license headers, and `Signed-off-by` only where
+  appropriate.
+- Bias toward writing, compiling, and verifying real patches over writing
+  meta-plans or tracking tickets. Keep docs concise and factual.
+- Stop at major milestones or hardware-risk boundaries for user input.
 
-One way to do this is find a common base for the two trees and then rebasing along the mainline Linux kernel tree, addressing incompatibilities as we go. Another way is to analyze the code and simply port it to modern standards.
+## Safety & Repository Rules
 
-It is unlikely that the tree we build will result in submission to mainline Linux, but in the event that we do, I'd like to maintain as best as possible, the contribution standards of the mainline kernel, including the appropriate level of commit atomicity, documentation, backwards compatibility, safety, and coding conventions.
+- **Case-insensitive macOS:** Do **not** run ordinary `git submodule update
+  --init` on `linux/`. Linux has case-colliding filenames; keep the host
+  checkout sparse (`docs/linux-inspection.sparse`) and run full builds inside
+  the case-sensitive ARM64 Colima VM (`am6b-build`).
+- **Hardware access:** Currently **SSH-only to running CoreELEC** (no UART or
+  physical SD card swap). Read-only SSH inspection of the running AM6B+ is fine.
+  Never flash, overwrite boot partitions, or reboot the device into an untested
+  kernel without explicit user confirmation and a verified recovery path.
+- Never commit build products, VM disks, credentials, or proprietary firmware
+  blobs.
+- Never push to remotes or rewrite shared history without asking.
 
-We will likely need a development environment. I probably recommend a Docker or Colima VM that replicates the vendored build environment, which is probably a cross-compile using buildroot or other similar tool. At times, vendor gives us multiple options and we should pick the most suitable one. There may also be u-boot, dts, or other bootloader pieces to take into consideration.
+## Environment & Verification
 
-## Environment
-
-Use envrc, flake.nix, and other normal project conventions to contain this environment. Create the VM as necessary and make it low-overhead, low-risk, and simple for the agent to interact with the build environment.
-
-Work autonomously. Stop at major checkpoints to give status updates and human input. Any minor updates worthy of concurrent human review can be written to STATUS.md. If you use it, keep STATUS.md tidy and to the point with current and relevant information. Feedback will be inserted into STATUS.md or communicated as steering in chat.
-
-
+- Host inspection shell: `nix develop` (Git, `ripgrep`, Python).
+- Kernel builds & DT schema validation: ARM64 Colima VM `am6b-build` +
+  `am6b-baseline` Nix container (`scripts/build-baseline.sh`,
+  `tests/check-dtschema.py`).
+- Always verify patches apply cleanly against pinned `linux/` (`v7.2.11`),
+  compile cleanly, and pass DT schema checks where applicable.

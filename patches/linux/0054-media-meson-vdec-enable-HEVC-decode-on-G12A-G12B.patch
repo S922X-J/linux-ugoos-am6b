@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ugoos AM6B+ Linux Port <am6b-port@local>
+Date: Thu, 10 Dec 2026 02:41:53 +0000
+Subject: [PATCH] media: meson: vdec: enable HEVC decode on G12A/G12B
+
+Register V4L2_PIX_FMT_HEVC in vdec_formats_g12a using the upstream
+linux-firmware meson/vdec/g12a_hevc_mmu.bin microcode, and declare
+MODULE_FIRMWARE entries for both g12a_hevc_mmu.bin and gxl_hevc.bin.
+---
+ drivers/staging/media/meson/vdec/vdec_platform.c | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
+
+diff --git a/drivers/staging/media/meson/vdec/vdec_platform.c b/drivers/staging/media/meson/vdec/vdec_platform.c
+index 66e446a..b3c9d0c 100644
+--- a/drivers/staging/media/meson/vdec/vdec_platform.c
++++ b/drivers/staging/media/meson/vdec/vdec_platform.c
+@@ -240,6 +240,18 @@ static const struct amvdec_format vdec_formats_gxm[] = {
+ 
+ static const struct amvdec_format vdec_formats_g12a[] = {
+ 	{
++		.pixfmt = V4L2_PIX_FMT_HEVC,
++		.min_buffers = 4,
++		.max_buffers = 24,
++		.max_width = 3840,
++		.max_height = 2160,
++		.vdec_ops = &vdec_hevc_ops,
++		.codec_ops = &codec_hevc_ops,
++		.firmware_path = "meson/vdec/g12a_hevc_mmu.bin",
++		.pixfmts_cap = { V4L2_PIX_FMT_NV12M, 0 },
++		.flags = V4L2_FMT_FLAG_COMPRESSED |
++			 V4L2_FMT_FLAG_DYN_RESOLUTION,
++	}, {
+ 		.pixfmt = V4L2_PIX_FMT_VP9,
+ 		.min_buffers = 16,
+ 		.max_buffers = 24,
+@@ -375,9 +387,11 @@ const struct vdec_platform vdec_platform_sm1 = {
+ };
+ 
+ MODULE_FIRMWARE("meson/vdec/g12a_h264.bin");
++MODULE_FIRMWARE("meson/vdec/g12a_hevc_mmu.bin");
+ MODULE_FIRMWARE("meson/vdec/g12a_vp9.bin");
+ MODULE_FIRMWARE("meson/vdec/gxbb_h264.bin");
+ MODULE_FIRMWARE("meson/vdec/gxl_h264.bin");
++MODULE_FIRMWARE("meson/vdec/gxl_hevc.bin");
+ MODULE_FIRMWARE("meson/vdec/gxl_mpeg12.bin");
+ MODULE_FIRMWARE("meson/vdec/gxl_vp9.bin");
+ MODULE_FIRMWARE("meson/vdec/gxm_h264.bin");

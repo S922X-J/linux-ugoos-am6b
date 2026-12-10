@@ -15,19 +15,30 @@ sibling repository `../dovi-ko-reverse-eng`.
   `am6b-baseline` container. Clean builds of `Image`, DTBs, and 1,655 modules
   reproduce deterministically and pass DT-schema checks
   ([docs/work-packages/B-STABLE.md](docs/work-packages/B-STABLE.md)).
-- **Current patch series** (`patches/linux/series`):
-  - `0001-arm64-dts-amlogic-fix-w400-usb-pwr-en-gpio-provider.patch` — fix
-    upstream W400 `usb_pwr_en` GPIO controller (`&gpio_ao GPIOAO_7`)
-  - `0002-arm64-dts-amlogic-add-ugoos-am6b-plus.patch` — full Ugoos AM6B+ DTS
-    (S922X-J/A311D OPPs, 1500 ns PWM CPU regulators, 4 GiB memory window,
-    BCM43752 SDIO Wi-Fi + UART-A BT, HYM8563 RTC, ES8388 analog + 8ch HDMI +
-    GPIOA_11 S/PDIF audio, RTL8211F GbE, eMMC HS200, LED/key, passive thermal
-    cooling; passes `CHECK_DTBS=y` with zero warnings)
-  - `0003-pwm-meson-propagate-clock-errors.patch` — Meson PWM clock error
-    propagation fix
+- **Current patch series** (`patches/linux/series`, 54 mainline-formatted patches on `v7.2.11`):
+  - **Board & platform (`0001`–`0004`):** upstream W400 USB3 GPIO bank fix,
+    `ugoos,am6b-plus` DT binding + full AM6B+ DTS (S922X-J/A311D OPPs, 1500 ns
+    PWM CPU regulators, 4 GiB memory window, BCM43752 SDIO Wi-Fi + UART-A BT,
+    HYM8563 RTC, ES8388 analog + 8ch HDMI + GPIOA_11 S/PDIF audio, RTL8211F GbE,
+    eMMC HS200, LED/key, passive thermal cooling), and Meson PWM clock-error
+    propagation.
+  - **Display, Deep Color & HDR (`0005`–`0026`):** `drm_bridge_connector` max-bpc
+    reset fix, `dw-hdmi` & `drm/meson` 10-bit/12-bit deep-color output, BT.2020
+    Colorspace property, G12A/GXL/GXM deep-color PLL/clock entries, 4:2:0-only
+    TMDS limit check, DDC/CSC/GCP fixes, and flicker-free HDR DRM InfoFrame
+    updates without modesets.
+  - **Audio, HDMI HBR & Clocks (`0027`–`0041`):** `dw-hdmi` S/PDIF & 8-channel
+    HBR (DTS-HD MA / TrueHD) input support, `axg-spdifout` non-PCM & 8-channel
+    support, `g12a-tohdmitx` streaming/8ch fixes, VDEC/audio PLL isolation,
+    `amlogic,meson-dw-hdmi` indexed `#sound-dai-cells`, and AM6B+ HDMI S/PDIF
+    DAI wiring (`<&hdmi_tx 0>` I2S + `<&hdmi_tx 1>` S/PDIF).
+  - **Video Decode (`0042`–`0054`):** `meson-vdec` 10-bit bitstream handling,
+    HEVC codec + DVB/CRA/POC robustness fixes, G12A/G12B HEVC MMU workspace
+    resume fix, and `V4L2_PIX_FMT_HEVC` enablement on G12A/G12B (`g12a_hevc_mmu.bin`).
 - **Kernel config & build:** `configs/am6b-plus.fragment` + `scripts/build-am6b.sh`
-  build `Image` (40 MB), `meson-g12b-ugoos-am6b-plus.dtb` (55 KB), and 1,652
-  modules cleanly in `am6b-build`.
+  layer boot essentials (built-in PWM, RTC, watchdog, Ethernet/DWMAC/MDIO mux,
+  compressed `.xz`/`.zst` firmware loader, `overlayfs`, `fuse`, `uas`, `exfat`,
+  `zram`, 200 ms thermal emergency poweroff delay) onto ARM64 `defconfig`.
 - **Hardware status:** Live AM6B+ is currently accessed via SSH to running
   CoreELEC 22 (kernel 5.15.196); no mainline hardware boot has occurred yet.
 

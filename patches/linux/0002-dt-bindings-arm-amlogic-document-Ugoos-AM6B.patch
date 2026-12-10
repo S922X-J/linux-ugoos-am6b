@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ugoos AM6B+ Linux Port <am6b-port@local>
+Date: Thu, 10 Dec 2026 02:41:43 +0000
+Subject: [PATCH] dt-bindings: arm: amlogic: document Ugoos AM6B+
+
+Add the ugoos,am6b-plus compatible string for the Ugoos AM6B+
+(Amlogic S922X-J / G12B) board.
+---
+ Documentation/devicetree/bindings/arm/amlogic.yaml | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/Documentation/devicetree/bindings/arm/amlogic.yaml b/Documentation/devicetree/bindings/arm/amlogic.yaml
+index 9f73a00..6ee6bcf 100644
+--- a/Documentation/devicetree/bindings/arm/amlogic.yaml
++++ b/Documentation/devicetree/bindings/arm/amlogic.yaml
+@@ -195,6 +195,7 @@ properties:
+               - hardkernel,odroid-n2-plus
+               - khadas,vim3
+               - ugoos,am6
++              - ugoos,am6b-plus
+           - const: amlogic,s922x
+           - const: amlogic,g12b
+ 

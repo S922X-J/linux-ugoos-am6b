@@ -1,3 +1,6 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ugoos AM6B+ Linux Port <am6b-port@local>
+Date: Thu, 10 Dec 2026 02:41:44 +0000
 Subject: [PATCH] pwm: meson: Propagate clock rate errors
 
 A rejected clock rate change must not program PWM counters or report
@@ -7,12 +10,15 @@ This lets the PWM core preserve its cached state on failure.
 
 A real CCF PRE_RATE_CHANGE notifier veto reproduces the error path.
 Provider set_rate errors alone are not propagated by pinned CCF.
-
 ---
+ drivers/pwm/pwm-meson.c | 12 ++++++++----
+ 1 file changed, 8 insertions(+), 4 deletions(-)
+
 diff --git a/drivers/pwm/pwm-meson.c b/drivers/pwm/pwm-meson.c
+index 8c6bf3d..fa0c538 100644
 --- a/drivers/pwm/pwm-meson.c
 +++ b/drivers/pwm/pwm-meson.c
-@@ -221,7 +221,7 @@
+@@ -221,7 +221,7 @@ static int meson_pwm_calc(struct pwm_chip *chip, struct pwm_device *pwm,
  	return 0;
  }
  
@@ -21,7 +27,7 @@ diff --git a/drivers/pwm/pwm-meson.c b/drivers/pwm/pwm-meson.c
  {
  	struct meson_pwm *meson = to_meson_pwm(chip);
  	struct meson_pwm_channel *channel = &meson->channels[pwm->hwpwm];
-@@ -233,8 +233,10 @@
+@@ -233,8 +233,10 @@ static void meson_pwm_enable(struct pwm_chip *chip, struct pwm_device *pwm)
  	channel_data = &meson_pwm_per_channel_data[pwm->hwpwm];
  
  	err = clk_set_rate(channel->clk, channel->rate);
@@ -33,7 +39,7 @@ diff --git a/drivers/pwm/pwm-meson.c b/drivers/pwm/pwm-meson.c
  
  	spin_lock_irqsave(&meson->lock, flags);
  
-@@ -260,6 +262,8 @@
+@@ -260,6 +262,8 @@ static void meson_pwm_enable(struct pwm_chip *chip, struct pwm_device *pwm)
  	writel(value, meson->base + REG_MISC_AB);
  
  	spin_unlock_irqrestore(&meson->lock, flags);
@@ -42,7 +48,7 @@ diff --git a/drivers/pwm/pwm-meson.c b/drivers/pwm/pwm-meson.c
  }
  
  static void meson_pwm_disable(struct pwm_chip *chip, struct pwm_device *pwm)
-@@ -316,7 +320,7 @@
+@@ -316,7 +320,7 @@ static int meson_pwm_apply(struct pwm_chip *chip, struct pwm_device *pwm,
  			channel->lo = 0;
  			channel->constant = true;
  
@@ -51,7 +57,7 @@ diff --git a/drivers/pwm/pwm-meson.c b/drivers/pwm/pwm-meson.c
  		} else {
  			meson_pwm_disable(chip, pwm);
  		}
-@@ -325,7 +329,7 @@
+@@ -325,7 +329,7 @@ static int meson_pwm_apply(struct pwm_chip *chip, struct pwm_device *pwm,
  		if (err < 0)
  			return err;
  

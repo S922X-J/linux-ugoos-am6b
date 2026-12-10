@@ -10,12 +10,15 @@ PIN = "a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea"
 SERIES_PATH = ROOT / "patches/linux/series"
 
 
-def patched_files(patch_text: str) -> list[str]:
-    files = []
-    for line in patch_text.splitlines():
-        if line.startswith("--- a/"):
-            files.append(line[6:].split("\t", 1)[0])
-    return files
+def patched_files(patch_text: str) -> tuple[set[str], set[str]]:
+    modified, created = set(), set()
+    lines = patch_text.splitlines()
+    for i, line in enumerate(lines):
+        if line == "--- /dev/null" and i + 1 < len(lines) and lines[i + 1].startswith("+++ b/"):
+            created.add(lines[i + 1][6:].split("\t", 1)[0])
+        elif line.startswith("--- a/"):
+            modified.add(line[6:].split("\t", 1)[0])
+    return modified, created
 
 
 def main() -> None:
@@ -26,11 +29,13 @@ def main() -> None:
     ]
     assert series, "patches/linux/series is empty"
 
-    base_files = set()
+    base_files, created_files = set(), set()
     for name in series:
         p = ROOT / "patches/linux" / name
         assert p.is_file(), f"missing patch: {name}"
-        base_files.update(patched_files(p.read_text()))
+        mod, cre = patched_files(p.read_text())
+        base_files.update(mod - created_files)
+        created_files.update(cre)
 
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp) / "src"

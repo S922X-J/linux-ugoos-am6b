@@ -4,9 +4,29 @@
 # boot without requiring initramfs module loading before cpufreq/thermal bind.
 CONFIG_PWM_MESON=y
 
-# Build board RTC and polled power button in for early boot availability.
+# Build board RTC, power button, and hardware watchdog in for early boot.
 CONFIG_RTC_DRV_HYM8563=y
 CONFIG_KEYBOARD_GPIO_POLLED=y
+CONFIG_MESON_GXBB_WATCHDOG=y
+
+# Build Ethernet MAC, Amlogic glue, and G12A MDIO mux in for reliable early
+# networking / SSH / NFS rootfs bring-up without an initramfs.
+CONFIG_STMMAC_ETH=y
+CONFIG_DWMAC_MESON=y
+CONFIG_MDIO_BUS_MUX_MESON_G12A=y
+
+# Support compressed firmware blobs (.xz / .zst) shipped by modern linux-firmware
+# for Wi-Fi (brcmfmac), Bluetooth, and meson-vdec microcode.
+CONFIG_FW_LOADER_COMPRESS=y
+CONFIG_FW_LOADER_COMPRESS_XZ=y
+CONFIG_FW_LOADER_COMPRESS_ZSTD=y
+
+# Essential storage/filesystem support for Linux/CoreELEC rootfs and USB media.
+CONFIG_OVERLAY_FS=y
+CONFIG_FUSE_FS=y
+CONFIG_EXFAT_FS=m
+CONFIG_USB_UAS=y
+CONFIG_ZRAM=m
 
 # Match CoreELEC/vendor 200 ms delayed forced emergency thermal poweroff fallback.
 CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS=200

@@ -27,6 +27,9 @@ def check_source(source: Path) -> None:
         'compatible = "everest,es8388", "everest,es8328";',
         'compatible = "haoyu,hym8563";',
         "pinctrl-0 = <&spdif_out_a11_pins>;",
+        "sound-dai = <&tohdmitx TOHDMITX_SPDIF_OUT>;",
+        "sound-dai = <&hdmi_tx 0>;",
+        "sound-dai = <&hdmi_tx 1>;",
         "mmc-hs200-1_8v;",
     ):
         assert expected in text, f"missing expected DTS snippet: {expected}"

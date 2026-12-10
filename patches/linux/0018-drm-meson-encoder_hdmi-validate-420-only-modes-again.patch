@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ugoos AM6B+ Linux Port <am6b-port@local>
+Date: Thu, 10 Dec 2026 02:41:46 +0000
+Subject: [PATCH] drm/meson: encoder_hdmi: validate 420-only modes against TMDS
+ limit
+
+YCbCr 4:2:0 halves the pixel clock on the TMDS link, so a 4:2:0-only
+mode still requires a sink TMDS limit of at least mode->clock / 2.
+Reject 4:2:0-only modes whose halved clock exceeds the sink's
+max_tmds_clock.
+---
+ drivers/gpu/drm/meson/meson_encoder_hdmi.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/drivers/gpu/drm/meson/meson_encoder_hdmi.c b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
+index 8290d68..5c087ea 100644
+--- a/drivers/gpu/drm/meson/meson_encoder_hdmi.c
++++ b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
+@@ -190,6 +190,12 @@ static enum drm_mode_status meson_encoder_hdmi_mode_valid(struct drm_bridge *bri
+ 	    !drm_mode_is_420_also(display_info, mode))
+ 		return MODE_BAD;
+ 
++	/* 8-bit YUV420 still has to fit within the sink's TMDS limit. */
++	if (display_info->max_tmds_clock > 0 &&
++	    drm_mode_is_420_only(display_info, mode) &&
++	    clock > display_info->max_tmds_clock * 2000ULL)
++		return MODE_BAD;
++
+ 	/* Check against non-VIC supported modes */
+ 	if (!vic) {
+ 		status = meson_venc_hdmi_supported_mode(mode);

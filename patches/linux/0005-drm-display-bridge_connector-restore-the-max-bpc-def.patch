@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gus Bourg <gus@bourg.net>
+Date: Wed, 2 Sep 2026 17:30:00 -0700
+Subject: [PATCH] drm/display: bridge_connector: restore the max bpc default
+
+drm_bridge_connector_create_state() leaves max_requested_bpc at 0, a
+value userspace cannot set because the max bpc property range starts at
+8. Downstream bridges then refuse every deep color format.
+
+Initialise max_requested_bpc to the maximum of the max bpc property,
+which is the default drm_connector_attach_max_bpc_property() applies.
+
+Signed-off-by: Gus Bourg <gus@bourg.net>
+---
+ drivers/gpu/drm/display/drm_bridge_connector.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/drivers/gpu/drm/display/drm_bridge_connector.c b/drivers/gpu/drm/display/drm_bridge_connector.c
+index 649969f..b4291c1 100644
+--- a/drivers/gpu/drm/display/drm_bridge_connector.c
++++ b/drivers/gpu/drm/display/drm_bridge_connector.c
+@@ -271,6 +271,9 @@ static void drm_bridge_connector_reset(struct drm_connector *connector)
+ 		to_drm_bridge_connector(connector);
+ 
+ 	drm_atomic_helper_connector_reset(connector);
++	if (connector->state && connector->max_bpc_property)
++		connector->state->max_requested_bpc =
++			connector->max_bpc_property->values[1];
+ 	if (bridge_connector->bridge_hdmi)
+ 		__drm_atomic_helper_connector_hdmi_reset(connector,
+ 							 connector->state);

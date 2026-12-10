@@ -13,14 +13,14 @@ Offer 10-bit deep color on GXM and keep 12 bits for the G12A family.
 Assisted-by: Claude:claude-opus-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
 ---
- drivers/gpu/drm/meson/meson_encoder_hdmi.c | 5 +++++
- 1 file changed, 5 insertions(+)
+ drivers/gpu/drm/meson/meson_encoder_hdmi.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
 
 diff --git a/drivers/gpu/drm/meson/meson_encoder_hdmi.c b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
-index 85f238c..8290d68 100644
+index f12441c..b0ad9a8 100644
 --- a/drivers/gpu/drm/meson/meson_encoder_hdmi.c
 +++ b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
-@@ -366,6 +366,11 @@ meson_encoder_hdmi_get_inp_bus_fmts(struct drm_bridge *bridge,
+@@ -371,6 +371,11 @@ meson_encoder_hdmi_get_inp_bus_fmts(struct drm_bridge *bridge,
  		return NULL;
  
  	if (meson_encoder_hdmi_fmt_depth(output_fmt) > 8 &&
@@ -32,3 +32,13 @@ index 85f238c..8290d68 100644
  	    !meson_vpu_is_compatible(encoder_hdmi->priv, VPU_COMPATIBLE_G12A))
  		return NULL;
  
+@@ -598,7 +603,8 @@ int meson_encoder_hdmi_probe(struct meson_drm *priv)
+ 	}
+ 
+ 	drm_connector_attach_max_bpc_property(meson_encoder_hdmi->connector, 8,
+-					      meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A) ? 12 : 8);
++					      meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A) ? 12 :
++					      meson_vpu_is_compatible(priv, VPU_COMPATIBLE_GXM) ? 10 : 8);
+ 
+ 	/* Handle this here until handled by drm_bridge_connector_init() */
+ 	meson_encoder_hdmi->connector->ycbcr_420_allowed = true;

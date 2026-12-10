@@ -23,15 +23,24 @@ to detect resolution.
 
 Co-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- .../staging/media/meson/vdec/codec_mpeg12.c   | 27 +++++++++++++++++++
- 1 file changed, 27 insertions(+)
+ .../staging/media/meson/vdec/codec_mpeg12.c   | 46 +++++++++++++++++++
+ 1 file changed, 46 insertions(+)
 
 diff --git a/drivers/staging/media/meson/vdec/codec_mpeg12.c b/drivers/staging/media/meson/vdec/codec_mpeg12.c
-index dad90d0..96c1832 100644
+index dad90d0..c68eecf 100644
 --- a/drivers/staging/media/meson/vdec/codec_mpeg12.c
 +++ b/drivers/staging/media/meson/vdec/codec_mpeg12.c
-@@ -40,6 +40,8 @@ struct codec_mpeg12 {
+@@ -4,6 +4,7 @@
+  * Author: Maxime Jourdan <mjourdan@baylibre.com>
+  */
+ 
++#include <linux/delay.h>
+ #include <media/v4l2-mem2mem.h>
+ #include <media/videobuf2-dma-contig.h>
+ 
+@@ -40,6 +41,8 @@ struct codec_mpeg12 {
  	/* Buffer for the MPEG1/2 Workspace */
  	void	  *workspace_vaddr;
  	dma_addr_t workspace_paddr;
@@ -40,11 +49,11 @@ index dad90d0..96c1832 100644
  };
  
  static const u8 eos_sequence[SZ_1K] = { 0x00, 0x00, 0x01, 0xB7 };
-@@ -127,6 +129,26 @@ static int codec_mpeg12_stop(struct amvdec_session *sess)
+@@ -127,6 +130,31 @@ static int codec_mpeg12_stop(struct amvdec_session *sess)
  	return 0;
  }
  
-+static void codec_mpeg12_src_change(struct amvdec_session *sess)
++static bool codec_mpeg12_src_change(struct amvdec_session *sess)
 +{
 +	struct amvdec_core *core = sess->core;
 +	struct codec_mpeg12 *mpeg12 = sess->priv;
@@ -53,35 +62,46 @@ index dad90d0..96c1832 100644
 +	width = amvdec_read_dos(core, MREG_PIC_WIDTH);
 +	height = amvdec_read_dos(core, MREG_PIC_HEIGHT);
 +
-+	if (width == 0 || height == 0)
-+		return;
++	if (!width || !height ||
++	    width > sess->fmt_out->max_width ||
++	    height > sess->fmt_out->max_height)
++		return false;
 +
-+	/* Only report source change if dimensions changed */
++	/* Report source change whenever dimensions change */
 +	if (mpeg12->width != width || mpeg12->height != height) {
 +		mpeg12->width = width;
 +		mpeg12->height = height;
 +		amvdec_src_change(sess, width, height, 8, 8);
++		return true;
 +	}
++
++	return false;
 +}
 +
  static void codec_mpeg12_update_dar(struct amvdec_session *sess)
  {
  	struct amvdec_core *core = sess->core;
-@@ -153,6 +175,7 @@ static void codec_mpeg12_update_dar(struct amvdec_session *sess)
- static irqreturn_t codec_mpeg12_threaded_isr(struct amvdec_session *sess)
- {
- 	struct amvdec_core *core = sess->core;
-+	struct codec_mpeg12 *mpeg12 = sess->priv;
- 	u32 reg;
- 	u32 pic_info;
- 	u32 is_progressive;
-@@ -184,6 +207,10 @@ static irqreturn_t codec_mpeg12_threaded_isr(struct amvdec_session *sess)
+@@ -184,6 +212,24 @@ static irqreturn_t codec_mpeg12_threaded_isr(struct amvdec_session *sess)
  			V4L2_FIELD_INTERLACED_TB :
  			V4L2_FIELD_INTERLACED_BT;
  
-+	/* Report detected resolution if not already done */
-+	if (mpeg12->width == 0 || mpeg12->height == 0)
-+		codec_mpeg12_src_change(sess);
++	/* Check for initial or mid-stream resolution change */
++	if (codec_mpeg12_src_change(sess)) {
++		codec_mpeg12_update_dar(sess);
++		if (sess->status == STATUS_NEEDS_RESUME) {
++			/*
++			 * Pause firmware and mask IRQ before userspace frees
++			 * and reallocates CAPTURE buffers so hardware cannot
++			 * DMA into freed canvases. Do not complete this frame
++			 * with the new dimensions or clear MREG_BUFFEROUT
++			 * until resume reconfigures canvases.
++			 */
++			amvdec_write_dos(core, ASSIST_MBOX1_MASK, 0);
++			amvdec_write_dos(core, MPSR, 0);
++			usleep_range(10, 20);
++			return IRQ_HANDLED;
++		}
++	}
 +
  	codec_mpeg12_update_dar(sess);
  	buffer_index = ((reg & 0xf) - 1) & 7;

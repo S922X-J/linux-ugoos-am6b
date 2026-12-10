@@ -5,10 +5,12 @@ Subject: [PATCH] arm64: dts: meson: g12: index the HDMI codec DAI
 
 hdmi_tx has an I2S and an S/PDIF DAI, so a link must say which one it
 uses. Add a sound-dai cell to the node; the boards that bind it already
-name the I2S DAI.
+name the I2S DAI (including Ugoos AM6B+ so bisecting does not break DTB
+compilation).
 
 Assisted-by: Claude:claude-opus-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
  arch/arm64/boot/dts/amlogic/meson-g12-common.dtsi               | 2 +-
  arch/arm64/boot/dts/amlogic/meson-g12a-fbx8am.dts               | 2 +-
@@ -27,6 +29,7 @@ Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
  arch/arm64/boot/dts/amlogic/meson-g12b-odroid-n2l.dts           | 2 +-
  arch/arm64/boot/dts/amlogic/meson-g12b-radxa-zero2.dts          | 2 +-
  arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6.dts            | 2 +-
+ arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts      | 2 +-
  arch/arm64/boot/dts/amlogic/meson-khadas-vim3.dtsi              | 2 +-
  arch/arm64/boot/dts/amlogic/meson-libretech-cottonwood.dtsi     | 2 +-
  arch/arm64/boot/dts/amlogic/meson-sm1-a95xf3-air-gbit.dts       | 2 +-
@@ -38,13 +41,13 @@ Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
  arch/arm64/boot/dts/amlogic/meson-sm1-sei610.dts                | 2 +-
  arch/arm64/boot/dts/amlogic/meson-sm1-x96-air-gbit.dts          | 2 +-
  arch/arm64/boot/dts/amlogic/meson-sm1-x96-air.dts               | 2 +-
- 28 files changed, 28 insertions(+), 28 deletions(-)
+ 29 files changed, 29 insertions(+), 29 deletions(-)
 
 diff --git a/arch/arm64/boot/dts/amlogic/meson-g12-common.dtsi b/arch/arm64/boot/dts/amlogic/meson-g12-common.dtsi
 index 00609d2..a67b72e 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12-common.dtsi
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12-common.dtsi
-@@ -212,7 +212,7 @@ hdmi_tx: hdmi-tx@0 {
+@@ -212,7 +212,7 @@
  				clock-names = "isfr", "iahb", "venci";
  				#address-cells = <1>;
  				#size-cells = <0>;
@@ -57,7 +60,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12a-fbx8am.dts b/arch/arm64/boot
 index 4c9cd00..9880aa2 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12a-fbx8am.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12a-fbx8am.dts
-@@ -241,7 +241,7 @@ dai-link-6 {
+@@ -241,7 +241,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -70,7 +73,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12a-radxa-zero.dts b/arch/arm64/
 index 4bb1c28..c413588 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12a-radxa-zero.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12a-radxa-zero.dts
-@@ -180,7 +180,7 @@ dai-link-4 {
+@@ -180,7 +180,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -83,7 +86,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12a-sei510.dts b/arch/arm64/boot
 index 8ca7f6e..84e2a5e 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12a-sei510.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12a-sei510.dts
-@@ -281,7 +281,7 @@ dai-link-9 {
+@@ -281,7 +281,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -96,7 +99,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12a-u200.dts b/arch/arm64/boot/d
 index a1c5d10..e0e8b9d 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12a-u200.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12a-u200.dts
-@@ -351,7 +351,7 @@ dai-link-11 {
+@@ -351,7 +351,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -109,7 +112,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12a-x96-max.dts b/arch/arm64/boo
 index c393954..09c25d7 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12a-x96-max.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12a-x96-max.dts
-@@ -223,7 +223,7 @@ dai-link-6 {
+@@ -223,7 +223,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -122,7 +125,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-bananapi-cm4-cm4io.dts b/arc
 index cdb522f..16ae5b2 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12b-bananapi-cm4-cm4io.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-bananapi-cm4-cm4io.dts
-@@ -113,7 +113,7 @@ dai-link-4 {
+@@ -113,7 +113,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -135,7 +138,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-bananapi-cm4-mnt-reform2.dts
 index 2d4071c..6663d0e 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12b-bananapi-cm4-mnt-reform2.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-bananapi-cm4-mnt-reform2.dts
-@@ -146,7 +146,7 @@ dai-link-8 {
+@@ -146,7 +146,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -148,7 +151,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-bananapi.dtsi b/arch/arm64/b
 index 7b5d78f..8933d6a 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12b-bananapi.dtsi
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-bananapi.dtsi
-@@ -237,7 +237,7 @@ dai-link-4 {
+@@ -237,7 +237,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -161,7 +164,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-dreambox.dtsi b/arch/arm64/b
 index a69d553..0384cf6 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12b-dreambox.dtsi
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-dreambox.dtsi
-@@ -105,7 +105,7 @@ dai-link-6 {
+@@ -105,7 +105,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -174,7 +177,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-gsking-x.dts b/arch/arm64/bo
 index 8758a68..b3c2a18 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12b-gsking-x.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-gsking-x.dts
-@@ -90,7 +90,7 @@ dai-link-4 {
+@@ -90,7 +90,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -187,7 +190,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-gtking-pro.dts b/arch/arm64/
 index a9478e2..cdb5b00 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12b-gtking-pro.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-gtking-pro.dts
-@@ -91,7 +91,7 @@ dai-link-4 {
+@@ -91,7 +91,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -200,7 +203,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-gtking.dts b/arch/arm64/boot
 index a2ff504..290916d 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12b-gtking.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-gtking.dts
-@@ -102,7 +102,7 @@ dai-link-6 {
+@@ -102,7 +102,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -213,7 +216,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-odroid-n2.dtsi b/arch/arm64/
 index edb7ed6..ea49b6e 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12b-odroid-n2.dtsi
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-odroid-n2.dtsi
-@@ -170,7 +170,7 @@ dai-link-8 {
+@@ -170,7 +170,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -226,7 +229,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-odroid-n2l.dts b/arch/arm64/
 index 1579588..181a0b4 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12b-odroid-n2l.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-odroid-n2l.dts
-@@ -94,7 +94,7 @@ dai-link-7 {
+@@ -94,7 +94,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -239,7 +242,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-radxa-zero2.dts b/arch/arm64
 index 5056585..6c91edf 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12b-radxa-zero2.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-radxa-zero2.dts
-@@ -219,7 +219,7 @@ dai-link-4 {
+@@ -219,7 +219,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -252,7 +255,20 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6.dts b/arch/arm64/b
 index dbd72fe..575bc6e 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6.dts
-@@ -97,7 +97,7 @@ dai-link-6 {
+@@ -97,7 +97,7 @@
+ 			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
+ 
+ 			codec {
+-				sound-dai = <&hdmi_tx>;
++				sound-dai = <&hdmi_tx 0>;
+ 			};
+ 		};
+ 	};
+diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts b/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
+index bf31f62..ba37aab 100644
+--- a/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
++++ b/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
+@@ -343,7 +343,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -265,7 +281,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-khadas-vim3.dtsi b/arch/arm64/boo
 index 73aa6b5..d76b4c7 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-khadas-vim3.dtsi
 +++ b/arch/arm64/boot/dts/amlogic/meson-khadas-vim3.dtsi
-@@ -237,7 +237,7 @@ dai-link-7 {
+@@ -237,7 +237,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -278,7 +294,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-libretech-cottonwood.dtsi b/arch/
 index cb8b0f9..fbc6953 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-libretech-cottonwood.dtsi
 +++ b/arch/arm64/boot/dts/amlogic/meson-libretech-cottonwood.dtsi
-@@ -325,7 +325,7 @@ dai-link-9 {
+@@ -325,7 +325,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -291,7 +307,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-sm1-a95xf3-air-gbit.dts b/arch/ar
 index 7c67e45..56d2b88 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-sm1-a95xf3-air-gbit.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-sm1-a95xf3-air-gbit.dts
-@@ -65,7 +65,7 @@ dai-link-4 {
+@@ -65,7 +65,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -304,7 +320,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-sm1-a95xf3-air.dts b/arch/arm64/b
 index e841c44..bfbee56 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-sm1-a95xf3-air.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-sm1-a95xf3-air.dts
-@@ -65,7 +65,7 @@ dai-link-4 {
+@@ -65,7 +65,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -317,7 +333,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-sm1-bananapi-m2-pro.dts b/arch/ar
 index 8d12bd1..1403ab3 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-sm1-bananapi-m2-pro.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-sm1-bananapi-m2-pro.dts
-@@ -65,7 +65,7 @@ dai-link-4 {
+@@ -65,7 +65,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -330,7 +346,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-sm1-bananapi-m5.dts b/arch/arm64/
 index 0cd3065..43fb9da 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-sm1-bananapi-m5.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-sm1-bananapi-m5.dts
-@@ -132,7 +132,7 @@ dai-link-8 {
+@@ -132,7 +132,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -343,7 +359,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-sm1-h96-max.dts b/arch/arm64/boot
 index 3c67167..25c99bc 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-sm1-h96-max.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-sm1-h96-max.dts
-@@ -65,7 +65,7 @@ dai-link-4 {
+@@ -65,7 +65,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -356,7 +372,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-sm1-odroid.dtsi b/arch/arm64/boot
 index e6f02d7..b60689f 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-sm1-odroid.dtsi
 +++ b/arch/arm64/boot/dts/amlogic/meson-sm1-odroid.dtsi
-@@ -220,7 +220,7 @@ dai-link-4 {
+@@ -220,7 +220,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -369,7 +385,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-sm1-sei610.dts b/arch/arm64/boot/
 index 18b830a..0e802c6 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-sm1-sei610.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-sm1-sei610.dts
-@@ -319,7 +319,7 @@ dai-link-9 {
+@@ -319,7 +319,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -382,7 +398,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-sm1-x96-air-gbit.dts b/arch/arm64
 index ecb6aa7..0779bb0 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-sm1-x96-air-gbit.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-sm1-x96-air-gbit.dts
-@@ -65,7 +65,7 @@ dai-link-4 {
+@@ -65,7 +65,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
@@ -395,7 +411,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-sm1-x96-air.dts b/arch/arm64/boot
 index 24a6a67..9b833ec 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-sm1-x96-air.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-sm1-x96-air.dts
-@@ -65,7 +65,7 @@ dai-link-4 {
+@@ -65,7 +65,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {

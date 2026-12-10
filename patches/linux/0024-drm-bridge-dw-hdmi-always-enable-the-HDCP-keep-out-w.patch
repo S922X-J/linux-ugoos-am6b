@@ -11,7 +11,6 @@ scrambled modes, which enable it, play cleanly.
 Enable the keep-out window for every mode.
 
 Fixes: 9aaf880ed4ee ("imx-drm: Add mx6 hdmi transmitter support")
-
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
 ---
@@ -19,7 +18,7 @@ Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
  1 file changed, 1 insertion(+), 6 deletions(-)
 
 diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
-index 6e1051a..f37069d 100644
+index 371b8d0..dcab3bb 100644
 --- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
 +++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
 @@ -2060,12 +2060,7 @@ static void hdmi_av_composer(struct dw_hdmi *hdmi,

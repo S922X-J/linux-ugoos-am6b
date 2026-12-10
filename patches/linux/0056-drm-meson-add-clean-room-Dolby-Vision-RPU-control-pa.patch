@@ -23,12 +23,12 @@ Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
  drivers/gpu/drm/meson/Kconfig           |    9 +
  drivers/gpu/drm/meson/Makefile          |    1 +
- drivers/gpu/drm/meson/meson_dovi.h      |  567 +++++++++++
- drivers/gpu/drm/meson/meson_dovi_ctrl.c | 1136 +++++++++++++++++++++++
- drivers/gpu/drm/meson/meson_dovi_hw.c   |  373 ++++++++
- drivers/gpu/drm/meson/meson_dovi_rpu.c  |  849 +++++++++++++++++
+ drivers/gpu/drm/meson/meson_dovi.h      |  586 ++++++++++++++++
+ drivers/gpu/drm/meson/meson_dovi_ctrl.c | 1158 +++++++++++++++++++++++++++++++
+ drivers/gpu/drm/meson/meson_dovi_hw.c   |  466 +++++++++++++
+ drivers/gpu/drm/meson/meson_dovi_rpu.c  |  868 +++++++++++++++++++++++
  drivers/gpu/drm/meson/meson_drv.h       |    3 +
- 7 files changed, 2938 insertions(+)
+ 7 files changed, 3091 insertions(+)
  create mode 100644 drivers/gpu/drm/meson/meson_dovi.h
  create mode 100644 drivers/gpu/drm/meson/meson_dovi_ctrl.c
  create mode 100644 drivers/gpu/drm/meson/meson_dovi_hw.c
@@ -65,10 +65,10 @@ index 43071bd..f3a73ee 100644
  obj-$(CONFIG_DRM_MESON_DW_HDMI) += meson_dw_hdmi.o
 diff --git a/drivers/gpu/drm/meson/meson_dovi.h b/drivers/gpu/drm/meson/meson_dovi.h
 new file mode 100644
-index 0000000..88fe719
+index 0000000..6b2a766
 --- /dev/null
 +++ b/drivers/gpu/drm/meson/meson_dovi.h
-@@ -0,0 +1,567 @@
+@@ -0,0 +1,586 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * Clean-room Dolby Vision RPU parser, control path, and Amlogic G12A/G12B
@@ -100,8 +100,6 @@ index 0000000..88fe719
 +#define DOLBY_CORE2A_REG_START		0x3400
 +#define DOLBY_CORE2A_CLKGATE_CTRL	0x3432
 +#define DOLBY_CORE2A_SWAP_CTRL0		0x3433
-+#define DOLBY_CORE2A_SWAP_CTRL1_REG	0x3434
-+#define DOLBY_CORE2A_SWAP_CTRL2_REG	0x3435
 +#define DOLBY_CORE2A_SWAP_CTRL3		0x3436
 +#define DOLBY_CORE2A_SWAP_CTRL4		0x3437
 +#define DOLBY_CORE2A_SWAP_CTRL5		0x3438
@@ -537,12 +535,15 @@ index 0000000..88fe719
 +
 +struct meson_dovi_ctx {
 +	struct mutex state_lock; /* serializes RPU parse and frame prep */
-+	spinlock_t commit_lock; /* protects staged/active VSYNC handoff */
++	spinlock_t commit_lock; /* protects slot index & VSYNC handoff */
 +	struct meson_dovi_rpu_parser parser;
 +	struct meson_dovi_rpu_parsed parsed;
 +	struct meson_dovi_comp_cfg comp_cfg_scratch;
-+	struct meson_dovi_ctrl_output staged;
-+	struct meson_dovi_ctrl_output active;
++	struct meson_dovi_ctrl_output slots[3];
++	u8 active_slot;
++	u8 staged_slot;
++	u8 last_prepared_slot;
++	bool last_prepared_valid;
 +	u8 vsvdb_raw[32];
 +	size_t vsvdb_len;
 +	struct meson_dovi_vsvdb_info vsvdb;
@@ -551,7 +552,7 @@ index 0000000..88fe719
 +	bool pending_commit;
 +	bool pending_disable;
 +	bool lut_dirty;
-+	u32 last_rpu_blob_id;
++	bool vsi_sent;
 +};
 +
 +/* RPU parser and serializers (meson_dovi_rpu.c) */
@@ -560,6 +561,10 @@ index 0000000..88fe719
 +			 const u8 *buf, size_t len,
 +			 bool verify_crc, bool detect_mel,
 +			 struct meson_dovi_rpu_parsed *out);
++int meson_dovi_rpu_validate(struct meson_dovi_rpu_parser *ctx,
++			    const u8 *buf, size_t len,
++			    bool verify_crc, bool detect_mel,
++			    struct meson_dovi_rpu_parsed *out);
 +bool meson_dovi_detect_mel(const struct meson_dovi_rpu_mapping *m);
 +int meson_dovi_rpu_to_comp_cfg(const struct meson_dovi_rpu_parsed *rpu,
 +			       struct meson_dovi_comp_cfg *cfg);
@@ -598,12 +603,16 @@ index 0000000..88fe719
 +void meson_dovi_fini(struct meson_drm *priv);
 +void meson_dovi_update_edid(struct meson_drm *priv, const u8 *edid,
 +			    size_t edid_len);
++int meson_dovi_validate_state(struct meson_drm *priv,
++			      enum meson_dovi_output_mode mode,
++			      const u8 *rpu_buf, size_t rpu_len);
 +int meson_dovi_prepare_frame(struct meson_drm *priv,
 +			     enum meson_dovi_output_mode mode,
 +			     const u8 *rpu_buf, size_t rpu_len,
 +			     u32 width, u32 height,
 +			     bool el_enabled, bool el_halfsize,
-+			     u8 *vsif_out, size_t *vsif_len);
++			     u8 *vsif_out, size_t *vsif_len,
++			     bool *needs_vsync);
 +void meson_dovi_hw_commit_vsync(struct meson_drm *priv);
 +#else
 +static inline int meson_dovi_init(struct meson_drm *priv)
@@ -620,13 +629,23 @@ index 0000000..88fe719
 +{
 +}
 +
++static inline int meson_dovi_validate_state(struct meson_drm *priv,
++					    enum meson_dovi_output_mode mode,
++					    const u8 *rpu_buf, size_t rpu_len)
++{
++	return 0;
++}
++
 +static inline int meson_dovi_prepare_frame(struct meson_drm *priv,
 +					   enum meson_dovi_output_mode mode,
 +					   const u8 *rpu_buf, size_t rpu_len,
 +					   u32 width, u32 height,
 +					   bool el_enabled, bool el_halfsize,
-+					   u8 *vsif_out, size_t *vsif_len)
++					   u8 *vsif_out, size_t *vsif_len,
++					   bool *needs_vsync)
 +{
++	if (needs_vsync)
++		*needs_vsync = false;
 +	return 0;
 +}
 +
@@ -638,10 +657,10 @@ index 0000000..88fe719
 +#endif /* __MESON_DOVI_H */
 diff --git a/drivers/gpu/drm/meson/meson_dovi_ctrl.c b/drivers/gpu/drm/meson/meson_dovi_ctrl.c
 new file mode 100644
-index 0000000..6105e3a
+index 0000000..86515da
 --- /dev/null
 +++ b/drivers/gpu/drm/meson/meson_dovi_ctrl.c
-@@ -0,0 +1,1136 @@
+@@ -0,0 +1,1158 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Clean-room Dolby Vision control path, VSVDB/VSIF builder, and Amlogic
@@ -815,6 +834,8 @@ index 0000000..6105e3a
 +{
 +	if (bit_depth < 8u)
 +		bit_depth = 8u;
++	if (bit_depth > 16u)
++		bit_depth = 16u;
 +
 +	switch (range_type) {
 +	case MESON_DOVI_RANGE_SMPTE:
@@ -855,6 +876,8 @@ index 0000000..6105e3a
 +		*scale_out = S32_MAX;
 +		return;
 +	}
++	if (bit_depth > 16u)
++		bit_depth = 16u;
 +
 +	off_out[0] = is_full_range ? 0 :
 +		     (bit_depth >= 4u ? (1u << (bit_depth - 4u)) : 0);
@@ -1020,7 +1043,8 @@ index 0000000..6105e3a
 +	use_dolby_vsif = param->lowlatency ||
 +			 (vsvdb && vsvdb->valid &&
 +			  (vsvdb->version == 2 ||
-+			   (vsvdb->version == 1 && vsvdb->length == 12)));
++			   (vsvdb->version == 1 && vsvdb->length == 12 &&
++			    vsvdb->low_latency)));
 +	pkt_len = use_dolby_vsif ? 31 : 28;
 +	if (out_cap < pkt_len)
 +		return -EOVERFLOW;
@@ -1037,9 +1061,11 @@ index 0000000..6105e3a
 +		out[5] = 0xd0u;
 +		out[6] = 0x00u;
 +
-+		if (param->dolby_vision_signal)
-+			pb4 |= 0x01u;
++		/* PB4: [7:5]=src_dm_version, bit1=DV_signal, bit0=low_latency */
++		pb4 = (u8)(((u32)param->src_dm_version & 0x7u) << 5);
 +		if (param->lowlatency)
++			pb4 |= 0x01u;
++		if (param->dolby_vision_signal)
 +			pb4 |= 0x02u;
 +		out[7] = pb4;
 +
@@ -1111,10 +1137,19 @@ index 0000000..6105e3a
 +	if (!in_cfg || !cfg || !reg)
 +		return -EINVAL;
 +
-+	*cfg = *in_cfg;
++	if (cfg != in_cfg)
++		*cfg = *in_cfg;
 +	denom = cfg->coefficient_log2_denom;
 +	if (denom > 23u)
 +		return -ERANGE;
++
++	/* Hardware composer holds at most 9 Y pivots and 5 U/V pivots */
++	if (cfg->num_pivots[0] > 9u)
++		cfg->num_pivots[0] = 9u;
++	if (cfg->num_pivots[1] > 5u)
++		cfg->num_pivots[1] = 5u;
++	if (cfg->num_pivots[2] > 5u)
++		cfg->num_pivots[2] = 5u;
 +
 +	if (cfg->rpu_bl_bit_depth == 8u) {
 +		cfg->rpu_bl_bit_depth = 10u;
@@ -1135,13 +1170,17 @@ index 0000000..6105e3a
 +
 +		cfg->rpu_el_bit_depth = 10u;
 +		for (c = 0; c < 3; c++) {
-+			u64 slope = (((u64)(s64)cfg->nlq_coeff_int[c][0]) << denom) |
-+				    (u64)cfg->nlq_coeff[c][0];
++			u64 raw = (((u64)(s64)cfg->nlq_coeff_int[c][0]) << denom) |
++				  ((u64)cfg->nlq_coeff[c][0] & frac_mask);
++			bool neg = ((s64)raw) < 0;
++			u64 shifted = (raw >> 2) | (neg ? 0xc000000000000000ULL : 0ULL);
++			u64 i_part = shifted >> denom;
 +
++			if (denom > 0u && neg)
++				i_part |= ~0ULL << (64u - denom);
 +			cfg->nlq_offset[c] <<= 2;
-+			slope >>= 2;
-+			cfg->nlq_coeff_int[c][0] = (s32)(slope >> denom);
-+			cfg->nlq_coeff[c][0] = (u32)(slope & frac_mask);
++			cfg->nlq_coeff_int[c][0] = (s32)(s64)i_part;
++			cfg->nlq_coeff[c][0] = (u32)(shifted & frac_mask);
 +		}
 +	}
 +
@@ -1563,6 +1602,8 @@ index 0000000..6105e3a
 +	}
 +
 +	src_bits = (dm && dm->signal_bit_depth >= 8u) ? dm->signal_bit_depth : 12u;
++	if (src_bits > 16u)
++		src_bits = 16u;
 +	src_range_type = (dm && dm->signal_full_range_flag == 1u) ?
 +			 MESON_DOVI_RANGE_FULL : MESON_DOVI_RANGE_SMPTE;
 +
@@ -1780,10 +1821,10 @@ index 0000000..6105e3a
 +}
 diff --git a/drivers/gpu/drm/meson/meson_dovi_hw.c b/drivers/gpu/drm/meson/meson_dovi_hw.c
 new file mode 100644
-index 0000000..ff553d4
+index 0000000..4b8f324
 --- /dev/null
 +++ b/drivers/gpu/drm/meson/meson_dovi_hw.c
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,466 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Amlogic G12A/G12B Dolby Vision Core 1A / Core 2A / Core 3 hardware
@@ -1929,7 +1970,7 @@ index 0000000..ff553d4
 +	if (!meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A))
 +		return 0;
 +
-+	ctx = kzalloc_obj(*ctx);
++	ctx = kvzalloc(sizeof(*ctx), GFP_KERNEL);
 +	if (!ctx)
 +		return -ENOMEM;
 +
@@ -1945,7 +1986,7 @@ index 0000000..ff553d4
 +	if (!priv->dovi)
 +		return;
 +
-+	kfree(priv->dovi);
++	kvfree(priv->dovi);
 +	priv->dovi = NULL;
 +}
 +
@@ -2023,20 +2064,68 @@ index 0000000..ff553d4
 +	mutex_unlock(&ctx->state_lock);
 +}
 +
++int meson_dovi_validate_state(struct meson_drm *priv,
++			      enum meson_dovi_output_mode mode,
++			      const u8 *rpu_buf, size_t rpu_len)
++{
++	struct meson_dovi_ctx *ctx = priv->dovi;
++	int ret = 0;
++
++	if ((unsigned int)mode > MESON_DOVI_MODE_HDR10)
++		return -EINVAL;
++	if (mode == MESON_DOVI_MODE_OFF)
++		return 0;
++	if (!ctx)
++		return -ENODEV;
++
++	mutex_lock(&ctx->state_lock);
++	if (ctx->vsvdb.valid) {
++		if (mode == MESON_DOVI_MODE_TV_LED && !ctx->vsvdb.std_mode) {
++			ret = -EOPNOTSUPP;
++			goto out_unlock;
++		}
++		if ((mode == MESON_DOVI_MODE_LLDV_YUV422 ||
++		     mode == MESON_DOVI_MODE_LLDV_RGB444) &&
++		    !ctx->vsvdb.low_latency) {
++			ret = -EOPNOTSUPP;
++			goto out_unlock;
++		}
++		if (mode == MESON_DOVI_MODE_LLDV_RGB444 &&
++		    ctx->vsvdb.version == 2 && !ctx->vsvdb.supports_10b_12b_444) {
++			ret = -EOPNOTSUPP;
++			goto out_unlock;
++		}
++	}
++
++	if (rpu_buf && rpu_len > 0)
++		ret = meson_dovi_rpu_validate(&ctx->parser, rpu_buf, rpu_len,
++					      true, true, &ctx->parsed);
++
++out_unlock:
++	mutex_unlock(&ctx->state_lock);
++	return ret;
++}
++
 +int meson_dovi_prepare_frame(struct meson_drm *priv,
 +			     enum meson_dovi_output_mode mode,
 +			     const u8 *rpu_buf, size_t rpu_len,
 +			     u32 width, u32 height,
 +			     bool el_enabled, bool el_halfsize,
-+			     u8 *vsif_out, size_t *vsif_len)
++			     u8 *vsif_out, size_t *vsif_len,
++			     bool *needs_vsync)
 +{
 +	struct meson_dovi_ctx *ctx = priv->dovi;
 +	struct meson_dovi_ctrl_input cin;
++	struct meson_dovi_ctrl_output *dst;
 +	unsigned long flags;
++	bool luts_changed = true;
++	u8 next, in_use_a, in_use_s;
 +	int ret;
 +
 +	if (vsif_len)
 +		*vsif_len = 0;
++	if (needs_vsync)
++		*needs_vsync = false;
 +	if (!ctx)
 +		return -ENODEV;
 +
@@ -2044,11 +2133,19 @@ index 0000000..ff553d4
 +	ctx->mode = mode;
 +
 +	if (mode == MESON_DOVI_MODE_OFF || !rpu_buf || rpu_len == 0) {
++		bool queued_disable = false;
++
++		memset(ctx->parser.slot_valid, 0, sizeof(ctx->parser.slot_valid));
++		ctx->last_prepared_valid = false;
 +		spin_lock_irqsave(&ctx->commit_lock, flags);
 +		ctx->pending_commit = false;
-+		if (ctx->hw_enabled)
++		if (ctx->hw_enabled) {
 +			ctx->pending_disable = true;
++			queued_disable = true;
++		}
 +		spin_unlock_irqrestore(&ctx->commit_lock, flags);
++		if (needs_vsync)
++			*needs_vsync = queued_disable;
 +		mutex_unlock(&ctx->state_lock);
 +		return 0;
 +	}
@@ -2064,6 +2161,8 @@ index 0000000..ff553d4
 +	cin.src_format = MESON_DOVI_FMT_DOVI;
 +	cin.video_width = width;
 +	cin.video_height = height;
++	cin.osd_width = width;
++	cin.osd_height = height;
 +	cin.el_enabled = el_enabled;
 +	cin.el_halfsize = el_halfsize;
 +	cin.rpu = &ctx->parsed;
@@ -2091,24 +2190,51 @@ index 0000000..ff553d4
 +		break;
 +	}
 +
-+	ret = meson_dovi_control_path(&cin, &ctx->comp_cfg_scratch, &ctx->staged);
++	/* Pick a free triple-buffer slot not owned by VSYNC IRQ or staged */
++	spin_lock_irqsave(&ctx->commit_lock, flags);
++	in_use_a = ctx->active_slot;
++	in_use_s = ctx->pending_commit ? ctx->staged_slot : in_use_a;
++	spin_unlock_irqrestore(&ctx->commit_lock, flags);
++
++	for (next = 0; next < ARRAY_SIZE(ctx->slots); next++) {
++		if (next != in_use_a && next != in_use_s)
++			break;
++	}
++	dst = &ctx->slots[next];
++
++	ret = meson_dovi_control_path(&cin, &ctx->comp_cfg_scratch, dst);
 +	if (ret) {
 +		mutex_unlock(&ctx->state_lock);
 +		return ret;
 +	}
 +
-+	if (vsif_out && vsif_len && ctx->staged.vsif_len > 0) {
-+		memcpy(vsif_out, ctx->staged.vsif_buf, ctx->staged.vsif_len);
-+		*vsif_len = ctx->staged.vsif_len;
++	if (ctx->last_prepared_valid) {
++		const struct meson_dovi_ctrl_output *prev =
++			&ctx->slots[ctx->last_prepared_slot];
++
++		luts_changed = memcmp(&dst->dm_lut1, &prev->dm_lut1,
++				      sizeof(dst->dm_lut1)) != 0 ||
++			       memcmp(&dst->dm_lut2, &prev->dm_lut2,
++				      sizeof(dst->dm_lut2)) != 0;
++	}
++	ctx->last_prepared_slot = next;
++	ctx->last_prepared_valid = true;
++
++	if (vsif_out && vsif_len && dst->vsif_len > 0) {
++		memcpy(vsif_out, dst->vsif_buf, dst->vsif_len);
++		*vsif_len = dst->vsif_len;
 +	}
 +
 +	spin_lock_irqsave(&ctx->commit_lock, flags);
-+	ctx->active = ctx->staged;
-+	ctx->lut_dirty = true;
++	ctx->staged_slot = next;
++	if (luts_changed)
++		ctx->lut_dirty = true;
 +	ctx->pending_disable = false;
 +	ctx->pending_commit = true;
 +	spin_unlock_irqrestore(&ctx->commit_lock, flags);
 +
++	if (needs_vsync)
++		*needs_vsync = true;
 +	mutex_unlock(&ctx->state_lock);
 +	return 0;
 +}
@@ -2116,8 +2242,10 @@ index 0000000..ff553d4
 +void meson_dovi_hw_commit_vsync(struct meson_drm *priv)
 +{
 +	struct meson_dovi_ctx *ctx = priv->dovi;
++	const struct meson_dovi_ctrl_output *st;
 +	unsigned long flags;
 +	bool do_commit, do_disable, load_lut;
++	u8 slot = 0;
 +
 +	if (!ctx)
 +		return;
@@ -2128,41 +2256,47 @@ index 0000000..ff553d4
 +	load_lut = ctx->lut_dirty || !ctx->hw_enabled;
 +	ctx->pending_commit = false;
 +	ctx->pending_disable = false;
-+	if (do_commit)
++	if (do_disable) {
++		ctx->hw_enabled = false;
++		ctx->lut_dirty = true;
++	} else if (do_commit) {
++		ctx->active_slot = ctx->staged_slot;
++		slot = ctx->active_slot;
 +		ctx->lut_dirty = false;
++		ctx->hw_enabled = true;
++	}
 +	spin_unlock_irqrestore(&ctx->commit_lock, flags);
 +
 +	if (do_disable) {
 +		dovi_hw_bypass(priv);
-+		ctx->hw_enabled = false;
 +		return;
 +	}
 +
 +	if (!do_commit)
 +		return;
 +
-+	dovi_commit_core1a(priv, &ctx->active, load_lut);
-+	dovi_commit_core3(priv, &ctx->active);
++	st = &ctx->slots[slot];
++	dovi_commit_core1a(priv, st, load_lut);
++	dovi_commit_core3(priv, st);
 +
 +	/* Route VD1 (and VD2 when EL active) through Core 1A, keep OSD bypassed */
 +	{
-+		u32 bypass_mask = ctx->active.el_active ? 0x0cu : 0x0eu;
++		u32 bypass_mask = st->el_active ? 0x0cu : 0x0eu;
 +
 +		writel_bits_relaxed(DOLBY_BYPASS_EN(0xf),
 +				    DOLBY_BYPASS_EN(bypass_mask),
 +				    priv->io_base + _REG(DOLBY_PATH_CTRL));
 +	}
 +	/* Enable Core 3 in VPP_DOLBY_CTRL (bit 3); post-matrix for LLDV only */
-+	writel_relaxed(BIT(3) | (ctx->active.dovi_ll_enable ? (3u << 6) : 0u),
++	writel_relaxed(BIT(3) | (st->dovi_ll_enable ? (3u << 6) : 0u),
 +		       priv->io_base + _REG(VPP_DOLBY_CTRL));
-+	ctx->hw_enabled = true;
 +}
 diff --git a/drivers/gpu/drm/meson/meson_dovi_rpu.c b/drivers/gpu/drm/meson/meson_dovi_rpu.c
 new file mode 100644
-index 0000000..83b1f9a
+index 0000000..ea52a8d
 --- /dev/null
 +++ b/drivers/gpu/drm/meson/meson_dovi_rpu.c
-@@ -0,0 +1,849 @@
+@@ -0,0 +1,868 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Clean-room Dolby Vision RPU bitstream parser and metadata serializers
@@ -2388,9 +2522,9 @@ index 0000000..83b1f9a
 +		if (bs->error)
 +			return -EINVAL;
 +
-+		ext_bits = (size_t)ext_len * 8u;
-+		if (ext_bits > bs_bits_left(bs))
++		if (ext_len > bs_bits_left(bs) / 8u)
 +			return -EINVAL;
++		ext_bits = (size_t)ext_len * 8u;
 +
 +		start_pos = bs->bit_pos;
 +		memset(&blk, 0, sizeof(blk));
@@ -2591,10 +2725,11 @@ index 0000000..83b1f9a
 +	return bs->error ? -EINVAL : 0;
 +}
 +
-+int meson_dovi_rpu_parse(struct meson_dovi_rpu_parser *ctx,
-+			 const u8 *buf, size_t len,
-+			 bool verify_crc, bool detect_mel,
-+			 struct meson_dovi_rpu_parsed *out)
++static int meson_dovi_rpu_parse_internal(struct meson_dovi_rpu_parser *ctx,
++					 const u8 *buf, size_t len,
++					 bool verify_crc, bool detect_mel,
++					 bool update_cache,
++					 struct meson_dovi_rpu_parsed *out)
 +{
 +	struct meson_dovi_rpu_header *hdr;
 +	struct dovi_bs bs;
@@ -2783,7 +2918,7 @@ index 0000000..83b1f9a
 +		}
 +
 +		out->has_mapping = true;
-+		if (m->vdr_rpu_id < MESON_DOVI_MAX_CACHE_SLOTS) {
++		if (update_cache && m->vdr_rpu_id < MESON_DOVI_MAX_CACHE_SLOTS) {
 +			ctx->slot_mapping[m->vdr_rpu_id] = *m;
 +			ctx->slot_valid[m->vdr_rpu_id] = true;
 +		}
@@ -2853,6 +2988,24 @@ index 0000000..83b1f9a
 +	}
 +
 +	return 0;
++}
++
++int meson_dovi_rpu_parse(struct meson_dovi_rpu_parser *ctx,
++			 const u8 *buf, size_t len,
++			 bool verify_crc, bool detect_mel,
++			 struct meson_dovi_rpu_parsed *out)
++{
++	return meson_dovi_rpu_parse_internal(ctx, buf, len, verify_crc,
++					     detect_mel, true, out);
++}
++
++int meson_dovi_rpu_validate(struct meson_dovi_rpu_parser *ctx,
++			    const u8 *buf, size_t len,
++			    bool verify_crc, bool detect_mel,
++			    struct meson_dovi_rpu_parsed *out)
++{
++	return meson_dovi_rpu_parse_internal(ctx, buf, len, verify_crc,
++					     detect_mel, false, out);
 +}
 +
 +int meson_dovi_rpu_to_comp_cfg(const struct meson_dovi_rpu_parsed *rpu,
@@ -3033,6 +3186,3 @@ index be4b0e4..938d97c 100644
  };
  
  static inline int meson_vpu_is_compatible(struct meson_drm *priv,
--- 
-2.55.0
-

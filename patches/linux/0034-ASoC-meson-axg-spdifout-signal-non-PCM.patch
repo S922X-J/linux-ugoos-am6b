@@ -7,22 +7,30 @@ The S/PDIF output always signals linear PCM. The channel status is built
 from the hardware parameters with the non-audio bit clear, and there is
 no IEC958 Playback Default control for userspace to set it.
 
-Add the control and its mask, build the channel status from it with
-snd_pcm_fill_iec958_consumer(), and set the validity bit while a non-PCM
-stream runs. Apply this at prepare, because alsa-lib's iec958 device
-sets the control after hw_params has returned.
+Register unprefixed PCM-device-bound IEC958 Playback Mask and Default
+controls via .pcm_new (so standard alsa-lib iec958/hdmi configs and
+DPCM front-end aliasing can reach them without colliding on dual
+spdifout cards), synchronize iec_status access with a spinlock, write
+all 24 bytes of channel status to SPDIFOUT_CHSTS0..CHSTSB, and set the
+validity bit while a non-PCM stream runs. Apply this at prepare, because
+alsa-lib's iec958 device sets the control after hw_params has returned.
 
 Assisted-by: Claude:claude-opus-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- sound/soc/meson/axg-spdifout.c | 87 ++++++++++++++++++++++++++++++++--
- 1 file changed, 83 insertions(+), 4 deletions(-)
+ sound/soc/meson/axg-spdifout.c | 164 ++++++++++++++++++++++++++++-----
+ 1 file changed, 141 insertions(+), 23 deletions(-)
 
 diff --git a/sound/soc/meson/axg-spdifout.c b/sound/soc/meson/axg-spdifout.c
-index 84868fe..9b9c75b 100644
+index 84868fe..f807655 100644
 --- a/sound/soc/meson/axg-spdifout.c
 +++ b/sound/soc/meson/axg-spdifout.c
-@@ -10,6 +10,7 @@
+@@ -7,9 +7,11 @@
+ #include <linux/module.h>
+ #include <linux/of_platform.h>
+ #include <linux/regmap.h>
++#include <linux/spinlock.h>
  #include <sound/soc.h>
  #include <sound/soc-dai.h>
  #include <sound/pcm_params.h>
@@ -30,28 +38,35 @@ index 84868fe..9b9c75b 100644
  #include <sound/pcm_iec958.h>
  
  /*
-@@ -60,6 +61,7 @@ struct axg_spdifout {
+@@ -60,6 +62,8 @@ struct axg_spdifout {
  	struct regmap *map;
  	struct clk *mclk;
  	struct clk *pclk;
++	spinlock_t lock; /* protects iec_status */
 +	u8 iec_status[AES_IEC958_STATUS_SIZE];
  };
  
  static void axg_spdifout_enable(struct regmap *map)
-@@ -111,10 +113,11 @@ static int axg_spdifout_trigger(struct snd_pcm_substream *substream, int cmd,
+@@ -111,10 +115,16 @@ static int axg_spdifout_trigger(struct snd_pcm_substream *substream, int cmd,
  static int axg_spdifout_mute(struct snd_soc_dai *dai, int mute, int direction)
  {
  	struct axg_spdifout *priv = snd_soc_dai_get_drvdata(dai);
-+	bool nonaudio = priv->iec_status[0] & IEC958_AES0_NONAUDIO;
++	unsigned long flags;
++	bool nonaudio;
  
- 	/* Use spdif valid bit to perform digital mute */
+-	/* Use spdif valid bit to perform digital mute */
++	spin_lock_irqsave(&priv->lock, flags);
++	nonaudio = priv->iec_status[0] & IEC958_AES0_NONAUDIO;
++	spin_unlock_irqrestore(&priv->lock, flags);
++
++	/* Use spdif valid bit to perform digital mute or non-PCM signaling */
  	regmap_update_bits(priv->map, SPDIFOUT_CTRL0, SPDIFOUT_CTRL0_VSET,
 -			   mute ? SPDIFOUT_CTRL0_VSET : 0);
-+			   mute || nonaudio ? SPDIFOUT_CTRL0_VSET : 0);
++			   (mute || nonaudio) ? SPDIFOUT_CTRL0_VSET : 0);
  
  	return 0;
  }
-@@ -176,7 +179,7 @@ static int axg_spdifout_sample_fmt(struct snd_pcm_hw_params *params,
+@@ -176,38 +186,35 @@ static int axg_spdifout_sample_fmt(struct snd_pcm_hw_params *params,
  	return 0;
  }
  
@@ -60,17 +75,54 @@ index 84868fe..9b9c75b 100644
  				  struct snd_soc_dai *dai)
  {
  	struct axg_spdifout *priv = snd_soc_dai_get_drvdata(dai);
-@@ -185,7 +188,8 @@ static int axg_spdifout_set_chsts(struct snd_pcm_hw_params *params,
- 	u8 cs[4];
+-	unsigned int offset;
++	unsigned int stride = regmap_get_reg_stride(priv->map);
++	unsigned long flags;
++	unsigned int i;
+ 	int ret;
+-	u8 cs[4];
++	u8 cs[AES_IEC958_STATUS_SIZE];
  	u32 val;
  
 -	ret = snd_pcm_create_iec958_consumer_hw_params(params, cs, 4);
++	spin_lock_irqsave(&priv->lock, flags);
 +	memcpy(cs, priv->iec_status, sizeof(cs));
++	spin_unlock_irqrestore(&priv->lock, flags);
++
 +	ret = snd_pcm_fill_iec958_consumer(runtime, cs, sizeof(cs));
  	if (ret < 0) {
  		dev_err(dai->dev, "Creating IEC958 channel status failed %d\n",
  			ret);
-@@ -233,7 +237,15 @@ static int axg_spdifout_hw_params(struct snd_pcm_substream *substream,
+ 		return ret;
+ 	}
+-	val = cs[0] | cs[1] << 8 | cs[2] << 16 | cs[3] << 24;
+-
+-	/* Setup channel status A bits [31 - 0]*/
+-	regmap_write(priv->map, SPDIFOUT_CHSTS0, val);
+-
+-	/* Clear channel status A bits [191 - 32] */
+-	for (offset = SPDIFOUT_CHSTS1; offset <= SPDIFOUT_CHSTS5;
+-	     offset += regmap_get_reg_stride(priv->map))
+-		regmap_write(priv->map, offset, 0);
+ 
+-	/* Setup channel status B bits [31 - 0]*/
+-	regmap_write(priv->map, SPDIFOUT_CHSTS6, val);
+-
+-	/* Clear channel status B bits [191 - 32] */
+-	for (offset = SPDIFOUT_CHSTS7; offset <= SPDIFOUT_CHSTSB;
+-	     offset += regmap_get_reg_stride(priv->map))
+-		regmap_write(priv->map, offset, 0);
++	/* Program all 192 bits of channel status for channels A and B */
++	for (i = 0; i < AES_IEC958_STATUS_SIZE / 4; i++) {
++		val = cs[i * 4] | (cs[i * 4 + 1] << 8) |
++		      (cs[i * 4 + 2] << 16) | (cs[i * 4 + 3] << 24);
++		regmap_write(priv->map, SPDIFOUT_CHSTS0 + i * stride, val);
++		regmap_write(priv->map, SPDIFOUT_CHSTS6 + i * stride, val);
++	}
+ 
+ 	return 0;
+ }
+@@ -233,7 +240,15 @@ static int axg_spdifout_hw_params(struct snd_pcm_substream *substream,
  		return ret;
  	}
  
@@ -87,17 +139,9 @@ index 84868fe..9b9c75b 100644
  	if (ret) {
  		dev_err(dai->dev, "failed to setup channel status words\n");
  		return ret;
-@@ -286,6 +298,7 @@ static void axg_spdifout_shutdown(struct snd_pcm_substream *substream,
- static const struct snd_soc_dai_ops axg_spdifout_ops = {
- 	.trigger	= axg_spdifout_trigger,
- 	.mute_stream	= axg_spdifout_mute,
-+	.prepare	= axg_spdifout_prepare,
- 	.hw_params	= axg_spdifout_hw_params,
- 	.startup	= axg_spdifout_startup,
- 	.shutdown	= axg_spdifout_shutdown,
-@@ -339,7 +352,67 @@ static const struct snd_soc_dapm_route axg_spdifout_dapm_routes[] = {
- 	{ "Playback", NULL, "SRC SEL" },
- };
+@@ -283,12 +298,108 @@ static void axg_spdifout_shutdown(struct snd_pcm_substream *substream,
+ 	clk_disable_unprepare(priv->pclk);
+ }
  
 +static int axg_spdifout_iec958_info(struct snd_kcontrol *kcontrol,
 +				    struct snd_ctl_elem_info *uinfo)
@@ -122,9 +166,12 @@ index 84868fe..9b9c75b 100644
 +{
 +	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
 +	struct axg_spdifout *priv = snd_soc_component_get_drvdata(component);
++	unsigned long flags;
 +
++	spin_lock_irqsave(&priv->lock, flags);
 +	memcpy(ucontrol->value.iec958.status, priv->iec_status,
 +	       sizeof(priv->iec_status));
++	spin_unlock_irqrestore(&priv->lock, flags);
 +
 +	return 0;
 +}
@@ -134,18 +181,23 @@ index 84868fe..9b9c75b 100644
 +{
 +	struct snd_soc_component *component = snd_kcontrol_chip(kcontrol);
 +	struct axg_spdifout *priv = snd_soc_component_get_drvdata(component);
++	unsigned long flags;
 +
++	spin_lock_irqsave(&priv->lock, flags);
 +	if (!memcmp(priv->iec_status, ucontrol->value.iec958.status,
-+		    sizeof(priv->iec_status)))
++		    sizeof(priv->iec_status))) {
++		spin_unlock_irqrestore(&priv->lock, flags);
 +		return 0;
++	}
 +
 +	memcpy(priv->iec_status, ucontrol->value.iec958.status,
 +	       sizeof(priv->iec_status));
++	spin_unlock_irqrestore(&priv->lock, flags);
 +
 +	return 1;
 +}
 +
- static const struct snd_kcontrol_new axg_spdifout_controls[] = {
++static const struct snd_kcontrol_new axg_spdifout_iec958_controls[] = {
 +	{
 +		.access	= SNDRV_CTL_ELEM_ACCESS_READ,
 +		.iface	= SNDRV_CTL_ELEM_IFACE_PCM,
@@ -160,10 +212,43 @@ index 84868fe..9b9c75b 100644
 +		.get	= axg_spdifout_iec958_get,
 +		.put	= axg_spdifout_iec958_put,
 +	},
- 	SOC_DOUBLE("Playback Volume", SPDIFOUT_GAIN0,  0,  8, 255, 0),
- 	SOC_DOUBLE("Playback Switch", SPDIFOUT_CTRL0, 22, 21, 1, 1),
- 	SOC_SINGLE("Playback Gain Enable Switch",
-@@ -404,12 +477,18 @@ static int axg_spdifout_probe(struct platform_device *pdev)
++};
++
++static int axg_spdifout_pcm_new(struct snd_soc_pcm_runtime *rtd,
++				struct snd_soc_dai *dai)
++{
++	unsigned int i;
++	int ret;
++
++	for (i = 0; i < ARRAY_SIZE(axg_spdifout_iec958_controls); i++) {
++		struct snd_kcontrol *kctl;
++
++		kctl = snd_ctl_new1(&axg_spdifout_iec958_controls[i],
++				    dai->component);
++		if (!kctl)
++			return -ENOMEM;
++
++		kctl->id.device = rtd->pcm->device;
++		ret = snd_ctl_add(rtd->card->snd_card, kctl);
++		if (ret < 0)
++			return ret;
++	}
++
++	return 0;
++}
++
+ static const struct snd_soc_dai_ops axg_spdifout_ops = {
+ 	.trigger	= axg_spdifout_trigger,
+ 	.mute_stream	= axg_spdifout_mute,
++	.prepare	= axg_spdifout_prepare,
+ 	.hw_params	= axg_spdifout_hw_params,
+ 	.startup	= axg_spdifout_startup,
+ 	.shutdown	= axg_spdifout_shutdown,
++	.pcm_new	= axg_spdifout_pcm_new,
+ 	.no_capture_mute = 1,
+ };
+ 
+@@ -404,12 +515,19 @@ static int axg_spdifout_probe(struct platform_device *pdev)
  	struct device *dev = &pdev->dev;
  	struct axg_spdifout *priv;
  	void __iomem *regs;
@@ -174,6 +259,7 @@ index 84868fe..9b9c75b 100644
  		return -ENOMEM;
  	platform_set_drvdata(pdev, priv);
  
++	spin_lock_init(&priv->lock);
 +	ret = snd_pcm_create_iec958_consumer_default(priv->iec_status,
 +						     sizeof(priv->iec_status));
 +	if (ret < 0)

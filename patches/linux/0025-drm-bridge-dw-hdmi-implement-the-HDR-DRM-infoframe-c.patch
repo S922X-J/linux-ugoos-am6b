@@ -16,14 +16,14 @@ update the infoframe on an enabled output.
 Assisted-by: Claude:claude-opus-5-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
 ---
- drivers/gpu/drm/bridge/synopsys/dw-hdmi.c | 68 +++++++++++++++++++----
+ drivers/gpu/drm/bridge/synopsys/dw-hdmi.c | 68 +++++++++++++++++++++++++------
  1 file changed, 56 insertions(+), 12 deletions(-)
 
 diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
-index f37069d..8fbac23 100644
+index dcab3bb..7d7d753 100644
 --- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
 +++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
-@@ -1987,6 +1987,29 @@ static void hdmi_config_vendor_specific_infoframe(struct dw_hdmi *hdmi,
+@@ -1987,6 +1987,27 @@ static void hdmi_config_vendor_specific_infoframe(struct dw_hdmi *hdmi,
  			HDMI_FC_DATAUTO0_VSD_MASK);
  }
  
@@ -36,8 +36,6 @@ index f37069d..8fbac23 100644
 +static void hdmi_write_drm_infoframe(struct dw_hdmi *hdmi, const u8 *buffer)
 +{
 +	int i;
-+
-+	hdmi_clear_drm_infoframe(hdmi);
 +
 +	hdmi_writeb(hdmi, buffer[1], HDMI_FC_DRM_HB0);
 +	hdmi_writeb(hdmi, buffer[2], HDMI_FC_DRM_HB1);
@@ -53,7 +51,7 @@ index f37069d..8fbac23 100644
  static void hdmi_config_drm_infoframe(struct dw_hdmi *hdmi,
  				      const struct drm_connector *connector)
  {
-@@ -1994,13 +2017,11 @@ static void hdmi_config_drm_infoframe(struct dw_hdmi *hdmi,
+@@ -1994,13 +2015,11 @@ static void hdmi_config_drm_infoframe(struct dw_hdmi *hdmi,
  	struct hdmi_drm_infoframe frame;
  	u8 buffer[30];
  	ssize_t err;
@@ -68,7 +66,7 @@ index f37069d..8fbac23 100644
  
  	err = drm_hdmi_infoframe_set_hdr_metadata(&frame, conn_state);
  	if (err < 0)
-@@ -2012,15 +2033,7 @@ static void hdmi_config_drm_infoframe(struct dw_hdmi *hdmi,
+@@ -2012,15 +2031,7 @@ static void hdmi_config_drm_infoframe(struct dw_hdmi *hdmi,
  		return;
  	}
  
@@ -85,7 +83,7 @@ index f37069d..8fbac23 100644
  }
  
  static void hdmi_av_composer(struct dw_hdmi *hdmi,
-@@ -3050,6 +3063,33 @@ static const struct drm_edid *dw_hdmi_bridge_edid_read(struct drm_bridge *bridge
+@@ -3058,6 +3069,35 @@ static const struct drm_edid *dw_hdmi_bridge_edid_read(struct drm_bridge *bridge
  	return dw_hdmi_edid_read(hdmi, connector);
  }
  
@@ -106,11 +104,13 @@ index f37069d..8fbac23 100644
 +	struct dw_hdmi *hdmi = bridge->driver_private;
 +
 +	if (len < HDMI_INFOFRAME_HEADER_SIZE ||
++	    buffer[2] > HDMI_DRM_INFOFRAME_SIZE ||
 +	    len < HDMI_INFOFRAME_HEADER_SIZE + buffer[2])
 +		return -EINVAL;
 +
 +	mutex_lock(&hdmi->mutex);
-+	hdmi_write_drm_infoframe(hdmi, buffer);
++	if (hdmi->sink_is_hdmi)
++		hdmi_write_drm_infoframe(hdmi, buffer);
 +	mutex_unlock(&hdmi->mutex);
 +
 +	return 0;
@@ -119,7 +119,7 @@ index f37069d..8fbac23 100644
  static const struct drm_bridge_funcs dw_hdmi_bridge_funcs = {
  	.atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
  	.atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
-@@ -3065,6 +3105,8 @@ static const struct drm_bridge_funcs dw_hdmi_bridge_funcs = {
+@@ -3073,6 +3113,8 @@ static const struct drm_bridge_funcs dw_hdmi_bridge_funcs = {
  	.mode_valid = dw_hdmi_bridge_mode_valid,
  	.detect = dw_hdmi_bridge_detect,
  	.edid_read = dw_hdmi_bridge_edid_read,
@@ -128,7 +128,7 @@ index f37069d..8fbac23 100644
  };
  
  /* -----------------------------------------------------------------------------
-@@ -3536,6 +3578,8 @@ struct dw_hdmi *dw_hdmi_probe(struct platform_device *pdev,
+@@ -3544,6 +3586,8 @@ struct dw_hdmi *dw_hdmi_probe(struct platform_device *pdev,
  	hdmi->bridge.driver_private = hdmi;
  	hdmi->bridge.ops = DRM_BRIDGE_OP_DETECT | DRM_BRIDGE_OP_EDID
  			 | DRM_BRIDGE_OP_HPD;

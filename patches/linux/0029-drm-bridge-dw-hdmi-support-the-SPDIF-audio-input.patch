@@ -8,23 +8,25 @@ I2S is driven: hw_params rejects HDMI_SPDIF and the codec registers no
 spdif DAI, so a source wired to the SPDIF input cannot be used.
 
 Program the SPDIF sampler when the DAI format asks for it: reset its
-FIFO alongside the I2S one, clear AUD_CONF0, set the width in AUD_SPDIF1
-and expect a 128FS input clock for a stereo frame. Register the spdif
-DAI after i2s so a link that binds the codec without an index still
-gets i2s.
+FIFO alongside the I2S one (masking SW_RESET so it always deasserts),
+clear AUD_CONF0, set the width in AUD_SPDIF1 and expect a 128FS input
+clock for a stereo frame. Register the spdif DAI only when the
+controller advertises HDMI_CONFIG0_SPDIF, after i2s so a link that binds
+the codec without an index still gets i2s.
 
 Assisted-by: Claude:claude-opus-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- .../drm/bridge/synopsys/dw-hdmi-i2s-audio.c   | 40 ++++++++++++++++++-
- drivers/gpu/drm/bridge/synopsys/dw-hdmi.h     |  9 +++++
- 2 files changed, 47 insertions(+), 2 deletions(-)
+ .../drm/bridge/synopsys/dw-hdmi-i2s-audio.c   | 54 +++++++++++++++++--
+ drivers/gpu/drm/bridge/synopsys/dw-hdmi.h     | 10 ++++
+ 2 files changed, 59 insertions(+), 5 deletions(-)
 
 diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-i2s-audio.c b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-i2s-audio.c
-index 2c903c9..c1fba57 100644
+index 2c903c9..a56ff90 100644
 --- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi-i2s-audio.c
 +++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi-i2s-audio.c
-@@ -43,16 +43,29 @@ static int dw_hdmi_i2s_hw_params(struct device *dev, void *data,
+@@ -43,16 +43,30 @@ static int dw_hdmi_i2s_hw_params(struct device *dev, void *data,
  	u8 conf0 = 0;
  	u8 conf1 = 0;
  	u8 inputclkfs = 0;
@@ -42,7 +44,8 @@ index 2c903c9..c1fba57 100644
  	hdmi_write(audio, HDMI_AUD_CONF0_SW_RESET, HDMI_AUD_CONF0);
 -	hdmi_write(audio, (u8)~HDMI_MC_SWRSTZ_I2SSWRST_REQ, HDMI_MC_SWRSTZ);
 +	if (spdif) {
-+		spdif0 = hdmi_read(audio, HDMI_AUD_SPDIF0);
++		spdif0 = hdmi_read(audio, HDMI_AUD_SPDIF0) &
++			 ~HDMI_AUD_SPDIF0_SW_RESET;
 +		hdmi_write(audio, spdif0 | HDMI_AUD_SPDIF0_SW_RESET,
 +			   HDMI_AUD_SPDIF0);
 +		hdmi_write(audio, spdif0, HDMI_AUD_SPDIF0);
@@ -56,7 +59,7 @@ index 2c903c9..c1fba57 100644
  
  	inputclkfs	= HDMI_AUD_INPUTCLKFS_64FS;
  	conf0		= (HDMI_AUD_CONF0_I2S_SELECT | HDMI_AUD_CONF0_I2S_EN0);
-@@ -81,6 +94,8 @@ static int dw_hdmi_i2s_hw_params(struct device *dev, void *data,
+@@ -81,6 +95,8 @@ static int dw_hdmi_i2s_hw_params(struct device *dev, void *data,
  	}
  
  	switch (fmt->fmt) {
@@ -65,7 +68,7 @@ index 2c903c9..c1fba57 100644
  	case HDMI_I2S:
  		conf1 |= HDMI_AUD_CONF1_MODE_I2S;
  		break;
-@@ -101,6 +116,19 @@ static int dw_hdmi_i2s_hw_params(struct device *dev, void *data,
+@@ -101,6 +117,19 @@ static int dw_hdmi_i2s_hw_params(struct device *dev, void *data,
  		return -EINVAL;
  	}
  
@@ -85,7 +88,7 @@ index 2c903c9..c1fba57 100644
  	dw_hdmi_set_sample_rate(hdmi, hparms->sample_rate);
  	dw_hdmi_set_channel_status(hdmi, hparms->iec.status);
  	dw_hdmi_set_channel_count(hdmi, hparms->channels);
-@@ -109,6 +137,13 @@ static int dw_hdmi_i2s_hw_params(struct device *dev, void *data,
+@@ -109,6 +138,13 @@ static int dw_hdmi_i2s_hw_params(struct device *dev, void *data,
  	hdmi_write(audio, inputclkfs, HDMI_AUD_INPUTCLKFS);
  	hdmi_write(audio, conf0, HDMI_AUD_CONF0);
  	hdmi_write(audio, conf1, HDMI_AUD_CONF1);
@@ -99,16 +102,44 @@ index 2c903c9..c1fba57 100644
  
  	return 0;
  }
-@@ -198,6 +233,7 @@ static int snd_dw_hdmi_probe(struct platform_device *pdev)
+@@ -151,6 +187,7 @@ static int dw_hdmi_i2s_get_dai_id(struct snd_soc_component *component,
+ 				  struct device_node *endpoint,
+ 				  void *data)
+ {
++	struct dw_hdmi_i2s_audio_data *audio = data;
+ 	struct of_endpoint of_ep;
+ 	int ret;
+ 
+@@ -160,10 +197,15 @@ static int dw_hdmi_i2s_get_dai_id(struct snd_soc_component *component,
+ 
+ 	/*
+ 	 * HDMI sound should be located as reg = <2>
+-	 * Then, it is sound port 0
++	 * Endpoint 0 is I2S; endpoint 1 is S/PDIF when supported by hardware.
+ 	 */
+-	if (of_ep.port == 2)
+-		return 0;
++	if (of_ep.port == 2) {
++		if (of_ep.id == 0)
++			return 0;
++		if (of_ep.id == 1 &&
++		    (hdmi_read(audio, HDMI_CONFIG0_ID) & HDMI_CONFIG0_SPDIF))
++			return 1;
++	}
+ 
+ 	return -EINVAL;
+ }
+@@ -198,6 +240,8 @@ static int snd_dw_hdmi_probe(struct platform_device *pdev)
  	pdata.ops		= &dw_hdmi_i2s_ops;
  	pdata.i2s		= 1;
  	pdata.max_i2s_channels	= 8;
-+	pdata.spdif		= 1;
++	pdata.spdif		= !!(hdmi_read(audio, HDMI_CONFIG0_ID) &
++				     HDMI_CONFIG0_SPDIF);
  	pdata.data		= audio;
  
  	memset(&pdevinfo, 0, sizeof(pdevinfo));
 diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h
-index af43a04..92ed388 100644
+index af43a04..9bba25e 100644
 --- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h
 +++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h
 @@ -402,6 +402,8 @@
@@ -120,7 +151,15 @@ index af43a04..92ed388 100644
  #define HDMI_AUD_SPDIFINT			0x3302
  #define HDMI_AUD_CONF0_HBR                      0x3400
  #define HDMI_AUD_HBR_STATUS                     0x3401
-@@ -951,6 +953,12 @@ enum {
+@@ -551,6 +553,7 @@ enum {
+ /* CONFIG0_ID field values */
+ 	HDMI_CONFIG0_I2S = 0x10,
+ 	HDMI_CONFIG0_CEC = 0x02,
++	HDMI_CONFIG0_SPDIF = 0x01,
+ 
+ /* CONFIG1_ID field values */
+ 	HDMI_CONFIG1_AHB = 0x01,
+@@ -951,6 +954,12 @@ enum {
  	HDMI_AUD_INPUTCLKFS_512FS = 2,
  	HDMI_AUD_INPUTCLKFS_64FS = 4,
  
@@ -133,7 +172,7 @@ index af43a04..92ed388 100644
  /* AHB_DMA_CONF0 field values */
  	HDMI_AHB_DMA_CONF0_SW_FIFO_RST_OFFSET = 7,
  	HDMI_AHB_DMA_CONF0_SW_FIFO_RST_MASK = 0x80,
-@@ -996,6 +1004,7 @@ enum {
+@@ -996,6 +1005,7 @@ enum {
  
  /* MC_SWRSTZ field values */
  	HDMI_MC_SWRSTZ_I2SSWRST_REQ = 0x08,

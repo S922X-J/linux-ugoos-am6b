@@ -26,12 +26,12 @@ Assisted-by: Claude:claude-opus-5
 Co-developed-by: Christian Hewitt <christianshewitt@gmail.com>
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
 ---
- drivers/gpu/drm/meson/meson_encoder_hdmi.c | 156 ++++++++++++++++++---
+ drivers/gpu/drm/meson/meson_encoder_hdmi.c | 175 ++++++++++++++++++++++++++---
  drivers/gpu/drm/meson/meson_registers.h    |   1 +
- 2 files changed, 140 insertions(+), 17 deletions(-)
+ 2 files changed, 159 insertions(+), 17 deletions(-)
 
 diff --git a/drivers/gpu/drm/meson/meson_encoder_hdmi.c b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
-index 9aabde4..85f238c 100644
+index 9aabde4..f12441c 100644
 --- a/drivers/gpu/drm/meson/meson_encoder_hdmi.c
 +++ b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
 @@ -35,6 +35,16 @@
@@ -146,7 +146,7 @@ index 9aabde4..85f238c 100644
  
  	/* VENC + VENC-DVI Mode setup */
  	meson_venc_hdmi_mode_set(priv, vic, ycrcb_map, yuv420_mode, mode);
-@@ -231,17 +284,36 @@ static void meson_encoder_hdmi_atomic_enable(struct drm_bridge *bridge,
+@@ -231,17 +284,41 @@ static void meson_encoder_hdmi_atomic_enable(struct drm_bridge *bridge,
  	/* VCLK Set clock */
  	meson_encoder_hdmi_set_vclk(encoder_hdmi, mode);
  
@@ -175,25 +175,30 @@ index 9aabde4..85f238c 100644
 -		writel_relaxed(0, priv->io_base + _REG(VPU_HDMI_FMT_CTRL));
 +		fmt = 0;
 +
-+	if (depth > 8) {
-+		writel_relaxed(fmt | (2 << 2),
-+			       priv->io_base + _REG(VPU_HDMI_FMT_CTRL));
-+		hs_flag = (readl_relaxed(priv->io_base +
-+					 _REG(VPU_HDMI_SETTING)) >> 2) & 0x3;
-+		writel_bits_relaxed(0x3 << 2, 0,
-+				    priv->io_base + _REG(VPU_HDMI_SETTING));
-+		writel_bits_relaxed(BIT(4) | (0x3 << 2), hs_flag << 2,
-+				    priv->io_base + _REG(VPU_HDMI_DITH_CNTL));
++	if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A)) {
++		if (depth > 8) {
++			writel_relaxed(fmt | (2 << 2),
++				       priv->io_base + _REG(VPU_HDMI_FMT_CTRL));
++			hs_flag = (readl_relaxed(priv->io_base +
++						 _REG(VPU_HDMI_SETTING)) >> 2) & 0x3;
++			writel_bits_relaxed(0x3 << 2, 0,
++					    priv->io_base + _REG(VPU_HDMI_SETTING));
++			writel_bits_relaxed(BIT(4) | (0x3 << 2), hs_flag << 2,
++					    priv->io_base + _REG(VPU_HDMI_DITH_CNTL));
++		} else {
++			writel_relaxed(fmt | (2 << 2) | BIT(10),
++				       priv->io_base + _REG(VPU_HDMI_FMT_CTRL));
++			writel_bits_relaxed(BIT(4) | (0x3 << 2), BIT(4),
++					    priv->io_base + _REG(VPU_HDMI_DITH_CNTL));
++		}
 +	} else {
-+		writel_relaxed(fmt | (2 << 2) | BIT(10),
++		writel_relaxed(fmt ? (fmt | (2 << 2)) : 0,
 +			       priv->io_base + _REG(VPU_HDMI_FMT_CTRL));
-+		writel_bits_relaxed(BIT(4) | (0x3 << 2), BIT(4),
-+				    priv->io_base + _REG(VPU_HDMI_DITH_CNTL));
 +	}
  
  	dev_dbg(priv->dev, "%s\n", priv->venc.hdmi_use_enci ? "VENCI" : "VENCP");
  
-@@ -268,6 +340,11 @@ static const u32 meson_encoder_hdmi_out_bus_fmts[] = {
+@@ -268,6 +345,11 @@ static const u32 meson_encoder_hdmi_out_bus_fmts[] = {
  	MEDIA_BUS_FMT_YUV8_1X24,
  	MEDIA_BUS_FMT_UYVY8_1X16,
  	MEDIA_BUS_FMT_UYYVYY8_0_5X24,
@@ -205,7 +210,7 @@ index 9aabde4..85f238c 100644
  };
  
  static u32 *
-@@ -278,11 +355,56 @@ meson_encoder_hdmi_get_inp_bus_fmts(struct drm_bridge *bridge,
+@@ -278,11 +360,69 @@ meson_encoder_hdmi_get_inp_bus_fmts(struct drm_bridge *bridge,
  					u32 output_fmt,
  					unsigned int *num_input_fmts)
  {
@@ -228,22 +233,21 @@ index 9aabde4..85f238c 100644
 +		const struct drm_display_info *info =
 +			&conn_state->connector->display_info;
 +		unsigned long long vclk_freq = mode->clock * 1000ULL;
-+		unsigned long long phy_freq;
++		unsigned long long phy_freq, venc_freq, hdmi_freq;
 +		unsigned long long tmds_khz;
-+		unsigned int max_tmds_khz = scrambled_deep ? 600000 : 340000;
++		unsigned int max_tmds_khz =
++			(scrambled_deep && info->hdmi.scdc.scrambling.supported) ?
++			600000 : 340000;
 +		int vic = drm_match_cea_mode(mode);
 +
 +		if (!vic)
 +			return NULL;
 +
-+		if (meson_encoder_hdmi_fmt_is_420(output_fmt)) {
-+			/* For 420, pixel clock is half unlike venc clock */
-+			phy_freq = meson_encoder_hdmi_phy_freq(vclk_freq / 2,
-+							       output_fmt);
-+		} else {
-+			phy_freq = meson_encoder_hdmi_phy_freq(vclk_freq,
-+							       output_fmt);
-+		}
++		/* For 420, pixel clock is half unlike venc clock */
++		if (meson_encoder_hdmi_fmt_is_420(output_fmt))
++			vclk_freq /= 2;
++
++		phy_freq = meson_encoder_hdmi_phy_freq(vclk_freq, output_fmt);
 +
 +		tmds_khz = div_u64(phy_freq, 10000);
 +		if (info->max_tmds_clock &&
@@ -251,6 +255,20 @@ index 9aabde4..85f238c 100644
 +			max_tmds_khz = info->max_tmds_clock;
 +		if (tmds_khz > max_tmds_khz)
 +			return NULL;
++
++		/* 480i/576i needs global pixel doubling */
++		if (mode->flags & DRM_MODE_FLAG_DBLCLK)
++			vclk_freq *= 2;
++
++		venc_freq = vclk_freq;
++		hdmi_freq = vclk_freq;
++
++		/* VENC double pixels for 1080i, 720p and YUV420 modes */
++		if (meson_venc_hdmi_venc_repeat(vic) ||
++		    meson_encoder_hdmi_fmt_is_420(output_fmt))
++			venc_freq *= 2;
++
++		vclk_freq = max(venc_freq, hdmi_freq);
 +
 +		if (!meson_encoder_hdmi_fmt_is_422(output_fmt) &&
 +		    meson_vclk_vic_supported_freq(encoder_hdmi->priv,
@@ -262,12 +280,13 @@ index 9aabde4..85f238c 100644
  	for (i = 0 ; i < ARRAY_SIZE(meson_encoder_hdmi_out_bus_fmts) ; ++i) {
  		if (output_fmt == meson_encoder_hdmi_out_bus_fmts[i]) {
  			*num_input_fmts = 1;
-@@ -457,7 +579,7 @@ int meson_encoder_hdmi_probe(struct meson_drm *priv)
+@@ -457,7 +597,8 @@ int meson_encoder_hdmi_probe(struct meson_drm *priv)
  			drm_connector_attach_colorspace_property(meson_encoder_hdmi->connector);
  	}
  
 -	drm_connector_attach_max_bpc_property(meson_encoder_hdmi->connector, 8, 8);
-+	drm_connector_attach_max_bpc_property(meson_encoder_hdmi->connector, 8, 12);
++	drm_connector_attach_max_bpc_property(meson_encoder_hdmi->connector, 8,
++					      meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A) ? 12 : 8);
  
  	/* Handle this here until handled by drm_bridge_connector_init() */
  	meson_encoder_hdmi->connector->ycbcr_420_allowed = true;

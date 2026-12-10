@@ -6,17 +6,18 @@ Subject: [PATCH] media: meson: vdec: multiple fixes for HEVC codec
 Address multiple issues seen when decoding HEVC format DVB streams.
 
 Signed-off-by: Marek Czerski <m.czerski@ap-tech.pl>
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- drivers/staging/media/meson/vdec/codec_hevc.c | 356 +++++++++++++++++-
- 1 file changed, 340 insertions(+), 16 deletions(-)
+ drivers/staging/media/meson/vdec/codec_hevc.c | 439 ++++++++++++++++--
+ 1 file changed, 408 insertions(+), 31 deletions(-)
 
 diff --git a/drivers/staging/media/meson/vdec/codec_hevc.c b/drivers/staging/media/meson/vdec/codec_hevc.c
-index fe43977..70b6a63 100644
+index 3926bad..d4e5dcb 100644
 --- a/drivers/staging/media/meson/vdec/codec_hevc.c
 +++ b/drivers/staging/media/meson/vdec/codec_hevc.c
-@@ -51,7 +51,12 @@
- #define MAX_TILE_COL_NUM	10
- #define MAX_TILE_ROW_NUM	20
+@@ -48,7 +48,12 @@
+ /* HEVC Constants */
+ #define MAX_REF_ACTIVE		16
  #define MAX_SLICE_NUM		800
 -#define INVALID_POC		0x80000000
 +/*
@@ -28,7 +29,7 @@ index fe43977..70b6a63 100644
  
  /* HEVC Workspace layout */
  #define MPRED_MV_BUF_SIZE 0x120000
-@@ -138,6 +143,14 @@
+@@ -134,6 +139,14 @@
  #define RPM_SIZE 0x80
  #define RPS_USED_BIT 14
  
@@ -43,7 +44,7 @@ index fe43977..70b6a63 100644
  /* Data received from the HW in this form, do not rearrange */
  union rpm_param {
  	struct {
-@@ -207,6 +220,16 @@ enum nal_unit_type {
+@@ -203,6 +216,16 @@ enum nal_unit_type {
  	NAL_UNIT_CODED_SLICE_BLA_N_LP	= 18,
  	NAL_UNIT_CODED_SLICE_IDR	= 19,
  	NAL_UNIT_CODED_SLICE_IDR_N_LP	= 20,
@@ -60,7 +61,7 @@ index fe43977..70b6a63 100644
  };
  
  enum slice_type {
-@@ -220,7 +243,15 @@ struct hevc_frame {
+@@ -216,7 +239,15 @@ struct hevc_frame {
  	struct list_head list;
  	struct vb2_v4l2_buffer *vbuf;
  	u32 offset;
@@ -77,16 +78,16 @@ index fe43977..70b6a63 100644
  
  	int referenced;
  	int show;
-@@ -230,7 +261,7 @@ struct hevc_frame {
+@@ -226,7 +257,7 @@ struct hevc_frame {
  	u32 cur_slice_type;
  
- 	/* 2 lists (L0/L1) ; 800 slices ; 16 refs */
--	u32 ref_poc_list[2][MAX_SLICE_NUM][MAX_REF_ACTIVE];
-+	s32 ref_poc_list[2][MAX_SLICE_NUM][MAX_REF_ACTIVE];
+ 	/* 2 lists (L0/L1) ; 16 refs */
+-	u32 ref_poc_list[2][MAX_REF_ACTIVE];
++	s32 ref_poc_list[2][MAX_REF_ACTIVE];
  	u32 ref_num[2];
  };
  
-@@ -260,10 +291,10 @@ struct codec_hevc {
+@@ -256,10 +287,10 @@ struct codec_hevc {
  
  	/* Current Frame being handled */
  	struct hevc_frame *cur_frame;
@@ -99,7 +100,7 @@ index fe43977..70b6a63 100644
  
  	/* All ref frames used by the HW at a given time */
  	struct list_head ref_frames_list;
-@@ -274,13 +305,40 @@ struct codec_hevc {
+@@ -270,13 +301,40 @@ struct codec_hevc {
  	/* Resolution minus the conformance window offsets */
  	u32 dst_width, dst_height;
  
@@ -141,7 +142,7 @@ index fe43977..70b6a63 100644
  };
  
  static u32 codec_hevc_num_pending_bufs(struct amvdec_session *sess)
-@@ -393,7 +451,7 @@ static void codec_hevc_update_frame_refs(struct amvdec_session *sess,
+@@ -395,7 +453,7 @@ end:
  	frame->ref_num[1] = num_ref_idx_l1_active;
  
  	dev_dbg(sess->core->dev,
@@ -150,7 +151,7 @@ index fe43977..70b6a63 100644
  		frame->poc, frame->cur_slice_idx, params->p.slice_type,
  		frame->ref_num[0], frame->ref_num[1]);
  }
-@@ -435,11 +493,11 @@ static void codec_hevc_update_referenced(struct codec_hevc *hevc)
+@@ -436,11 +494,11 @@ static void codec_hevc_update_referenced(struct codec_hevc *hevc)
  	union rpm_param *param = &hevc->rpm_param;
  	struct hevc_frame *frame;
  	int i;
@@ -164,16 +165,7 @@ index fe43977..70b6a63 100644
  
  		if (!frame->referenced)
  			continue;
-@@ -473,7 +531,7 @@ static struct hevc_frame *
- codec_hevc_get_next_ready_frame(struct codec_hevc *hevc)
- {
- 	struct hevc_frame *tmp, *ret = NULL;
--	u32 poc = INT_MAX;
-+	s32 poc = INT_MAX;
- 
- 	list_for_each_entry(tmp, &hevc->ref_frames_list, list) {
- 		if ((tmp->poc < poc) && tmp->show) {
-@@ -492,11 +550,21 @@ static void codec_hevc_show_frames(struct amvdec_session *sess)
+@@ -493,11 +551,21 @@ static void codec_hevc_show_frames(struct amvdec_session *sess)
  	struct codec_hevc *hevc = sess->priv;
  
  	while ((tmp = codec_hevc_get_next_ready_frame(hevc))) {
@@ -197,7 +189,7 @@ index fe43977..70b6a63 100644
  			tmp->poc, tmp->vbuf->vb2_buf.index);
  		amvdec_dst_buf_done_offset(sess, tmp->vbuf, tmp->offset,
  					   V4L2_FIELD_NONE, 0, false);
-@@ -585,6 +653,15 @@ static int codec_hevc_start(struct amvdec_session *sess)
+@@ -586,6 +654,15 @@ static int codec_hevc_start(struct amvdec_session *sess)
  	INIT_LIST_HEAD(&hevc->ref_frames_list);
  	hevc->curr_poc = INVALID_POC;
  
@@ -213,7 +205,7 @@ index fe43977..70b6a63 100644
  	ret = codec_hevc_setup_workspace(sess, hevc);
  	if (ret)
  		goto free_hevc;
-@@ -703,7 +780,7 @@ static int codec_hevc_stop(struct amvdec_session *sess)
+@@ -717,7 +794,7 @@ static int codec_hevc_stop(struct amvdec_session *sess)
  }
  
  static struct hevc_frame *
@@ -222,7 +214,7 @@ index fe43977..70b6a63 100644
  {
  	struct hevc_frame *tmp;
  
-@@ -749,6 +826,72 @@ codec_hevc_prepare_new_frame(struct amvdec_session *sess)
+@@ -797,6 +874,115 @@ codec_hevc_prepare_new_frame(struct amvdec_session *sess)
  	return new_frame;
  }
  
@@ -244,12 +236,55 @@ index fe43977..70b6a63 100644
 +{
 +	u32 nal = hevc->rpm_param.p.m_nalUnitType;
 +
++	/* Only start a new random-access sequence on the first slice */
++	if (hevc->rpm_param.p.slice_segment_address != 0)
++		return false;
++
 +	return nal == NAL_UNIT_CODED_SLICE_IDR     ||
 +	       nal == NAL_UNIT_CODED_SLICE_IDR_N_LP ||
 +	       nal == NAL_UNIT_CODED_SLICE_BLA      ||
 +	       nal == NAL_UNIT_CODED_SLICE_BLANT    ||
 +	       nal == NAL_UNIT_CODED_SLICE_BLA_N_LP ||
 +	       nal == NAL_UNIT_CODED_SLICE_CRA;
++}
++
++static void codec_hevc_ack_discard(struct amvdec_session *sess, bool drop_ts)
++{
++	struct amvdec_core *core = sess->core;
++
++	if (drop_ts) {
++		u32 offset = amvdec_read_dos(core, HEVC_SHIFT_BYTE_COUNT);
++		struct amvdec_timestamp *tmp, *n;
++		unsigned long flags;
++		int dropped = 0;
++
++		spin_lock_irqsave(&sess->ts_spinlock, flags);
++		list_for_each_entry_safe(tmp, n, &sess->timestamps, list) {
++			s32 delta = (s32)(offset - tmp->offset);
++
++			if (delta < 0) {
++				if (!dropped && delta > -(s32)SZ_4K) {
++					list_del(&tmp->list);
++					kfree(tmp);
++					dropped++;
++				}
++				break;
++			}
++
++			list_del(&tmp->list);
++			kfree(tmp);
++			dropped++;
++		}
++		spin_unlock_irqrestore(&sess->ts_spinlock, flags);
++
++		if (dropped) {
++			atomic_sub(dropped, &sess->esparser_queued_bufs);
++			schedule_work(&sess->esparser_queue_work);
++		}
++	}
++
++	amvdec_write_dos(core, HEVC_DEC_STATUS_REG, HEVC_ACTION_DONE);
++	amvdec_write_dos(core, HEVC_MCPU_INTR_REQ, AMRISC_MAIN_REQ);
 +}
 +
 +/*
@@ -277,7 +312,7 @@ index fe43977..70b6a63 100644
 +	 * recycles their vbufs when the session restarts or they fall out of
 +	 * the M2M queue naturally.
 +	 */
-+	codec_hevc_flush_output(sess);
++	__codec_hevc_flush_output(sess);
 +
 +	/* Reset all POC tracking — stale values cause wrong ref-list deltas */
 +	hevc->curr_poc      = INVALID_POC;
@@ -295,10 +330,23 @@ index fe43977..70b6a63 100644
  static void
  codec_hevc_set_sao(struct amvdec_session *sess, struct hevc_frame *frame)
  {
-@@ -1128,6 +1271,20 @@ static void codec_hevc_set_mcrcc(struct amvdec_session *sess)
+@@ -1085,8 +1271,8 @@ static void codec_hevc_set_mpred(struct amvdec_session *sess,
+ 	struct amvdec_core *core = sess->core;
+ 	struct codec_hevc *hevc = sess->priv;
+ 	u32 *ref_num = frame->ref_num;
+-	u32 *ref_poc_l0 = frame->ref_poc_list[0];
+-	u32 *ref_poc_l1 = frame->ref_poc_list[1];
++	s32 *ref_poc_l0 = frame->ref_poc_list[0];
++	s32 *ref_poc_l1 = frame->ref_poc_list[1];
+ 	u32 val;
+ 	int i;
+ 
+@@ -1176,12 +1362,27 @@ static void codec_hevc_set_mcrcc(struct amvdec_session *sess)
  	amvdec_write_dos(core, HEVCD_MCRCC_CTL1, 0xff0);
  }
  
+-static void codec_hevc_set_ref_list(struct amvdec_session *sess,
+-				    u32 ref_num, u32 *ref_poc_list)
 +/*
 + * codec_hevc_set_ref_list - program the hardware canvas reference list.
 + *
@@ -313,10 +361,17 @@ index fe43977..70b6a63 100644
 + *    single bad frame (e.g. one RASL after a CRA) does not accumulate
 + *    towards the threshold.
 + */
- static void codec_hevc_set_ref_list(struct amvdec_session *sess,
- 				    u32 ref_num, u32 *ref_poc_list)
++static bool codec_hevc_set_ref_list(struct amvdec_session *sess,
++				    u32 ref_num, s32 *ref_poc_list)
  {
-@@ -1142,11 +1299,32 @@ static void codec_hevc_set_ref_list(struct amvdec_session *sess,
+ 	struct codec_hevc *hevc = sess->priv;
+ 	struct hevc_frame *ref_frame;
+ 	struct amvdec_core *core = sess->core;
++	bool missing = false;
+ 	int i;
+ 	u32 buf_id_y;
+ 	u32 buf_id_uv;
+@@ -1190,8 +1391,27 @@ static void codec_hevc_set_ref_list(struct amvdec_session *sess,
  		ref_frame = codec_hevc_get_frame_by_poc(hevc, ref_poc_list[i]);
  
  		if (!ref_frame) {
@@ -329,6 +384,7 @@ index fe43977..70b6a63 100644
 +			 * The actual flush is deferred to the ISR so we do not
 +			 * drop the lock here.
 +			 */
++			missing = true;
 +			hevc->consecutive_ref_errors++;
 +			dev_dbg(core->dev,
 +				"HEVC: missing ref frame POC %d (error %u/%u)\n",
@@ -345,13 +401,63 @@ index fe43977..70b6a63 100644
  			continue;
  		}
  
-+		/* Successful lookup — reset the error streak */
-+		hevc->consecutive_ref_errors = 0;
+@@ -1208,27 +1428,35 @@ static void codec_hevc_set_ref_list(struct amvdec_session *sess,
+ 				 (buf_id_uv << 8) |
+ 				 buf_id_y);
+ 	}
 +
- 		if (codec_hevc_use_fbc(sess->pixfmt_cap, hevc->is_10bit)) {
- 			buf_id_y = ref_frame->vbuf->vb2_buf.index;
- 			buf_id_uv = buf_id_y;
-@@ -1277,6 +1455,22 @@ static void codec_hevc_process_segment_header(struct amvdec_session *sess)
++	return missing;
+ }
+ 
+ static void codec_hevc_set_mc(struct amvdec_session *sess,
+ 			      struct hevc_frame *frame)
+ {
+ 	struct amvdec_core *core = sess->core;
++	struct codec_hevc *hevc = sess->priv;
++	bool missing = false;
+ 
+-	if (frame->cur_slice_type == I_SLICE)
++	if (frame->cur_slice_type == I_SLICE) {
++		hevc->consecutive_ref_errors = 0;
+ 		return;
++	}
+ 
+ 	amvdec_write_dos(core, HEVCD_MPP_ANC_CANVAS_ACCCONFIG_ADDR, 1);
+-	codec_hevc_set_ref_list(sess, frame->ref_num[0],
+-				frame->ref_poc_list[0]);
++	missing |= codec_hevc_set_ref_list(sess, frame->ref_num[0],
++					   frame->ref_poc_list[0]);
+ 
+-	if (frame->cur_slice_type == P_SLICE)
+-		return;
++	if (frame->cur_slice_type == B_SLICE) {
++		amvdec_write_dos(core, HEVCD_MPP_ANC_CANVAS_ACCCONFIG_ADDR,
++				 BIT(12) | BIT(0));
++		missing |= codec_hevc_set_ref_list(sess, frame->ref_num[1],
++						   frame->ref_poc_list[1]);
++	}
+ 
+-	amvdec_write_dos(core, HEVCD_MPP_ANC_CANVAS_ACCCONFIG_ADDR,
+-			 BIT(12) | BIT(0));
+-	codec_hevc_set_ref_list(sess, frame->ref_num[1],
+-				frame->ref_poc_list[1]);
++	if (!missing)
++		hevc->consecutive_ref_errors = 0;
+ }
+ 
+ static void codec_hevc_update_col_frame(struct codec_hevc *hevc)
+@@ -1302,7 +1530,9 @@ static void codec_hevc_update_pocs(struct amvdec_session *sess)
+ 
+ 	if (nal_unit_type == NAL_UNIT_CODED_SLICE_BLA   ||
+ 	    nal_unit_type == NAL_UNIT_CODED_SLICE_BLANT ||
+-	    nal_unit_type == NAL_UNIT_CODED_SLICE_BLA_N_LP)
++	    nal_unit_type == NAL_UNIT_CODED_SLICE_BLA_N_LP ||
++	    (nal_unit_type == NAL_UNIT_CODED_SLICE_CRA &&
++	     hevc->curr_poc == INVALID_POC))
+ 		poc_msb = 0;
+ 
+ 	hevc->curr_poc = (poc_msb + poc_lsb);
+@@ -1327,6 +1557,22 @@ static void codec_hevc_process_segment_header(struct amvdec_session *sess)
  	codec_hevc_update_pocs(sess);
  }
  
@@ -374,7 +480,7 @@ index fe43977..70b6a63 100644
  static int codec_hevc_process_segment(struct amvdec_session *sess)
  {
  	struct codec_hevc *hevc = sess->priv;
-@@ -1284,7 +1478,19 @@ static int codec_hevc_process_segment(struct amvdec_session *sess)
+@@ -1334,7 +1580,20 @@ static int codec_hevc_process_segment(struct amvdec_session *sess)
  	union rpm_param *param = &hevc->rpm_param;
  	u32 slice_segment_address = param->p.slice_segment_address;
  
@@ -388,6 +494,7 @@ index fe43977..70b6a63 100644
 +		dev_dbg(core->dev,
 +			"HEVC: waiting for sync point, discarding slice (seg_addr=%u)\n",
 +			slice_segment_address);
++		codec_hevc_ack_discard(sess, slice_segment_address == 0);
 +		return 0;
 +	}
 +
@@ -395,7 +502,7 @@ index fe43977..70b6a63 100644
  	if (slice_segment_address == 0) {
  		codec_hevc_update_referenced(hevc);
  		codec_hevc_show_frames(sess);
-@@ -1293,6 +1499,22 @@ static int codec_hevc_process_segment(struct amvdec_session *sess)
+@@ -1343,9 +1602,24 @@ static int codec_hevc_process_segment(struct amvdec_session *sess)
  		if (!hevc->cur_frame)
  			return -1;
  	} else {
@@ -406,19 +513,23 @@ index fe43977..70b6a63 100644
 +		 *       the middle of a picture, or
 +		 *   (b) codec_hevc_prepare_new_frame() failed for the first
 +		 *       slice.
-+		 * In either case we cannot decode this slice; skip it and
-+		 * wait for the next picture boundary.
++		 * In either case (or if slice count exceeds MAX_SLICE_NUM),
++		 * discard the slice and wake firmware to continue parsing.
 +		 */
-+		if (!hevc->cur_frame) {
+ 		if (!hevc->cur_frame ||
+-		    hevc->cur_frame->cur_slice_idx + 1 >= MAX_SLICE_NUM)
+-			return -1;
++		    hevc->cur_frame->cur_slice_idx + 1 >= MAX_SLICE_NUM) {
 +			dev_dbg(core->dev,
-+				"HEVC: no current frame for slice seg_addr=%u, skipping\n",
-+				slice_segment_address);
++				"HEVC: skipping slice seg_addr=%u (cur_frame=%p)\n",
++				slice_segment_address, hevc->cur_frame);
++			codec_hevc_ack_discard(sess, false);
 +			return 0;
 +		}
  		hevc->cur_frame->cur_slice_idx++;
  	}
  
-@@ -1413,6 +1635,27 @@ static void codec_hevc_resume(struct amvdec_session *sess)
+@@ -1525,6 +1799,27 @@ static void codec_hevc_resume(struct amvdec_session *sess)
  		amvdec_abort(sess);
  }
  
@@ -446,7 +557,7 @@ index fe43977..70b6a63 100644
  static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
  {
  	struct amvdec_core *core = sess->core;
-@@ -1423,6 +1666,30 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+@@ -1536,6 +1831,31 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
  		return IRQ_HANDLED;
  
  	mutex_lock(&hevc->lock);
@@ -471,13 +582,14 @@ index fe43977..70b6a63 100644
 +				 "HEVC: persistent decode errors — forcing stream resync\n");
 +			hevc->needs_resync = true;
 +		}
++		codec_hevc_ack_discard(sess, false);
 +		goto unlock;
 +	}
 +
  	if (dec_status != HEVC_SLICE_SEGMENT_DONE) {
  		dev_err(core->dev_dec, "Unrecognized dec_status: %08X\n",
  			dec_status);
-@@ -1432,6 +1699,63 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+@@ -1545,6 +1865,63 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
  
  	sess->keyframe_found = 1;
  	codec_hevc_fetch_rpm(sess);
@@ -538,6 +650,6 @@ index fe43977..70b6a63 100644
 +	 * the buffers are ready.  At that point stream_synced is already true
 +	 * so the resume path decodes normally.
 +	 */
- 	if (codec_hevc_process_rpm(hevc)) {
- 		amvdec_src_change(sess, hevc->dst_width, hevc->dst_height, 16,
- 				  hevc->is_10bit ? 10 : 8);
+ 	ret = codec_hevc_process_rpm(sess);
+ 	if (ret < 0) {
+ 		amvdec_abort(sess);

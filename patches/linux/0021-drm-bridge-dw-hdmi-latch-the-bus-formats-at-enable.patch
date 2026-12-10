@@ -18,14 +18,15 @@ Fixes: 6c3c719936da ("drm/bridge: synopsys: dw-hdmi: add bus format negociation"
 Assisted-by: Claude:claude-opus-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
 ---
- drivers/gpu/drm/bridge/synopsys/dw-hdmi.c | 10 ++++------
- 1 file changed, 4 insertions(+), 6 deletions(-)
+ drivers/gpu/drm/bridge/synopsys/dw-hdmi.c  | 12 ++++++------
+ drivers/gpu/drm/meson/meson_encoder_hdmi.c | 11 ++++++++---
+ 2 files changed, 14 insertions(+), 9 deletions(-)
 
 diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
-index f6e5557..2fb8d5d 100644
+index 2831266..dd3f602 100644
 --- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
 +++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
-@@ -2899,12 +2899,6 @@ static int dw_hdmi_bridge_atomic_check(struct drm_bridge *bridge,
+@@ -2905,12 +2905,6 @@ static int dw_hdmi_bridge_atomic_check(struct drm_bridge *bridge,
  {
  	struct dw_hdmi *hdmi = bridge->driver_private;
  
@@ -38,7 +39,7 @@ index f6e5557..2fb8d5d 100644
  	dev_dbg(hdmi->dev, "input format 0x%04x, output format 0x%04x\n",
  		bridge_state->input_bus_cfg.format,
  		bridge_state->output_bus_cfg.format);
-@@ -3002,14 +2996,18 @@ static void dw_hdmi_bridge_atomic_enable(struct drm_bridge *bridge,
+@@ -3008,14 +3002,20 @@ static void dw_hdmi_bridge_atomic_enable(struct drm_bridge *bridge,
  					 struct drm_atomic_commit *state)
  {
  	struct dw_hdmi *hdmi = bridge->driver_private;
@@ -48,6 +49,8 @@ index f6e5557..2fb8d5d 100644
  	connector = drm_atomic_get_new_connector_for_encoder(state,
  							     bridge->encoder);
 +	bridge_state = drm_atomic_get_new_bridge_state(state, bridge);
++	if (WARN_ON(!bridge_state))
++		return;
  
  	mutex_lock(&hdmi->mutex);
  	hdmi->disabled = false;
@@ -57,3 +60,46 @@ index f6e5557..2fb8d5d 100644
  	dw_hdmi_update_power(hdmi);
  	dw_hdmi_update_phy_mask(hdmi);
  	handle_plugged_change(hdmi, true);
+diff --git a/drivers/gpu/drm/meson/meson_encoder_hdmi.c b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
+index c60b6b7..3812b2a 100644
+--- a/drivers/gpu/drm/meson/meson_encoder_hdmi.c
++++ b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
+@@ -252,6 +252,7 @@ static void meson_encoder_hdmi_atomic_enable(struct drm_bridge *bridge,
+ 	unsigned int ycrcb_map = VPU_HDMI_OUTPUT_CBYCR;
+ 	struct meson_drm *priv = encoder_hdmi->priv;
+ 	struct drm_connector_state *conn_state;
++	const struct drm_bridge_state *bridge_state;
+ 	const struct drm_display_mode *mode;
+ 	struct drm_crtc_state *crtc_state;
+ 	struct drm_connector *connector;
+@@ -264,6 +265,10 @@ static void meson_encoder_hdmi_atomic_enable(struct drm_bridge *bridge,
+ 	if (WARN_ON(!connector))
+ 		return;
+ 
++	bridge_state = drm_atomic_get_new_bridge_state(state, bridge);
++	if (WARN_ON(!bridge_state))
++		return;
++
+ 	conn_state = drm_atomic_get_new_connector_state(state, connector);
+ 	if (WARN_ON(!conn_state))
+ 		return;
+@@ -272,6 +277,8 @@ static void meson_encoder_hdmi_atomic_enable(struct drm_bridge *bridge,
+ 	if (WARN_ON(!crtc_state))
+ 		return;
+ 
++	encoder_hdmi->output_bus_fmt = bridge_state->output_bus_cfg.format;
++
+ 	mode = &crtc_state->adjusted_mode;
+ 
+ 	vic = drm_match_cea_mode(mode);
+@@ -463,9 +470,7 @@ static int meson_encoder_hdmi_atomic_check(struct drm_bridge *bridge,
+ 		drm_atomic_get_old_connector_state(conn_state->state, conn_state->connector);
+ 	struct meson_drm *priv = encoder_hdmi->priv;
+ 
+-	encoder_hdmi->output_bus_fmt = bridge_state->output_bus_cfg.format;
+-
+-	dev_dbg(priv->dev, "output_bus_fmt %lx\n", encoder_hdmi->output_bus_fmt);
++	dev_dbg(priv->dev, "output_bus_fmt %x\n", bridge_state->output_bus_cfg.format);
+ 
+ 	if (!drm_connector_atomic_hdr_metadata_equal(old_conn_state, conn_state) ||
+ 	    old_conn_state->colorspace != conn_state->colorspace)

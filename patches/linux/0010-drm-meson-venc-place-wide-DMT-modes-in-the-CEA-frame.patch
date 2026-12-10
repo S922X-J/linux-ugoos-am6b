@@ -15,18 +15,18 @@ positions at htotal.
 
 Signed-off-by: Gus Bourg <gus@bourg.net>
 ---
- drivers/gpu/drm/meson/meson_venc.c | 40 ++++++++++++++++++++++++++++++
+ drivers/gpu/drm/meson/meson_venc.c | 40 ++++++++++++++++++++++++++++++++++++++
  1 file changed, 40 insertions(+)
 
 diff --git a/drivers/gpu/drm/meson/meson_venc.c b/drivers/gpu/drm/meson/meson_venc.c
-index 4abd0c0..21c5fd6 100644
+index 4abd0c0..d11aff7 100644
 --- a/drivers/gpu/drm/meson/meson_venc.c
 +++ b/drivers/gpu/drm/meson/meson_venc.c
 @@ -897,6 +897,46 @@ static void meson_venc_hdmi_get_dmt_vmode(const struct drm_display_mode *mode,
  {
  	memset(dmt_mode, 0, sizeof(*dmt_mode));
  
-+	if (mode->hdisplay > 1920) {
++	if (mode->hdisplay > 1920 && mode->htotal - mode->hdisplay >= 150) {
 +		/*
 +		 * Use the 1080p60 timings offset by the extra width, as the
 +		 * 2160p tables do, wrapping positions at htotal.

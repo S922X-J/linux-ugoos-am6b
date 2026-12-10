@@ -17,17 +17,19 @@ Assisted-by: Claude:claude-opus-5
 Co-developed-by: Christian Hewitt <christianshewitt@gmail.com>
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
 ---
- drivers/gpu/drm/meson/meson_vclk.c | 112 +++++++++++++++++++++++++++++
- 1 file changed, 112 insertions(+)
+ drivers/gpu/drm/meson/meson_vclk.c | 140 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 140 insertions(+)
 
 diff --git a/drivers/gpu/drm/meson/meson_vclk.c b/drivers/gpu/drm/meson/meson_vclk.c
-index 9acbce5..b6bb4c5 100644
+index 9acbce5..fa0c07b 100644
 --- a/drivers/gpu/drm/meson/meson_vclk.c
 +++ b/drivers/gpu/drm/meson/meson_vclk.c
-@@ -357,6 +357,22 @@ enum {
+@@ -357,6 +357,26 @@ enum {
  	MESON_VCLK_HDMI_594000,
  /* 2970 /1 /1 /1 /5 /1  => /1 /2 */
  	MESON_VCLK_HDMI_594000_YUV420,
++/* 3712.5 /2 /2 /1 /6.25 /1  => /1 /2 */
++	MESON_VCLK_HDMI_DDR_148500_10B,
 +/* 3712.5 /2 /2 /1 /6.25 /2  => /1 /1 */
 +	MESON_VCLK_HDMI_74250_10B,
 +/* 3712.5 /2 /1 /1 /6.25 /2  => /1 /1 */
@@ -36,21 +38,35 @@ index 9acbce5..b6bb4c5 100644
 +	MESON_VCLK_HDMI_297000_10B,
 +/* 3712.5 /1 /1 /1 /6.25 /1  => /1 /2 */
 +	MESON_VCLK_HDMI_594000_YUV420_10B,
++/* 4455 /2 /2 /1 /7.5 /1  => /1 /2 */
++	MESON_VCLK_HDMI_DDR_148500_12B,
 +/* 4455 /2 /2 /1 /7.5 /2  => /1 /1 */
 +	MESON_VCLK_HDMI_74250_12B,
-+/* 4455 /1 /1 /1 /7.5 /2  => /1 /1 */
-+	MESON_VCLK_HDMI_297000_12B,
 +/* 4455 /2 /1 /1 /7.5 /2  => /1 /1 */
 +	MESON_VCLK_HDMI_148500_12B,
++/* 4455 /1 /1 /1 /7.5 /2  => /1 /1 */
++	MESON_VCLK_HDMI_297000_12B,
 +/* 4455 /1 /1 /1 /7.5 /1  => /1 /2 */
 +	MESON_VCLK_HDMI_594000_YUV420_12B,
  };
  
  struct meson_vclk_params {
-@@ -467,6 +483,102 @@ struct meson_vclk_params {
+@@ -467,6 +487,126 @@ struct meson_vclk_params {
  		.vid_pll_div = VID_PLL_DIV_5,
  		.vclk_div = 1,
  	},
++	[MESON_VCLK_HDMI_DDR_148500_10B] = {
++		.pll_freq = 3712500000,
++		.phy_freq = 928125000,
++		.venc_freq = 148500000,
++		.vclk_freq = 148500000,
++		.pixel_freq = 74250000,
++		.pll_od1 = 2,
++		.pll_od2 = 2,
++		.pll_od3 = 1,
++		.vid_pll_div = VID_PLL_DIV_6p25,
++		.vclk_div = 1,
++	},
 +	[MESON_VCLK_HDMI_74250_10B] = {
 +		.pll_freq = 3712500000,
 +		.phy_freq = 928125000,
@@ -97,6 +113,18 @@ index 9acbce5..b6bb4c5 100644
 +		.pll_od2 = 1,
 +		.pll_od3 = 1,
 +		.vid_pll_div = VID_PLL_DIV_6p25,
++		.vclk_div = 1,
++	},
++	[MESON_VCLK_HDMI_DDR_148500_12B] = {
++		.pll_freq = 4455000000,
++		.phy_freq = 1113750000,
++		.venc_freq = 148500000,
++		.vclk_freq = 148500000,
++		.pixel_freq = 74250000,
++		.pll_od1 = 2,
++		.pll_od2 = 2,
++		.pll_od3 = 1,
++		.vid_pll_div = VID_PLL_DIV_7p5,
 +		.vclk_div = 1,
 +	},
 +	[MESON_VCLK_HDMI_74250_12B] = {

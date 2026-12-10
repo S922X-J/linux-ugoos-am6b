@@ -19,50 +19,85 @@ which has the same unprotected call as vdec_start_streaming() had.
 
 Co-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- drivers/staging/media/meson/vdec/codec_mpeg12.c | 12 ++++++++++++
- drivers/staging/media/meson/vdec/vdec_helpers.c |  3 ++-
- 2 files changed, 14 insertions(+), 1 deletion(-)
+ .../staging/media/meson/vdec/codec_mpeg12.c   | 44 +++++++++++++++++++
+ .../staging/media/meson/vdec/vdec_helpers.c   |  5 +++
+ 2 files changed, 49 insertions(+)
 
 diff --git a/drivers/staging/media/meson/vdec/codec_mpeg12.c b/drivers/staging/media/meson/vdec/codec_mpeg12.c
-index 96c1832..ffbf108 100644
+index c68eecf..e9cd4c0 100644
 --- a/drivers/staging/media/meson/vdec/codec_mpeg12.c
 +++ b/drivers/staging/media/meson/vdec/codec_mpeg12.c
-@@ -226,6 +226,17 @@ static irqreturn_t codec_mpeg12_isr(struct amvdec_session *sess)
+@@ -245,6 +245,49 @@ static irqreturn_t codec_mpeg12_isr(struct amvdec_session *sess)
  	return IRQ_WAKE_THREAD;
  }
  
 +static void codec_mpeg12_resume(struct amvdec_session *sess)
 +{
++	struct amvdec_core *core = sess->core;
++	struct amvdec_buffer *tmp, *n;
++
++	/*
++	 * On the already-configured fast path (status != STATUS_NEEDS_RESUME),
++	 * existing canvases remain valid and firmware was never paused.
++	 */
++	if (sess->status != STATUS_NEEDS_RESUME)
++		return;
++
++	/* Drop any stale recycle requests from pre-reallocation buffers */
++	mutex_lock(&sess->bufs_recycle_lock);
++	list_for_each_entry_safe(tmp, n, &sess->bufs_recycle, list) {
++		list_del(&tmp->list);
++		kfree(tmp);
++	}
++	mutex_unlock(&sess->bufs_recycle_lock);
++
 +	/*
 +	 * Reconfigure canvas addresses with new capture buffer addresses
 +	 * after a source change event triggered buffer reallocation.
 +	 */
 +	if (amvdec_set_canvases(sess, (u32[]){ AV_SCRATCH_0, 0 },
-+				(u32[]){ 8, 0 }))
++				(u32[]){ 8, 0 })) {
 +		amvdec_abort(sess);
++		return;
++	}
++
++	if (sess->pixfmt_cap == V4L2_PIX_FMT_NV12M)
++		amvdec_write_dos_bits(core, MDEC_PIC_DC_CTRL, BIT(17));
++	else
++		amvdec_clear_dos_bits(core, MDEC_PIC_DC_CTRL, BIT(17));
++
++	amvdec_write_dos(core, MREG_BUFFERIN, 0);
++	amvdec_write_dos(core, MREG_BUFFEROUT, 0);
++	amvdec_write_dos(core, MREG_CMD, (sess->width << 16) | sess->height);
++	amvdec_write_dos(core, ASSIST_MBOX1_CLR_REG, 1);
++	amvdec_write_dos(core, ASSIST_MBOX1_MASK, 1);
++	amvdec_write_dos(core, MPSR, 1);
 +}
 +
  struct amvdec_codec_ops codec_mpeg12_ops = {
  	.start = codec_mpeg12_start,
  	.stop = codec_mpeg12_stop,
-@@ -234,4 +245,5 @@ struct amvdec_codec_ops codec_mpeg12_ops = {
+@@ -253,4 +296,5 @@ struct amvdec_codec_ops codec_mpeg12_ops = {
  	.can_recycle = codec_mpeg12_can_recycle,
  	.recycle = codec_mpeg12_recycle,
  	.eos_sequence = codec_mpeg12_eos_sequence,
 +	.resume = codec_mpeg12_resume,
  };
 diff --git a/drivers/staging/media/meson/vdec/vdec_helpers.c b/drivers/staging/media/meson/vdec/vdec_helpers.c
-index 05ec846..04dd5cc 100644
+index a9e3318..61fb1d0 100644
 --- a/drivers/staging/media/meson/vdec/vdec_helpers.c
 +++ b/drivers/staging/media/meson/vdec/vdec_helpers.c
-@@ -481,7 +481,8 @@ void amvdec_src_change(struct amvdec_session *sess, u32 width,
- 	    sess->width == width &&
- 	    sess->height == height &&
- 	    dpb_size <= sess->num_dst_bufs) {
--		sess->fmt_out->codec_ops->resume(sess);
-+		if (sess->fmt_out->codec_ops->resume)
-+			sess->fmt_out->codec_ops->resume(sess);
- 	} else {
- 		sess->status = STATUS_NEEDS_RESUME;
- 		sess->changed_format = 0;
+@@ -197,6 +197,11 @@ int amvdec_set_canvases(struct amvdec_session *sess,
+ 	int i = 0;
+ 	int ret;
+ 
++	for (i = 0; i < sess->canvas_num; ++i)
++		meson_canvas_free(sess->core->canvas, sess->canvas_alloc[i]);
++	sess->canvas_num = 0;
++	i = 0;
++
+ 	v4l2_m2m_for_each_dst_buf(sess->m2m_ctx, buf) {
+ 		if (!reg_base[reg_base_cur])
+ 			return -EINVAL;

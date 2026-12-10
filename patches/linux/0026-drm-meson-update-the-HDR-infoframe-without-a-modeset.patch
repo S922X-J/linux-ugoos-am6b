@@ -18,9 +18,9 @@ Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
 ---
  drivers/gpu/drm/meson/Kconfig              |  1 +
  drivers/gpu/drm/meson/meson_crtc.c         |  3 ++
- drivers/gpu/drm/meson/meson_encoder_hdmi.c | 49 +++++++++++++++++++++-
- drivers/gpu/drm/meson/meson_encoder_hdmi.h |  4 ++
- 4 files changed, 55 insertions(+), 2 deletions(-)
+ drivers/gpu/drm/meson/meson_encoder_hdmi.c | 55 ++++++++++++++++++++++++++++--
+ drivers/gpu/drm/meson/meson_encoder_hdmi.h |  4 +++
+ 4 files changed, 61 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/gpu/drm/meson/Kconfig b/drivers/gpu/drm/meson/Kconfig
 index 417f798..24fb762 100644
@@ -56,7 +56,7 @@ index b77d2d2..8b6fb51 100644
  
  static const struct drm_crtc_helper_funcs meson_crtc_helper_funcs = {
 diff --git a/drivers/gpu/drm/meson/meson_encoder_hdmi.c b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
-index 5c087ea..2d7e8d1 100644
+index 3812b2a..c34bd78 100644
 --- a/drivers/gpu/drm/meson/meson_encoder_hdmi.c
 +++ b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
 @@ -25,6 +25,7 @@
@@ -67,17 +67,21 @@ index 5c087ea..2d7e8d1 100644
  
  #include <linux/media-bus-format.h>
  #include <linux/videodev2.h>
-@@ -448,8 +449,7 @@ static int meson_encoder_hdmi_atomic_check(struct drm_bridge *bridge,
+@@ -472,8 +473,11 @@ static int meson_encoder_hdmi_atomic_check(struct drm_bridge *bridge,
  
- 	dev_dbg(priv->dev, "output_bus_fmt %lx\n", encoder_hdmi->output_bus_fmt);
+ 	dev_dbg(priv->dev, "output_bus_fmt %x\n", bridge_state->output_bus_cfg.format);
  
 -	if (!drm_connector_atomic_hdr_metadata_equal(old_conn_state, conn_state) ||
 -	    old_conn_state->colorspace != conn_state->colorspace)
-+	if (old_conn_state->colorspace != conn_state->colorspace)
++	if (old_conn_state->colorspace != conn_state->colorspace ||
++	    (!drm_connector_atomic_hdr_metadata_equal(old_conn_state, conn_state) &&
++	     (!encoder_hdmi->bridge.next_bridge ||
++	      !(encoder_hdmi->bridge.next_bridge->ops &
++		DRM_BRIDGE_OP_HDMI_HDR_DRM_INFOFRAME))))
  		crtc_state->mode_changed = true;
  
  	return 0;
-@@ -623,6 +623,51 @@ int meson_encoder_hdmi_probe(struct meson_drm *priv)
+@@ -649,6 +653,53 @@ err_put_node:
  	return ret;
  }
  
@@ -96,7 +100,7 @@ index 5c087ea..2d7e8d1 100644
 +		return;
 +
 +	next_bridge = encoder_hdmi->bridge.next_bridge;
-+	if (!(next_bridge->ops & DRM_BRIDGE_OP_HDMI_HDR_DRM_INFOFRAME))
++	if (!next_bridge || !(next_bridge->ops & DRM_BRIDGE_OP_HDMI_HDR_DRM_INFOFRAME))
 +		return;
 +
 +	new_conn_state = drm_atomic_get_new_connector_state(state,
@@ -120,8 +124,10 @@ index 5c087ea..2d7e8d1 100644
 +	}
 +
 +	len = hdmi_drm_infoframe_pack(&frame, buffer, sizeof(buffer));
-+	if (len < 0)
++	if (len < 0) {
++		next_bridge->funcs->hdmi_clear_hdr_drm_infoframe(next_bridge);
 +		return;
++	}
 +
 +	next_bridge->funcs->hdmi_write_hdr_drm_infoframe(next_bridge, buffer, len);
 +}

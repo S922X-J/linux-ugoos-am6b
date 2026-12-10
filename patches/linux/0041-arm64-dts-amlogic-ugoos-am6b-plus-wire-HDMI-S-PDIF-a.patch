@@ -1,22 +1,24 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Ugoos AM6B+ Linux Port <am6b-port@local>
-Date: Thu, 10 Dec 2026 02:41:51 +0000
+From: Steve Hay <github@stevenhay.com>
+Date: Thu, 10 Dec 2026 13:59:57 -0500
 Subject: [PATCH] arm64: dts: amlogic: ugoos-am6b-plus: wire HDMI S/PDIF audio
  link
 
-Index the existing HDMI I2S codec DAI as <&hdmi_tx 0> and add the
-TOHDMITX_SPDIF_OUT -> <&hdmi_tx 1> link to carry compressed IEC61937
-and 8-channel HBR audio (DTS-HD MA / TrueHD) over HDMI while preserving
-the ES8388 analog and optical TOSLINK outputs.
+Add the TOHDMITX_SPDIF_OUT -> <&hdmi_tx 1> link to carry compressed
+IEC61937 and 8-channel HBR audio (DTS-HD MA / TrueHD) over HDMI while
+preserving the ES8388 analog, HDMI I2S, and optical TOSLINK outputs.
+
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- .../boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts | 13 +++++++++++--
- 1 file changed, 11 insertions(+), 2 deletions(-)
+ .../boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts   | 11 ++++++++++-
+ 1 file changed, 10 insertions(+), 1 deletion(-)
 
 diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts b/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
-index 4e98f84..7eaa7a9 100644
+index ba37aab..bf02a65 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
-@@ -321,12 +321,21 @@ codec {
+@@ -337,16 +337,25 @@
+ 				sound-dai = <&tohdmitx TOHDMITX_SPDIF_IN_B>;
  			};
  		};
  
@@ -26,10 +28,9 @@ index 4e98f84..7eaa7a9 100644
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {
--				sound-dai = <&hdmi_tx>;
-+				sound-dai = <&hdmi_tx 0>;
-+			};
-+		};
+ 				sound-dai = <&hdmi_tx 0>;
+ 			};
+ 		};
 +
 +		/* HDMI S/PDIF compressed and HBR audio glue */
 +		dai-link-8 {
@@ -37,6 +38,9 @@ index 4e98f84..7eaa7a9 100644
 +
 +			codec {
 +				sound-dai = <&hdmi_tx 1>;
- 			};
- 		};
++			};
++		};
  	};
+ };
+ 
+ &arb {

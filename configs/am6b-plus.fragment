@@ -16,10 +16,18 @@ CONFIG_STMMAC_PLATFORM=y
 CONFIG_DWMAC_MESON=y
 CONFIG_MDIO_BUS_MUX_MESON_G12A=y
 
-# Capture early boot logs and panics in ramoops across warm reboots (U-Boot
-# passes ramoops.pstore_en=1); essential for headless/SSH-only bring-up.
+# Capture early boot logs and panics in ramoops across warm reboots using the
+# DT /reserved-memory ramoops@7400000 node; essential for headless bring-up.
 CONFIG_PSTORE_RAM=y
 CONFIG_PSTORE_CONSOLE=y
+
+# Enable Bluetooth Low Energy (disabled in arm64 defconfig) for BLE HID remotes
+# paired over the onboard BCM43752 uart_A Bluetooth controller.
+CONFIG_BT_LE=y
+
+# Default CMA pool to 256 MiB (matching meson-g12-common.dtsi) for 4K 10-bit
+# HEVC and Dolby Vision FEL video decode buffers.
+CONFIG_CMA_SIZE_MBYTES=256
 
 # Support compressed firmware blobs (.xz / .zst) shipped by modern linux-firmware
 # for Wi-Fi (brcmfmac), Bluetooth, and meson-vdec microcode.

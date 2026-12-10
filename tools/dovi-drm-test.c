@@ -9,14 +9,17 @@
  *
  * Examples:
  *   ./dovi-drm-test --list
- *   ./dovi-drm-test --mode tv-led --rpu sample.rpu
+ *   ./dovi-drm-test --mode tv-led --rpu sample.rpu --event
  *   ./dovi-drm-test --mode lldv-yuv422 --rpu sample.rpu
  *   ./dovi-drm-test --mode off
  */
 
+#define _POSIX_C_SOURCE 200809L
+
 #include <errno.h>
 #include <fcntl.h>
 #include <inttypes.h>
+#include <poll.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -28,6 +31,17 @@
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
 
+#define MAX_MODE_ENUMS 16
+#define MAX_RPU_BYTES  4096
+
+struct dovi_crtc_info {
+	uint32_t crtc_id;
+	uint32_t mode_prop;
+	uint32_t rpu_prop;
+	struct drm_mode_property_enum mode_enums[MAX_MODE_ENUMS];
+	uint32_t mode_enum_count;
+};
+
 static int xioctl(int fd, unsigned long req, void *arg)
 {
 	int rc;
@@ -38,14 +52,13 @@ static int xioctl(int fd, unsigned long req, void *arg)
 	return rc;
 }
 
-static int find_crtc_and_dovi_props(int fd, uint32_t *crtc_id_out,
-				    uint32_t *mode_prop_out,
-				    uint32_t *rpu_prop_out,
+static int find_crtc_and_dovi_props(int fd, struct dovi_crtc_info *info,
 				    bool print_info)
 {
 	struct drm_mode_card_res res;
 	uint32_t crtcs[16];
 
+	memset(info, 0, sizeof(*info));
 	memset(&res, 0, sizeof(res));
 	res.crtc_id_ptr = (uintptr_t)crtcs;
 	res.count_crtcs = 16;
@@ -59,6 +72,8 @@ static int find_crtc_and_dovi_props(int fd, uint32_t *crtc_id_out,
 		uint32_t prop_ids[64];
 		uint64_t prop_vals[64];
 		uint32_t mode_prop = 0, rpu_prop = 0;
+		struct drm_mode_property_enum saved_enums[MAX_MODE_ENUMS];
+		uint32_t saved_enum_count = 0;
 
 		memset(&props, 0, sizeof(props));
 		props.obj_id = crtcs[i];
@@ -71,24 +86,28 @@ static int find_crtc_and_dovi_props(int fd, uint32_t *crtc_id_out,
 
 		for (uint32_t p = 0; p < props.count_props && p < 64; p++) {
 			struct drm_mode_get_property gp;
-			struct drm_mode_property_enum enums[16];
+			struct drm_mode_property_enum enums[MAX_MODE_ENUMS];
 
 			memset(&gp, 0, sizeof(gp));
 			gp.prop_id = prop_ids[p];
 			gp.enum_blob_ptr = (uintptr_t)enums;
-			gp.count_enum_blobs = 16;
+			gp.count_enum_blobs = MAX_MODE_ENUMS;
 			if (xioctl(fd, DRM_IOCTL_MODE_GETPROPERTY, &gp) < 0)
 				continue;
 
 			if (strcmp(gp.name, "DOVI_OUTPUT_MODE") == 0) {
 				mode_prop = gp.prop_id;
+				saved_enum_count = gp.count_enum_blobs < MAX_MODE_ENUMS ?
+						   gp.count_enum_blobs : MAX_MODE_ENUMS;
+				memcpy(saved_enums, enums,
+				       saved_enum_count * sizeof(enums[0]));
 				if (print_info) {
 					printf("CRTC %u: %s (id=%u, cur=%" PRIu64 "):",
 					       crtcs[i], gp.name, gp.prop_id,
 					       (uint64_t)prop_vals[p]);
-					for (uint32_t e = 0; e < gp.count_enum_blobs && e < 16; e++)
-						printf(" %s=%" PRIu64, enums[e].name,
-						       (uint64_t)enums[e].value);
+					for (uint32_t e = 0; e < saved_enum_count; e++)
+						printf(" %s=%" PRIu64, saved_enums[e].name,
+						       (uint64_t)saved_enums[e].value);
 					printf("\n");
 				}
 			} else if (strcmp(gp.name, "DOVI_RPU_METADATA") == 0) {
@@ -102,9 +121,12 @@ static int find_crtc_and_dovi_props(int fd, uint32_t *crtc_id_out,
 		}
 
 		if (mode_prop && rpu_prop) {
-			*crtc_id_out = crtcs[i];
-			*mode_prop_out = mode_prop;
-			*rpu_prop_out = rpu_prop;
+			info->crtc_id = crtcs[i];
+			info->mode_prop = mode_prop;
+			info->rpu_prop = rpu_prop;
+			info->mode_enum_count = saved_enum_count;
+			memcpy(info->mode_enums, saved_enums,
+			       saved_enum_count * sizeof(saved_enums[0]));
 			return 0;
 		}
 	}
@@ -113,28 +135,62 @@ static int find_crtc_and_dovi_props(int fd, uint32_t *crtc_id_out,
 	return -1;
 }
 
-static int parse_mode_name(const char *name, uint64_t *val)
+static int resolve_mode_name(const struct dovi_crtc_info *info,
+			     const char *name, uint64_t *val)
 {
-	if (strcmp(name, "off") == 0) {
-		*val = 0;
-		return 0;
+	for (uint32_t e = 0; e < info->mode_enum_count; e++) {
+		if (strcmp(info->mode_enums[e].name, name) == 0) {
+			*val = info->mode_enums[e].value;
+			return 0;
+		}
 	}
-	if (strcmp(name, "tv-led") == 0) {
-		*val = 1;
-		return 0;
+	return -1;
+}
+
+static int wait_for_flip_event(int fd)
+{
+	struct pollfd pfd = { .fd = fd, .events = POLLIN };
+	uint8_t evbuf[1024];
+	int prc;
+
+	do {
+		prc = poll(&pfd, 1, 2000);
+	} while (prc < 0 && errno == EINTR);
+
+	if (prc < 0) {
+		perror("poll(DRM_EVENT_FLIP_COMPLETE)");
+		return -1;
 	}
-	if (strcmp(name, "lldv-yuv422") == 0) {
-		*val = 2;
-		return 0;
+	if (prc == 0) {
+		fprintf(stderr, "Timed out waiting for DRM_EVENT_FLIP_COMPLETE\n");
+		return -1;
 	}
-	if (strcmp(name, "lldv-rgb444") == 0) {
-		*val = 3;
-		return 0;
+
+	ssize_t len = read(fd, evbuf, sizeof(evbuf));
+	if (len < (ssize_t)sizeof(struct drm_event)) {
+		perror("read(drm_event)");
+		return -1;
 	}
-	if (strcmp(name, "hdr10") == 0) {
-		*val = 4;
-		return 0;
+
+	ssize_t off = 0;
+	while (off + (ssize_t)sizeof(struct drm_event) <= len) {
+		const struct drm_event *ev = (const struct drm_event *)(evbuf + off);
+
+		if (ev->length < sizeof(*ev) || off + (ssize_t)ev->length > len)
+			break;
+		if (ev->type == DRM_EVENT_FLIP_COMPLETE &&
+		    ev->length >= sizeof(struct drm_event_vblank)) {
+			const struct drm_event_vblank *vb =
+				(const struct drm_event_vblank *)ev;
+
+			printf("VBLANK event: seq=%u ts=%u.%06u\n",
+			       vb->sequence, vb->tv_sec, vb->tv_usec);
+			return 0;
+		}
+		off += (ssize_t)ev->length;
 	}
+
+	fprintf(stderr, "Did not receive DRM_EVENT_FLIP_COMPLETE\n");
 	return -1;
 }
 
@@ -145,6 +201,7 @@ int main(int argc, char **argv)
 	const char *rpu_path = NULL;
 	bool list_only = false;
 	bool test_only = false;
+	bool want_event = false;
 
 	for (int i = 1; i < argc; i++) {
 		if (strcmp(argv[i], "--device") == 0 && i + 1 < argc) {
@@ -157,11 +214,13 @@ int main(int argc, char **argv)
 			list_only = true;
 		} else if (strcmp(argv[i], "--test-only") == 0) {
 			test_only = true;
+		} else if (strcmp(argv[i], "--event") == 0) {
+			want_event = true;
 		} else {
 			fprintf(stderr,
 				"Usage: %s [--device /dev/dri/card0] --list | "
 				"--mode off|tv-led|lldv-yuv422|lldv-rgb444|hdr10 "
-				"[--rpu file.bin] [--test-only]\n",
+				"[--rpu file.bin] [--test-only] [--event]\n",
 				argv[0]);
 			return 2;
 		}
@@ -180,9 +239,8 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	uint32_t crtc_id = 0, mode_prop = 0, rpu_prop = 0;
-	if (find_crtc_and_dovi_props(fd, &crtc_id, &mode_prop, &rpu_prop,
-				     list_only || !mode_name) < 0) {
+	struct dovi_crtc_info info;
+	if (find_crtc_and_dovi_props(fd, &info, list_only || !mode_name) < 0) {
 		close(fd);
 		return 1;
 	}
@@ -193,15 +251,18 @@ int main(int argc, char **argv)
 	}
 
 	uint64_t mode_val = 0;
-	if (parse_mode_name(mode_name, &mode_val) < 0) {
-		fprintf(stderr, "Unknown mode '%s'\n", mode_name);
+	if (resolve_mode_name(&info, mode_name, &mode_val) < 0) {
+		fprintf(stderr, "Unknown mode '%s' (available:", mode_name);
+		for (uint32_t e = 0; e < info.mode_enum_count; e++)
+			fprintf(stderr, " %s", info.mode_enums[e].name);
+		fprintf(stderr, ")\n");
 		close(fd);
 		return 2;
 	}
 
 	uint32_t blob_id = 0;
 	if (rpu_path) {
-		uint8_t buf[4096];
+		uint8_t buf[MAX_RPU_BYTES];
 		FILE *fp = fopen(rpu_path, "rb");
 		if (!fp) {
 			perror(rpu_path);
@@ -209,7 +270,21 @@ int main(int argc, char **argv)
 			return 1;
 		}
 		size_t n = fread(buf, 1, sizeof(buf), fp);
+		bool read_err = ferror(fp) != 0;
+		bool too_large = (!read_err && n == sizeof(buf) && fgetc(fp) != EOF);
 		fclose(fp);
+
+		if (read_err) {
+			fprintf(stderr, "Failed reading RPU file %s\n", rpu_path);
+			close(fd);
+			return 1;
+		}
+		if (too_large) {
+			fprintf(stderr, "RPU file %s exceeds maximum size of %u bytes\n",
+				rpu_path, MAX_RPU_BYTES);
+			close(fd);
+			return 1;
+		}
 		if (n == 0) {
 			fprintf(stderr, "Empty RPU file %s\n", rpu_path);
 			close(fd);
@@ -228,15 +303,16 @@ int main(int argc, char **argv)
 		blob_id = cb.blob_id;
 	}
 
-	uint32_t objs[1] = { crtc_id };
+	uint32_t objs[1] = { info.crtc_id };
 	uint32_t count_props[1] = { 2 };
-	uint32_t props[2] = { mode_prop, rpu_prop };
+	uint32_t props[2] = { info.mode_prop, info.rpu_prop };
 	uint64_t vals[2] = { mode_val, blob_id };
 
 	struct drm_mode_atomic atomic;
 	memset(&atomic, 0, sizeof(atomic));
 	atomic.flags = DRM_MODE_ATOMIC_ALLOW_MODESET |
-		       (test_only ? DRM_MODE_ATOMIC_TEST_ONLY : 0);
+		       (test_only ? DRM_MODE_ATOMIC_TEST_ONLY : 0) |
+		       ((want_event && !test_only) ? DRM_MODE_PAGE_FLIP_EVENT : 0);
 	atomic.count_objs = 1;
 	atomic.objs_ptr = (uintptr_t)objs;
 	atomic.count_props_ptr = (uintptr_t)count_props;
@@ -244,12 +320,16 @@ int main(int argc, char **argv)
 	atomic.prop_values_ptr = (uintptr_t)vals;
 
 	int rc = xioctl(fd, DRM_IOCTL_MODE_ATOMIC, &atomic);
-	if (rc < 0)
+	if (rc < 0) {
 		perror("DRM_IOCTL_MODE_ATOMIC");
-	else
-		printf("OK: CRTC %u DOVI_OUTPUT_MODE=%s (%" PRIu64 ") blob=%u%s\n",
-		       crtc_id, mode_name, mode_val, blob_id,
-		       test_only ? " [TEST_ONLY]" : "");
+	} else {
+		printf("OK: CRTC %u DOVI_OUTPUT_MODE=%s (%" PRIu64 ") blob=%u%s%s\n",
+		       info.crtc_id, mode_name, mode_val, blob_id,
+		       test_only ? " [TEST_ONLY]" : "",
+		       (want_event && !test_only) ? " [EVENT]" : "");
+		if (want_event && !test_only && wait_for_flip_event(fd) < 0)
+			rc = -1;
+	}
 
 	if (blob_id) {
 		struct drm_mode_destroy_blob db = { .blob_id = blob_id };

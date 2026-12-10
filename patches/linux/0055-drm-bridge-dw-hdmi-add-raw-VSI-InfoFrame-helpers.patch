@@ -14,15 +14,15 @@ update vendor InfoFrames dynamically on an enabled output.
 
 Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- drivers/gpu/drm/bridge/synopsys/dw-hdmi.c | 114 +++++++++++++++++-----
- include/drm/bridge/dw_hdmi.h              |   4 +
+ drivers/gpu/drm/bridge/synopsys/dw-hdmi.c | 114 +++++++++++++++++++++++-------
+ include/drm/bridge/dw_hdmi.h              |   4 ++
  2 files changed, 92 insertions(+), 26 deletions(-)
 
 diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
-index b1f58c9..297c37f 100644
+index 7d7d753..ffa6da2 100644
 --- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
 +++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
-@@ -173,6 +173,9 @@ struct dw_hdmi {
+@@ -171,6 +171,9 @@ struct dw_hdmi {
  	bool disabled;			/* DRM has disabled our bridge */
  	bool bridge_is_on;		/* indicates the bridge is on */
  	bool rxsense;			/* rxsense state */
@@ -32,7 +32,7 @@ index b1f58c9..297c37f 100644
  	u8 phy_mask;			/* desired phy int mask settings */
  	u8 mc_clkdis;			/* clock disable register */
  
-@@ -1943,6 +1946,44 @@ static void hdmi_config_AVI(struct dw_hdmi *hdmi,
+@@ -1933,6 +1936,44 @@ static void hdmi_config_AVI(struct dw_hdmi *hdmi,
  	hdmi_writeb(hdmi, (frame.right_bar >> 8) & 0xff, HDMI_FC_AVISRB1);
  }
  
@@ -77,7 +77,7 @@ index b1f58c9..297c37f 100644
  static void hdmi_config_vendor_specific_infoframe(struct dw_hdmi *hdmi,
  						  const struct drm_connector *connector,
  						  const struct drm_display_mode *mode)
-@@ -1951,6 +1992,12 @@ static void hdmi_config_vendor_specific_infoframe(struct dw_hdmi *hdmi,
+@@ -1941,6 +1982,12 @@ static void hdmi_config_vendor_specific_infoframe(struct dw_hdmi *hdmi,
  	u8 buffer[10];
  	ssize_t err;
  
@@ -90,7 +90,7 @@ index b1f58c9..297c37f 100644
  	err = drm_hdmi_vendor_infoframe_from_display_mode(&frame, connector,
  							  mode);
  	if (err < 0)
-@@ -1968,33 +2015,8 @@ static void hdmi_config_vendor_specific_infoframe(struct dw_hdmi *hdmi,
+@@ -1958,33 +2005,8 @@ static void hdmi_config_vendor_specific_infoframe(struct dw_hdmi *hdmi,
  			err);
  		return;
  	}
@@ -125,7 +125,7 @@ index b1f58c9..297c37f 100644
  }
  
  static void hdmi_clear_drm_infoframe(struct dw_hdmi *hdmi)
-@@ -3119,6 +3141,46 @@ static const struct drm_bridge_funcs dw_hdmi_bridge_funcs = {
+@@ -3117,6 +3139,46 @@ static const struct drm_bridge_funcs dw_hdmi_bridge_funcs = {
  	.hdmi_write_hdr_drm_infoframe = dw_hdmi_bridge_hdmi_write_hdr_drm_infoframe,
  };
  
@@ -144,7 +144,7 @@ index b1f58c9..297c37f 100644
 +	memcpy(hdmi->custom_vsi, buffer, len);
 +	hdmi->custom_vsi_len = len;
 +	hdmi->custom_vsi_active = true;
-+	if (hdmi->bridge_is_on)
++	if (hdmi->bridge_is_on && hdmi->sink_is_hdmi)
 +		hdmi_write_vsi_infoframe(hdmi, buffer, len);
 +	mutex_unlock(&hdmi->mutex);
 +
@@ -163,7 +163,7 @@ index b1f58c9..297c37f 100644
 +	mutex_lock(&hdmi->mutex);
 +	hdmi->custom_vsi_active = false;
 +	hdmi->custom_vsi_len = 0;
-+	if (hdmi->bridge_is_on)
++	if (hdmi->bridge_is_on && hdmi->sink_is_hdmi)
 +		hdmi_clear_vsi_infoframe(hdmi);
 +	mutex_unlock(&hdmi->mutex);
 +}
@@ -173,7 +173,7 @@ index b1f58c9..297c37f 100644
   * IRQ Handling
   */
 diff --git a/include/drm/bridge/dw_hdmi.h b/include/drm/bridge/dw_hdmi.h
-index 9d3000c..a886e65 100644
+index 8fa5e21..7786339 100644
 --- a/include/drm/bridge/dw_hdmi.h
 +++ b/include/drm/bridge/dw_hdmi.h
 @@ -10,6 +10,7 @@
@@ -184,7 +184,7 @@ index 9d3000c..a886e65 100644
  struct drm_encoder;
  struct dw_hdmi;
  struct platform_device;
-@@ -224,5 +225,8 @@ bool dw_hdmi_bus_fmt_is_420(struct dw_hdmi *hdmi);
+@@ -223,5 +224,8 @@ bool dw_hdmi_bus_fmt_is_420(struct dw_hdmi *hdmi);
  unsigned long dw_hdmi_get_tmds_clock(struct dw_hdmi *hdmi);
  
  const struct dw_hdmi_plat_data *dw_hdmi_to_plat_data(struct dw_hdmi *hdmi);
@@ -193,6 +193,3 @@ index 9d3000c..a886e65 100644
 +void dw_hdmi_bridge_clear_vsi_infoframe(struct drm_bridge *bridge);
  
  #endif /* __IMX_HDMI_H__ */
--- 
-2.55.0
-

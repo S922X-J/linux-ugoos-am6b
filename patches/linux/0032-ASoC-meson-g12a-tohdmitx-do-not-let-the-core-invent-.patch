@@ -16,6 +16,7 @@ tree masks are still used and none is invented.
 Fixes: c8609f3870f7 ("ASoC: meson: add g12a tohdmitx control")
 Assisted-by: Claude:claude-opus-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
  sound/soc/meson/g12a-tohdmitx.c | 16 ++++++++++++----
  1 file changed, 12 insertions(+), 4 deletions(-)

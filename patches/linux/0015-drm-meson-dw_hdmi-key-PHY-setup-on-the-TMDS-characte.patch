@@ -13,14 +13,14 @@ Key both on the rate from dw_hdmi_get_tmds_clock().
 
 Signed-off-by: Gus Bourg <gus@bourg.net>
 ---
- drivers/gpu/drm/meson/meson_dw_hdmi.c | 16 ++++++++++++++--
- 1 file changed, 14 insertions(+), 2 deletions(-)
+ drivers/gpu/drm/meson/meson_dw_hdmi.c | 22 +++++++++++++++++-----
+ 1 file changed, 17 insertions(+), 5 deletions(-)
 
 diff --git a/drivers/gpu/drm/meson/meson_dw_hdmi.c b/drivers/gpu/drm/meson/meson_dw_hdmi.c
-index fef1702..64b40ca 100644
+index fef1702..e868e14 100644
 --- a/drivers/gpu/drm/meson/meson_dw_hdmi.c
 +++ b/drivers/gpu/drm/meson/meson_dw_hdmi.c
-@@ -281,10 +281,18 @@ static void meson_hdmi_phy_setup_mode(struct meson_dw_hdmi *dw_hdmi,
+@@ -281,13 +281,21 @@ static void meson_hdmi_phy_setup_mode(struct meson_dw_hdmi *dw_hdmi,
  {
  	struct meson_drm *priv = dw_hdmi->priv;
  	unsigned int pixel_clock = mode->clock;
@@ -38,7 +38,29 @@ index fef1702..64b40ca 100644
 +
  	if (dw_hdmi_is_compatible(dw_hdmi, "amlogic,meson-gxl-dw-hdmi") ||
  	    dw_hdmi_is_compatible(dw_hdmi, "amlogic,meson-gxm-dw-hdmi")) {
- 		if (pixel_clock >= 371250) {
+-		if (pixel_clock >= 371250) {
++		if (pixel_clock > 340000) {
+ 			/* 5.94Gbps, 3.7125Gbps */
+ 			regmap_write(priv->hhi, HHI_HDMI_PHY_CNTL0, 0x333d3282);
+ 			regmap_write(priv->hhi, HHI_HDMI_PHY_CNTL3, 0x2136315b);
+@@ -306,7 +314,7 @@ static void meson_hdmi_phy_setup_mode(struct meson_dw_hdmi *dw_hdmi,
+ 		}
+ 	} else if (dw_hdmi_is_compatible(dw_hdmi,
+ 					 "amlogic,meson-gxbb-dw-hdmi")) {
+-		if (pixel_clock >= 371250) {
++		if (pixel_clock > 340000) {
+ 			/* 5.94Gbps, 3.7125Gbps */
+ 			regmap_write(priv->hhi, HHI_HDMI_PHY_CNTL0, 0x33353245);
+ 			regmap_write(priv->hhi, HHI_HDMI_PHY_CNTL3, 0x2100115b);
+@@ -321,7 +329,7 @@ static void meson_hdmi_phy_setup_mode(struct meson_dw_hdmi *dw_hdmi,
+ 		}
+ 	} else if (dw_hdmi_is_compatible(dw_hdmi,
+ 					 "amlogic,meson-g12a-dw-hdmi")) {
+-		if (pixel_clock >= 371250) {
++		if (pixel_clock > 340000) {
+ 			/* 5.94Gbps, 3.7125Gbps */
+ 			regmap_write(priv->hhi, HHI_HDMI_PHY_CNTL0, 0x37eb65c4);
+ 			regmap_write(priv->hhi, HHI_HDMI_PHY_CNTL3, 0x2ab0ff3b);
 @@ -364,10 +372,14 @@ static int dw_hdmi_phy_init(struct dw_hdmi *hdmi, void *data,
  	struct meson_drm *priv = dw_hdmi->priv;
  	unsigned int wr_clk =

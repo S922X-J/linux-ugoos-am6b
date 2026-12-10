@@ -14,10 +14,10 @@ Signed-off-by: Gus Bourg <gus@bourg.net>
  2 files changed, 7 insertions(+)
 
 diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
-index 1b48d97..8f693a3 100644
+index f85d6ee..f3401ae 100644
 --- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
 +++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
-@@ -3329,6 +3329,12 @@ bool dw_hdmi_bus_fmt_is_420(struct dw_hdmi *hdmi)
+@@ -3335,6 +3335,12 @@ bool dw_hdmi_bus_fmt_is_420(struct dw_hdmi *hdmi)
  }
  EXPORT_SYMBOL_GPL(dw_hdmi_bus_fmt_is_420);
  

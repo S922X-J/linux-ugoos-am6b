@@ -19,28 +19,32 @@ VD2_IF0 / VIU_VD2_FMT shadow state:
 
 Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- drivers/gpu/drm/meson/meson_crtc.c    | 129 ++++++++++++++-
- drivers/gpu/drm/meson/meson_drv.c     |  35 ++++
+ drivers/gpu/drm/meson/meson_crtc.c    | 265 +++++++++++++++++++++++++---------
+ drivers/gpu/drm/meson/meson_drv.c     |  35 +++++
  drivers/gpu/drm/meson/meson_drv.h     |  29 ++++
- drivers/gpu/drm/meson/meson_overlay.c | 228 +++++++++++++++++++++++++-
+ drivers/gpu/drm/meson/meson_overlay.c | 240 +++++++++++++++++++++++++++++-
  drivers/gpu/drm/meson/meson_overlay.h |   1 +
- 5 files changed, 416 insertions(+), 6 deletions(-)
+ 5 files changed, 502 insertions(+), 68 deletions(-)
 
 diff --git a/drivers/gpu/drm/meson/meson_crtc.c b/drivers/gpu/drm/meson/meson_crtc.c
-index 9948a6d..a4f0ef9 100644
+index f1364ad..a9e3db6 100644
 --- a/drivers/gpu/drm/meson/meson_crtc.c
 +++ b/drivers/gpu/drm/meson/meson_crtc.c
-@@ -280,6 +280,9 @@ static void meson_g12a_crtc_atomic_disable(struct drm_crtc *crtc,
+@@ -289,6 +289,13 @@ static void meson_g12a_crtc_atomic_disable(struct drm_crtc *crtc,
  	priv->viu.vd1_enabled = false;
  	priv->viu.vd1_commit = false;
  
 +	priv->viu.vd2_enabled = false;
 +	priv->viu.vd2_commit = false;
++	if (priv->has_vd2_canvas) {
++		writel_relaxed(0, priv->io_base + _REG(VD2_BLEND_SRC_CTRL));
++		writel_relaxed(0, priv->io_base + _REG(VD2_IF0_GEN_REG + 0x17b0));
++	}
 +
  	if (priv->dovi) {
  		meson_dovi_hw_disable(priv);
- 		meson_encoder_hdmi_update_vsi(priv, NULL, 0);
-@@ -348,19 +351,24 @@ static void meson_crtc_atomic_flush(struct drm_crtc *crtc,
+ 		if (priv->dovi->vsi_sent) {
+@@ -360,20 +367,29 @@ static void meson_crtc_atomic_flush(struct drm_crtc *crtc,
  
  	priv->viu.osd1_commit = true;
  	priv->viu.vd1_commit = true;
@@ -52,12 +56,17 @@ index 9948a6d..a4f0ef9 100644
  		size_t rpu_len = mstate->dovi_rpu ? mstate->dovi_rpu->length : 0;
 +		u32 disp_w = crtc->state->mode.hdisplay;
 +		u32 disp_h = crtc->state->mode.vdisplay;
++		u32 bl_w = (priv->viu.vd1_enabled && priv->viu.vpp_line_in_length) ?
++			   priv->viu.vpp_line_in_length : disp_w;
++		u32 bl_h = (priv->viu.vd1_enabled && priv->viu.vpp_pic_in_height) ?
++			   priv->viu.vpp_pic_in_height : disp_h;
 +		bool el_en = priv->viu.vd2_enabled;
 +		bool el_half = el_en &&
-+			(priv->viu.vd2_width * 2 <= disp_w ||
-+			 priv->viu.vd2_height * 2 <= disp_h);
++			(priv->viu.vd2_width * 2 <= bl_w ||
++			 priv->viu.vd2_height * 2 <= bl_h);
  		u8 vsif[32];
  		size_t vsif_len = 0;
+ 		bool needs_vsync = false;
  
  		if (meson_dovi_prepare_frame(priv, mstate->dovi_mode,
 -					     rpu, rpu_len,
@@ -66,10 +75,10 @@ index 9948a6d..a4f0ef9 100644
 -					     false, false,
 +					     rpu, rpu_len, disp_w, disp_h,
 +					     el_en, el_half,
- 					     vsif, &vsif_len) == 0) {
- 			if (mstate->dovi_mode == MESON_DOVI_MODE_OFF)
- 				meson_encoder_hdmi_update_vsi(priv, NULL, 0);
-@@ -490,6 +498,118 @@ static void meson_g12a_crtc_enable_vd1(struct meson_drm *priv)
+ 					     vsif, &vsif_len,
+ 					     &needs_vsync) == 0) {
+ 			if (vsif_len > 0) {
+@@ -535,6 +551,118 @@ static void meson_g12a_crtc_enable_vd1(struct meson_drm *priv)
  		       priv->io_base + _REG(VD1_AFBCD0_MISC_CTRL));
  }
  
@@ -188,7 +197,209 @@ index 9948a6d..a4f0ef9 100644
  void meson_crtc_irq(struct meson_drm *priv)
  {
  	struct meson_crtc *meson_crtc = to_meson_crtc(priv->crtc);
-@@ -837,6 +957,7 @@ void meson_crtc_irq(struct meson_drm *priv)
+@@ -701,122 +829,124 @@ void meson_crtc_irq(struct meson_drm *priv)
+ 		writel_relaxed(priv->viu.vd1_if0_gen_reg,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_GEN_REG));
+-		writel_relaxed(priv->viu.vd1_if0_gen_reg,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_GEN_REG));
+ 		writel_relaxed(priv->viu.vd1_if0_gen_reg2,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_GEN_REG2));
+ 		writel_relaxed(priv->viu.viu_vd1_fmt_ctrl,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VIU_VD1_FMT_CTRL));
+-		writel_relaxed(priv->viu.viu_vd1_fmt_ctrl,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VIU_VD2_FMT_CTRL));
+ 		writel_relaxed(priv->viu.viu_vd1_fmt_w,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VIU_VD1_FMT_W));
+-		writel_relaxed(priv->viu.viu_vd1_fmt_w,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VIU_VD2_FMT_W));
+ 		writel_relaxed(priv->viu.vd1_if0_canvas0,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_CANVAS0));
+ 		writel_relaxed(priv->viu.vd1_if0_canvas0,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_CANVAS1));
+-		writel_relaxed(priv->viu.vd1_if0_canvas0,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_CANVAS0));
+-		writel_relaxed(priv->viu.vd1_if0_canvas0,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_CANVAS1));
+ 		writel_relaxed(priv->viu.vd1_if0_luma_x0,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_LUMA_X0));
+ 		writel_relaxed(priv->viu.vd1_if0_luma_x0,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_LUMA_X1));
+-		writel_relaxed(priv->viu.vd1_if0_luma_x0,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_LUMA_X0));
+-		writel_relaxed(priv->viu.vd1_if0_luma_x0,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_LUMA_X1));
+ 		writel_relaxed(priv->viu.vd1_if0_luma_y0,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_LUMA_Y0));
+ 		writel_relaxed(priv->viu.vd1_if0_luma_y0,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_LUMA_Y1));
+-		writel_relaxed(priv->viu.vd1_if0_luma_y0,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_LUMA_Y0));
+-		writel_relaxed(priv->viu.vd1_if0_luma_y0,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_LUMA_Y1));
+ 		writel_relaxed(priv->viu.vd1_if0_chroma_x0,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_CHROMA_X0));
+ 		writel_relaxed(priv->viu.vd1_if0_chroma_x0,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_CHROMA_X1));
+-		writel_relaxed(priv->viu.vd1_if0_chroma_x0,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_CHROMA_X0));
+-		writel_relaxed(priv->viu.vd1_if0_chroma_x0,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_CHROMA_X1));
+ 		writel_relaxed(priv->viu.vd1_if0_chroma_y0,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_CHROMA_Y0));
+ 		writel_relaxed(priv->viu.vd1_if0_chroma_y0,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_CHROMA_Y1));
+-		writel_relaxed(priv->viu.vd1_if0_chroma_y0,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_CHROMA_Y0));
+-		writel_relaxed(priv->viu.vd1_if0_chroma_y0,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_CHROMA_Y1));
+ 		writel_relaxed(priv->viu.vd1_if0_repeat_loop,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_RPT_LOOP));
+-		writel_relaxed(priv->viu.vd1_if0_repeat_loop,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_RPT_LOOP));
+ 		writel_relaxed(priv->viu.vd1_if0_luma0_rpt_pat,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_LUMA0_RPT_PAT));
+-		writel_relaxed(priv->viu.vd1_if0_luma0_rpt_pat,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_LUMA0_RPT_PAT));
+ 		writel_relaxed(priv->viu.vd1_if0_luma0_rpt_pat,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_LUMA1_RPT_PAT));
+-		writel_relaxed(priv->viu.vd1_if0_luma0_rpt_pat,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_LUMA1_RPT_PAT));
+ 		writel_relaxed(priv->viu.vd1_if0_chroma0_rpt_pat,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_CHROMA0_RPT_PAT));
+-		writel_relaxed(priv->viu.vd1_if0_chroma0_rpt_pat,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_CHROMA0_RPT_PAT));
+ 		writel_relaxed(priv->viu.vd1_if0_chroma0_rpt_pat,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_CHROMA1_RPT_PAT));
+-		writel_relaxed(priv->viu.vd1_if0_chroma0_rpt_pat,
+-				priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_CHROMA1_RPT_PAT));
+ 		writel_relaxed(0, priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_LUMA_PSEL));
+ 		writel_relaxed(0, priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_CHROMA_PSEL));
+-		writel_relaxed(0, priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_LUMA_PSEL));
+-		writel_relaxed(0, priv->io_base + meson_crtc->viu_offset +
+-				_REG(VD2_IF0_CHROMA_PSEL));
++		if (!priv->has_vd2_canvas) {
++			writel_relaxed(priv->viu.vd1_if0_gen_reg,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_GEN_REG));
++			writel_relaxed(priv->viu.viu_vd1_fmt_ctrl,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VIU_VD2_FMT_CTRL));
++			writel_relaxed(priv->viu.viu_vd1_fmt_w,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VIU_VD2_FMT_W));
++			writel_relaxed(priv->viu.vd1_if0_canvas0,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_CANVAS0));
++			writel_relaxed(priv->viu.vd1_if0_canvas0,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_CANVAS1));
++			writel_relaxed(priv->viu.vd1_if0_luma_x0,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_LUMA_X0));
++			writel_relaxed(priv->viu.vd1_if0_luma_x0,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_LUMA_X1));
++			writel_relaxed(priv->viu.vd1_if0_luma_y0,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_LUMA_Y0));
++			writel_relaxed(priv->viu.vd1_if0_luma_y0,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_LUMA_Y1));
++			writel_relaxed(priv->viu.vd1_if0_chroma_x0,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_CHROMA_X0));
++			writel_relaxed(priv->viu.vd1_if0_chroma_x0,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_CHROMA_X1));
++			writel_relaxed(priv->viu.vd1_if0_chroma_y0,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_CHROMA_Y0));
++			writel_relaxed(priv->viu.vd1_if0_chroma_y0,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_CHROMA_Y1));
++			writel_relaxed(priv->viu.vd1_if0_repeat_loop,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_RPT_LOOP));
++			writel_relaxed(priv->viu.vd1_if0_luma0_rpt_pat,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_LUMA0_RPT_PAT));
++			writel_relaxed(priv->viu.vd1_if0_luma0_rpt_pat,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_LUMA1_RPT_PAT));
++			writel_relaxed(priv->viu.vd1_if0_chroma0_rpt_pat,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_CHROMA0_RPT_PAT));
++			writel_relaxed(priv->viu.vd1_if0_chroma0_rpt_pat,
++					priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_CHROMA1_RPT_PAT));
++			writel_relaxed(0, priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_LUMA_PSEL));
++			writel_relaxed(0, priv->io_base + meson_crtc->viu_offset +
++					_REG(VD2_IF0_CHROMA_PSEL));
++		}
+ 		writel_relaxed(priv->viu.vd1_range_map_y,
+ 				priv->io_base + meson_crtc->viu_offset +
+ 				_REG(VD1_IF0_RANGE_MAP_Y));
+@@ -837,12 +967,14 @@ void meson_crtc_irq(struct meson_drm *priv)
+ 				priv->io_base + _REG(VPP_PIC_IN_HEIGHT));
+ 		writel_relaxed(priv->viu.vpp_postblend_vd1_h_start_end,
+ 			priv->io_base + _REG(VPP_POSTBLEND_VD1_H_START_END));
+-		writel_relaxed(priv->viu.vpp_blend_vd2_h_start_end,
+-			priv->io_base + _REG(VPP_BLEND_VD2_H_START_END));
+ 		writel_relaxed(priv->viu.vpp_postblend_vd1_v_start_end,
+ 			priv->io_base + _REG(VPP_POSTBLEND_VD1_V_START_END));
+-		writel_relaxed(priv->viu.vpp_blend_vd2_v_start_end,
+-			priv->io_base + _REG(VPP_BLEND_VD2_V_START_END));
++		if (!priv->has_vd2_canvas) {
++			writel_relaxed(priv->viu.vpp_blend_vd2_h_start_end,
++				priv->io_base + _REG(VPP_BLEND_VD2_H_START_END));
++			writel_relaxed(priv->viu.vpp_blend_vd2_v_start_end,
++				priv->io_base + _REG(VPP_BLEND_VD2_V_START_END));
++		}
+ 		writel_relaxed(priv->viu.vpp_hsc_region12_startp,
+ 				priv->io_base + _REG(VPP_HSC_REGION12_STARTP));
+ 		writel_relaxed(priv->viu.vpp_hsc_region34_startp,
+@@ -882,6 +1014,7 @@ void meson_crtc_irq(struct meson_drm *priv)
  		priv->viu.vd1_commit = false;
  	}
  
@@ -197,7 +408,7 @@ index 9948a6d..a4f0ef9 100644
  
  	if (meson_crtc->vsync_disabled)
 diff --git a/drivers/gpu/drm/meson/meson_drv.c b/drivers/gpu/drm/meson/meson_drv.c
-index ce33989..00d8129 100644
+index 3bfa0be..669492d 100644
 --- a/drivers/gpu/drm/meson/meson_drv.c
 +++ b/drivers/gpu/drm/meson/meson_drv.c
 @@ -261,6 +261,25 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
@@ -239,7 +450,7 @@ index ce33989..00d8129 100644
  	ret = meson_dovi_init(priv);
  	if (ret)
  		goto exit_afbcd;
-@@ -371,6 +396,11 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
+@@ -371,6 +396,11 @@ exit_afbcd:
  	if (priv->afbcd.ops)
  		priv->afbcd.ops->exit(priv);
  free_canvas_vd1_2:
@@ -251,18 +462,18 @@ index ce33989..00d8129 100644
  	meson_canvas_free(priv->canvas, priv->canvas_id_vd1_2);
  free_canvas_vd1_1:
  	meson_canvas_free(priv->canvas, priv->canvas_id_vd1_1);
-@@ -406,6 +436,11 @@ static void meson_drv_unbind(struct device *dev)
- 		meson_canvas_free(priv->canvas, priv->canvas_id_vd1_0);
- 		meson_canvas_free(priv->canvas, priv->canvas_id_vd1_1);
- 		meson_canvas_free(priv->canvas, priv->canvas_id_vd1_2);
-+		if (priv->has_vd2_canvas) {
-+			meson_canvas_free(priv->canvas, priv->canvas_id_vd2_0);
-+			meson_canvas_free(priv->canvas, priv->canvas_id_vd2_1);
-+			meson_canvas_free(priv->canvas, priv->canvas_id_vd2_2);
-+		}
- 	}
+@@ -412,6 +442,11 @@ static void meson_drv_unbind(struct device *dev)
+ 	drm_kms_helper_poll_fini(drm);
+ 	drm_atomic_helper_shutdown(drm);
+ 	free_irq(priv->vsync_irq, drm);
++	if (priv->canvas && priv->has_vd2_canvas) {
++		meson_canvas_free(priv->canvas, priv->canvas_id_vd2_0);
++		meson_canvas_free(priv->canvas, priv->canvas_id_vd2_1);
++		meson_canvas_free(priv->canvas, priv->canvas_id_vd2_2);
++	}
+ 	drm_dev_put(drm);
  
- 	drm_dev_unregister(drm);
+ 	meson_encoder_dsi_remove(priv);
 diff --git a/drivers/gpu/drm/meson/meson_drv.h b/drivers/gpu/drm/meson/meson_drv.h
 index 938d97c..d44ac8d 100644
 --- a/drivers/gpu/drm/meson/meson_drv.h
@@ -316,7 +527,7 @@ index 938d97c..d44ac8d 100644
  
  	struct {
 diff --git a/drivers/gpu/drm/meson/meson_overlay.c b/drivers/gpu/drm/meson/meson_overlay.c
-index 7047807..92d6ae1 100644
+index 7047807..a4ef8b2 100644
 --- a/drivers/gpu/drm/meson/meson_overlay.c
 +++ b/drivers/gpu/drm/meson/meson_overlay.c
 @@ -736,9 +736,11 @@ static void meson_overlay_atomic_disable(struct drm_plane *plane,
@@ -326,17 +537,35 @@ index 7047807..92d6ae1 100644
 -		writel_relaxed(0, priv->io_base + _REG(VD2_BLEND_SRC_CTRL));
  		writel_relaxed(0, priv->io_base + _REG(VD1_IF0_GEN_REG + 0x17b0));
 -		writel_relaxed(0, priv->io_base + _REG(VD2_IF0_GEN_REG + 0x17b0));
-+		if (!priv->viu.vd2_enabled) {
++		if (!priv->has_vd2_canvas) {
 +			writel_relaxed(0, priv->io_base + _REG(VD2_BLEND_SRC_CTRL));
 +			writel_relaxed(0, priv->io_base + _REG(VD2_IF0_GEN_REG + 0x17b0));
 +		}
  	} else
  		writel_bits_relaxed(VPP_VD1_POSTBLEND | VPP_VD1_PREBLEND, 0,
  				    priv->io_base + _REG(VPP_MISC));
-@@ -865,3 +867,225 @@ int meson_overlay_create(struct meson_drm *priv)
+@@ -865,3 +867,237 @@ int meson_overlay_create(struct meson_drm *priv)
  
  	return 0;
  }
++
++static void meson_vd2_atomic_disable(struct drm_plane *plane,
++				     struct drm_atomic_commit *state)
++{
++	struct meson_overlay *meson_overlay = to_meson_overlay(plane);
++	struct meson_drm *priv = meson_overlay->priv;
++	unsigned long flags;
++
++	spin_lock_irqsave(&priv->drm->event_lock, flags);
++	priv->viu.vd2_enabled = false;
++	priv->viu.vd2_commit = false;
++	priv->viu.vd2_width = 0;
++	priv->viu.vd2_height = 0;
++	spin_unlock_irqrestore(&priv->drm->event_lock, flags);
++
++	writel_relaxed(0, priv->io_base + _REG(VD2_BLEND_SRC_CTRL));
++	writel_relaxed(0, priv->io_base + _REG(VD2_IF0_GEN_REG + 0x17b0));
++}
 +
 +static int meson_vd2_atomic_check(struct drm_plane *plane,
 +				  struct drm_atomic_commit *state)
@@ -352,10 +581,14 @@ index 7047807..92d6ae1 100644
 +	if (IS_ERR(crtc_state))
 +		return PTR_ERR(crtc_state);
 +
++	/*
++	 * VD2 has no VPP scaler; Core 1A composer supports 1:1 full-res EL
++	 * and 2x upscaling of half-res (e.g. 1080p->2160p) FEL residuals.
++	 */
 +	return drm_atomic_helper_check_plane_state(new_plane_state,
 +						   crtc_state,
-+						   DRM_PLANE_NO_SCALING / 4,
-+						   DRM_PLANE_NO_SCALING * 4,
++						   DRM_PLANE_NO_SCALING / 2,
++						   DRM_PLANE_NO_SCALING,
 +						   true, true);
 +}
 +
@@ -369,15 +602,21 @@ index 7047807..92d6ae1 100644
 +	struct meson_drm *priv = meson_overlay->priv;
 +	struct drm_gem_dma_object *gem;
 +	unsigned long flags;
-+	u32 src_w, src_h, h_end, v_end, ch_w, ch_h;
++	u32 src_x, src_y, src_w, src_h, ch_x, ch_y, ch_w, ch_h;
 +
-+	src_w = new_state->src_w >> 16;
-+	src_h = new_state->src_h >> 16;
-+	if (!src_w || !src_h)
++	if (!new_state->visible || !fb) {
++		meson_vd2_atomic_disable(plane, state);
 +		return;
++	}
 +
-+	h_end = src_w - 1;
-+	v_end = src_h - 1;
++	src_x = new_state->src.x1 >> 16;
++	src_y = new_state->src.y1 >> 16;
++	src_w = drm_rect_width(&new_state->src) >> 16;
++	src_h = drm_rect_height(&new_state->src) >> 16;
++	if (!src_w || !src_h) {
++		meson_vd2_atomic_disable(plane, state);
++		return;
++	}
 +
 +	spin_lock_irqsave(&priv->drm->event_lock, flags);
 +
@@ -439,14 +678,16 @@ index 7047807..92d6ae1 100644
 +		break;
 +	}
 +
++	ch_x = src_x / fb->format->hsub;
++	ch_y = src_y / fb->format->vsub;
 +	ch_w = DIV_ROUND_UP(src_w, fb->format->hsub);
 +	ch_h = DIV_ROUND_UP(src_h, fb->format->vsub);
 +
-+	priv->viu.vd2_if0_luma_x0 = VD_X_START(0) | VD_X_END(h_end);
-+	priv->viu.vd2_if0_luma_y0 = VD_Y_START(0) | VD_Y_END(v_end);
-+	priv->viu.vd2_if0_chroma_x0 = VD_X_START(0) | VD_X_END(ch_w ? ch_w - 1 : 0);
-+	priv->viu.vd2_if0_chroma_y0 = VD_Y_START(0) | VD_Y_END(ch_h ? ch_h - 1 : 0);
-+	priv->viu.viu_vd2_fmt_w = VD_V_WIDTH(src_w) | VD_H_WIDTH(ch_w);
++	priv->viu.vd2_if0_luma_x0 = VD_X_START(src_x) | VD_X_END(src_x + src_w - 1);
++	priv->viu.vd2_if0_luma_y0 = VD_Y_START(src_y) | VD_Y_END(src_y + src_h - 1);
++	priv->viu.vd2_if0_chroma_x0 = VD_X_START(ch_x) | VD_X_END(ch_x + (ch_w ? ch_w - 1 : 0));
++	priv->viu.vd2_if0_chroma_y0 = VD_Y_START(ch_y) | VD_Y_END(ch_y + (ch_h ? ch_h - 1 : 0));
++	priv->viu.viu_vd2_fmt_w = VD_H_WIDTH(src_w) | VD_V_WIDTH(ch_w);
 +
 +	priv->viu.vd2_planes = fb->format->num_planes;
 +	switch (priv->viu.vd2_planes) {
@@ -475,24 +716,6 @@ index 7047807..92d6ae1 100644
 +
 +	priv->viu.vd2_enabled = true;
 +	spin_unlock_irqrestore(&priv->drm->event_lock, flags);
-+}
-+
-+static void meson_vd2_atomic_disable(struct drm_plane *plane,
-+				     struct drm_atomic_commit *state)
-+{
-+	struct meson_overlay *meson_overlay = to_meson_overlay(plane);
-+	struct meson_drm *priv = meson_overlay->priv;
-+	unsigned long flags;
-+
-+	spin_lock_irqsave(&priv->drm->event_lock, flags);
-+	priv->viu.vd2_enabled = false;
-+	priv->viu.vd2_commit = false;
-+	priv->viu.vd2_width = 0;
-+	priv->viu.vd2_height = 0;
-+	spin_unlock_irqrestore(&priv->drm->event_lock, flags);
-+
-+	writel_relaxed(0, priv->io_base + _REG(VD2_BLEND_SRC_CTRL));
-+	writel_relaxed(0, priv->io_base + _REG(VD2_IF0_GEN_REG + 0x17b0));
 +}
 +
 +static const struct drm_plane_helper_funcs meson_vd2_helper_funcs = {
@@ -570,6 +793,3 @@ index dae24f5..c67ba70 100644
 +int meson_overlay_vd2_create(struct meson_drm *priv);
  
  #endif /* __MESON_OVERLAY_H */
--- 
-2.55.0
-

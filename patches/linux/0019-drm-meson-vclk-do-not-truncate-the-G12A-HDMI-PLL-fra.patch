@@ -15,10 +15,10 @@ Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
  1 file changed, 1 insertion(+), 1 deletion(-)
 
 diff --git a/drivers/gpu/drm/meson/meson_vclk.c b/drivers/gpu/drm/meson/meson_vclk.c
-index b6bb4c5..c394638 100644
+index fa0c07b..5b3a76d 100644
 --- a/drivers/gpu/drm/meson/meson_vclk.c
 +++ b/drivers/gpu/drm/meson/meson_vclk.c
-@@ -785,7 +785,7 @@ static unsigned int meson_hdmi_pll_get_frac(struct meson_drm *priv,
+@@ -813,7 +813,7 @@ static unsigned int meson_hdmi_pll_get_frac(struct meson_drm *priv,
  		return frac_max;
  	frac -= frac_m;
  

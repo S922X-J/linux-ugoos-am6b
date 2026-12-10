@@ -1,5 +1,5 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Ugoos AM6B+ Linux Port <am6b-port@local>
+From: Steve Hay <github@stevenhay.com>
 Date: Thu, 10 Dec 2026 02:41:53 +0000
 Subject: [PATCH] media: meson: vdec: program HEVC workspace MMU registers on
  resume
@@ -13,17 +13,22 @@ and HEVC_ASSIST_MMU_MAP_ADDR were therefore never programmed.
 
 Split workspace DMA allocation out of codec_hevc_setup_workspace() so
 codec_hevc_resume() can reprogram the workspace/MMU registers after
-buffer setup under hevc->lock (matching codec_vp9.c), and free the
-workspace allocation on aux buffer allocation failure.
+buffer setup under hevc->lock (using an unlocked __codec_hevc_resume()
+helper and releasing hevc->lock before amvdec_src_change() in
+codec_hevc_threaded_isr() to avoid self-deadlocking on the synchronous
+resume fast path), and free the workspace allocation on aux buffer
+allocation failure.
+
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- drivers/staging/media/meson/vdec/codec_hevc.c | 34 +++++++++++--------
- 1 file changed, 19 insertions(+), 15 deletions(-)
+ drivers/staging/media/meson/vdec/codec_hevc.c | 71 ++++++++++++-------
+ 1 file changed, 47 insertions(+), 24 deletions(-)
 
 diff --git a/drivers/staging/media/meson/vdec/codec_hevc.c b/drivers/staging/media/meson/vdec/codec_hevc.c
-index 70b6a63..8b7544c 100644
+index d4e5dcb..4c4fe82 100644
 --- a/drivers/staging/media/meson/vdec/codec_hevc.c
 +++ b/drivers/staging/media/meson/vdec/codec_hevc.c
-@@ -583,21 +583,13 @@ static void codec_hevc_show_frames(struct amvdec_session *sess)
+@@ -584,21 +584,13 @@ static void codec_hevc_show_frames(struct amvdec_session *sess)
  	}
  }
  
@@ -47,7 +52,7 @@ index 70b6a63..8b7544c 100644
  
  	amvdec_write_dos(core, HEVCD_IPP_LINEBUFF_BASE, wkaddr + IPP_OFFSET);
  	amvdec_write_dos(core, HEVC_RPM_BUFFER, wkaddr + RPM_OFFSET);
-@@ -634,8 +626,6 @@ codec_hevc_setup_workspace(struct amvdec_session *sess,
+@@ -635,8 +627,6 @@ codec_hevc_setup_workspace(struct amvdec_session *sess,
  				 wkaddr + DBLK_DATA2_OFFSET);
  
  	amvdec_write_dos(core, LMEM_DUMP_ADR, wkaddr + LMEM_OFFSET);
@@ -56,7 +61,7 @@ index 70b6a63..8b7544c 100644
  }
  
  static int codec_hevc_start(struct amvdec_session *sess)
-@@ -662,9 +652,16 @@ static int codec_hevc_start(struct amvdec_session *sess)
+@@ -663,9 +653,16 @@ static int codec_hevc_start(struct amvdec_session *sess)
  	hevc->consecutive_ref_errors = 0;
  	hevc->needs_resync         = false;
  
@@ -75,7 +80,7 @@ index 70b6a63..8b7544c 100644
  
  	val = BIT(0); /* stream_fetch_enable */
  	if (core->platform->revision >= VDEC_REVISION_G12A)
-@@ -722,7 +719,7 @@ static int codec_hevc_start(struct amvdec_session *sess)
+@@ -723,7 +720,7 @@ static int codec_hevc_start(struct amvdec_session *sess)
  					     &hevc->aux_paddr, GFP_KERNEL);
  	if (!hevc->aux_vaddr) {
  		ret = -ENOMEM;
@@ -84,7 +89,7 @@ index 70b6a63..8b7544c 100644
  	}
  
  	amvdec_write_dos(core, HEVC_AUX_ADR, hevc->aux_paddr);
-@@ -733,6 +730,9 @@ static int codec_hevc_start(struct amvdec_session *sess)
+@@ -734,6 +731,9 @@ static int codec_hevc_start(struct amvdec_session *sess)
  
  	return 0;
  
@@ -94,23 +99,64 @@ index 70b6a63..8b7544c 100644
  free_hevc:
  	kfree(hevc);
  	return ret;
-@@ -1624,15 +1624,19 @@ static void codec_hevc_resume(struct amvdec_session *sess)
+@@ -1784,18 +1784,32 @@ static void codec_hevc_fetch_rpm(struct amvdec_session *sess)
+ 	}
+ }
+ 
+-static void codec_hevc_resume(struct amvdec_session *sess)
++static int __codec_hevc_resume(struct amvdec_session *sess)
  {
  	struct codec_hevc *hevc = sess->priv;
  
-+	mutex_lock(&hevc->lock);
- 	if (codec_hevc_setup_buffers(sess, &hevc->common, hevc->is_10bit)) {
-+		mutex_unlock(&hevc->lock);
- 		amvdec_abort(sess);
- 		return;
- 	}
+-	if (codec_hevc_setup_buffers(sess, &hevc->common, hevc->is_10bit)) {
+-		amvdec_abort(sess);
+-		return;
+-	}
++	if (codec_hevc_setup_buffers(sess, &hevc->common, hevc->is_10bit))
++		return -ENOMEM;
  
 +	codec_hevc_setup_workspace(sess, hevc);
  	codec_hevc_setup_decode_head(sess, hevc->is_10bit);
  	codec_hevc_process_segment_header(sess);
- 	if (codec_hevc_process_segment(sess))
- 		amvdec_abort(sess);
+-	if (codec_hevc_process_segment(sess))
++	return codec_hevc_process_segment(sess);
++}
++
++static void codec_hevc_resume(struct amvdec_session *sess)
++{
++	struct codec_hevc *hevc = sess->priv;
++	int ret;
++
++	if (!hevc)
++		return;
++
++	mutex_lock(&hevc->lock);
++	ret = __codec_hevc_resume(sess);
 +	mutex_unlock(&hevc->lock);
++
++	if (ret)
+ 		amvdec_abort(sess);
  }
  
- /*
+@@ -1928,9 +1942,18 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+ 		goto unlock;
+ 	}
+ 	if (ret > 0) {
+-		amvdec_src_change(sess, hevc->width, hevc->height, 16,
+-				  hevc->is_10bit ? 10 : 8);
+-		goto unlock;
++		u32 width = hevc->width;
++		u32 height = hevc->height;
++		u32 bitdepth = hevc->is_10bit ? 10 : 8;
++
++		/*
++		 * Release hevc->lock before amvdec_src_change(), which may
++		 * synchronously invoke codec_hevc_resume() on the fast path
++		 * when CAPTURE buffers already match.
++		 */
++		mutex_unlock(&hevc->lock);
++		amvdec_src_change(sess, width, height, 16, bitdepth);
++		return IRQ_HANDLED;
+ 	}
+ 
+ 	codec_hevc_process_segment_header(sess);

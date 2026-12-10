@@ -1,10 +1,12 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Ugoos AM6B+ Linux Port <am6b-port@local>
-Date: Thu, 10 Dec 2026 02:41:43 +0000
+From: Steve Hay <github@stevenhay.com>
+Date: Thu, 10 Dec 2026 13:52:29 -0500
 Subject: [PATCH] dt-bindings: arm: amlogic: document Ugoos AM6B+
 
 Add the ugoos,am6b-plus compatible string for the Ugoos AM6B+
 (Amlogic S922X-J / G12B) board.
+
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
  Documentation/devicetree/bindings/arm/amlogic.yaml | 1 +
  1 file changed, 1 insertion(+)

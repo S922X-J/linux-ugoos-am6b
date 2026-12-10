@@ -10,15 +10,16 @@ the limit to eight.
 
 Assisted-by: Claude:claude-opus-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
  sound/soc/meson/g12a-tohdmitx.c | 6 +++---
  1 file changed, 3 insertions(+), 3 deletions(-)
 
 diff --git a/sound/soc/meson/g12a-tohdmitx.c b/sound/soc/meson/g12a-tohdmitx.c
-index cf3fdd7..f1f35b8 100644
+index 3c3737a..05bd3cb 100644
 --- a/sound/soc/meson/g12a-tohdmitx.c
 +++ b/sound/soc/meson/g12a-tohdmitx.c
-@@ -147,11 +147,11 @@ static struct snd_soc_dai_driver g12a_tohdmitx_dai_drv[] = {
+@@ -310,11 +310,11 @@ static struct snd_soc_dai_driver g12a_tohdmitx_dai_drv[] = {
  	TOHDMITX_OUT("I2S OUT", TOHDMITX_I2S_OUT,
  		     TOHDMITX_I2S_FORMATS, 8),
  	TOHDMITX_IN("SPDIF IN A", TOHDMITX_SPDIF_IN_A,

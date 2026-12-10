@@ -10,28 +10,24 @@ at the start of each stream. hifi_pll is the audio PLL, and once audio
 clocks propagate rate requests, the decoder moves the audio clock with
 it.
 
-Remove both PLLs from the parents with a mux table. The fixed dividers
-provide every rate the decoder uses. mali_0_sel and vpu_0_sel already
-avoid reparenting onto these PLLs.
+Remove both PLLs from g12a_vdec_parents[] and drop the now-unneeded
+CLK_SET_RATE_PARENT flag on the vdec muxes since the remaining fixed
+dividers provide every rate the decoder uses. mali_0_sel/mali_1_sel and
+vpu_0_sel/vpu_1_sel do not set CLK_SET_RATE_PARENT, so they cannot
+reprogram these PLLs.
 
 Assisted-by: Claude:claude-opus-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- drivers/clk/meson/g12a.c | 7 +++++--
- 1 file changed, 5 insertions(+), 2 deletions(-)
+ drivers/clk/meson/g12a.c | 5 -----
+ 1 file changed, 5 deletions(-)
 
 diff --git a/drivers/clk/meson/g12a.c b/drivers/clk/meson/g12a.c
-index d0d4c7b..3b6c9f9 100644
+index d0d4c7b..b829e24 100644
 --- a/drivers/clk/meson/g12a.c
 +++ b/drivers/clk/meson/g12a.c
-@@ -2928,14 +2928,14 @@ static struct clk_regmap g12a_vpu = {
- 
- /* VDEC clocks */
- 
-+static u32 g12a_vdec_mux_table[] = { 0, 1, 2, 3, 4 };
-+
- static const struct clk_hw *g12a_vdec_parents[] = {
- 	&g12a_fclk_div2p5.hw,
+@@ -2933,10 +2933,8 @@ static const struct clk_hw *g12a_vdec_parents[] = {
  	&g12a_fclk_div3.hw,
  	&g12a_fclk_div4.hw,
  	&g12a_fclk_div5.hw,
@@ -41,27 +37,34 @@ index d0d4c7b..3b6c9f9 100644
  };
  
  static struct clk_regmap g12a_vdec_1_sel = {
-@@ -2944,6 +2944,7 @@ static struct clk_regmap g12a_vdec_1_sel = {
- 		.mask = 0x7,
- 		.shift = 9,
- 		.flags = CLK_MUX_ROUND_CLOSEST,
-+		.table = g12a_vdec_mux_table,
- 	},
- 	.hw.init = &(struct clk_init_data){
+ 	.data = &(struct clk_regmap_mux_data){
+@@ -2949,9 +2947,8 @@ static struct clk_regmap g12a_vdec_1_sel = {
  		.name = "vdec_1_sel",
-@@ -2994,6 +2995,7 @@ static struct clk_regmap g12a_vdec_hevcf_sel = {
- 		.mask = 0x7,
- 		.shift = 9,
- 		.flags = CLK_MUX_ROUND_CLOSEST,
-+		.table = g12a_vdec_mux_table,
+ 		.ops = &clk_regmap_mux_ops,
+ 		.parent_hws = g12a_vdec_parents,
+ 		.num_parents = ARRAY_SIZE(g12a_vdec_parents),
+-		.flags = CLK_SET_RATE_PARENT,
  	},
- 	.hw.init = &(struct clk_init_data){
+ };
+ 
+ static struct clk_regmap g12a_vdec_1_div = {
+@@ -2999,9 +2996,8 @@ static struct clk_regmap g12a_vdec_hevcf_sel = {
  		.name = "vdec_hevcf_sel",
-@@ -3044,6 +3046,7 @@ static struct clk_regmap g12a_vdec_hevc_sel = {
- 		.mask = 0x7,
- 		.shift = 25,
- 		.flags = CLK_MUX_ROUND_CLOSEST,
-+		.table = g12a_vdec_mux_table,
+ 		.ops = &clk_regmap_mux_ops,
+ 		.parent_hws = g12a_vdec_parents,
+ 		.num_parents = ARRAY_SIZE(g12a_vdec_parents),
+-		.flags = CLK_SET_RATE_PARENT,
  	},
- 	.hw.init = &(struct clk_init_data){
+ };
+ 
+ static struct clk_regmap g12a_vdec_hevcf_div = {
+@@ -3049,9 +3045,8 @@ static struct clk_regmap g12a_vdec_hevc_sel = {
  		.name = "vdec_hevc_sel",
+ 		.ops = &clk_regmap_mux_ops,
+ 		.parent_hws = g12a_vdec_parents,
+ 		.num_parents = ARRAY_SIZE(g12a_vdec_parents),
+-		.flags = CLK_SET_RATE_PARENT,
+ 	},
+ };
+ 
+ static struct clk_regmap g12a_vdec_hevc_div = {

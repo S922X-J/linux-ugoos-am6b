@@ -17,15 +17,16 @@ the existing vdec_supports_pixfmt_cap() helper.
 
 Co-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- drivers/staging/media/meson/vdec/vdec.c | 11 +++++++++++
- 1 file changed, 11 insertions(+)
+ drivers/staging/media/meson/vdec/vdec.c | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
 
 diff --git a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meson/vdec/vdec.c
-index baa2488..449d784 100644
+index baa2488..7f81966 100644
 --- a/drivers/staging/media/meson/vdec/vdec.c
 +++ b/drivers/staging/media/meson/vdec/vdec.c
-@@ -689,8 +689,19 @@ static int vdec_enum_framesizes(struct file *file, void *fh,
+@@ -689,8 +689,25 @@ static int vdec_enum_framesizes(struct file *file, void *fh,
  	const struct amvdec_format *formats = sess->core->platform->formats;
  	const struct amvdec_format *fmt;
  	u32 num_formats = sess->core->platform->num_formats;
@@ -33,12 +34,18 @@ index baa2488..449d784 100644
  
  	fmt = find_format(formats, num_formats, fsize->pixel_format);
 +	if (!fmt) {
-+		/* Also match capture pixel formats (e.g. NV12M, YUV420M) */
-+		for (i = 0; i < num_formats; i++) {
-+			if (vdec_supports_pixfmt_cap(&formats[i],
-+						     fsize->pixel_format)) {
-+				fmt = &formats[i];
-+				break;
++		/* Match capture pixel formats against current output format first */
++		if (sess->fmt_out &&
++		    vdec_supports_pixfmt_cap(sess->fmt_out,
++					     fsize->pixel_format)) {
++			fmt = sess->fmt_out;
++		} else {
++			for (i = 0; i < num_formats; i++) {
++				if (vdec_supports_pixfmt_cap(&formats[i],
++							     fsize->pixel_format)) {
++					fmt = &formats[i];
++					break;
++				}
 +			}
 +		}
 +	}

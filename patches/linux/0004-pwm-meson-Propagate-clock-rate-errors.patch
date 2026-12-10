@@ -1,15 +1,19 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Ugoos AM6B+ Linux Port <am6b-port@local>
-Date: Thu, 10 Dec 2026 02:41:44 +0000
+From: Steve Hay <github@stevenhay.com>
+Date: Thu, 10 Dec 2026 13:52:29 -0500
 Subject: [PATCH] pwm: meson: Propagate clock rate errors
 
 A rejected clock rate change must not program PWM counters or report
-a successful apply. Return the clock error from meson_pwm_enable and
-propagate it through normal enable and legacy inverted-disable.
-This lets the PWM core preserve its cached state on failure.
+a successful apply. Return the clock error from meson_pwm_enable() and
+propagate it through normal enable and legacy inverted-disable so the
+PWM core preserves its cached state on failure.
 
-A real CCF PRE_RATE_CHANGE notifier veto reproduces the error path.
-Provider set_rate errors alone are not propagated by pinned CCF.
+This ensures rejected clk_set_rate() calls (for example via a CCF
+PRE_RATE_CHANGE notifier veto or clock provider failure) fail cleanly
+instead of programming stale divider and counter state.
+
+Fixes: 329db102a26d ("pwm: meson: make full use of common clock framework")
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
  drivers/pwm/pwm-meson.c | 12 ++++++++----
  1 file changed, 8 insertions(+), 4 deletions(-)

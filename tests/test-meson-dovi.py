@@ -11,7 +11,7 @@ patches/linux/0056-*.patch, compiles them on the host against minimal
   3. Optional extra raw RPU files (--rpu FILE) or JSON fixtures (--rpu-json FILE),
      plus automatic inclusion of ../dovi-ko-reverse-eng's retained FEL vector.
   4. When ../dovi-ko-reverse-eng is present, byte-for-byte memcmp parity
-     across comp_reg, dm_reg1/2/3, dm_lut1/2, md_reg3, vsif_buf, and hdr10_if
+     across comp_reg, dm_reg1/2/3, dm_lut1/2, md_reg3, and vsif_buf
      between the kernel files and the standalone clean-room C11 reference.
 """
 
@@ -397,12 +397,19 @@ static void verify_vector(const char *label, const u8 *rpu_buf, size_t rpu_len,
             CHECK(kout.vsif_len == 31 && kout.vsif_buf[4] == 0x46 &&
                   kout.vsif_buf[5] == 0xd0 && kout.vsif_buf[6] == 0x00,
                   "%s: TV-LED Dolby VSIF header invalid", label);
+            CHECK((kout.vsif_buf[7] & 0x03u) == 0x02u,
+                  "%s: TV-LED VSIF PB4 low bits must be 0x02 (DV=1, LL=0), got 0x%02x",
+                  label, kout.vsif_buf[7]);
+            CHECK(((kout.vsif_buf[7] >> 5) & 0x07u) == (kvsvdb.dm_version & 0x07u),
+                  "%s: TV-LED VSIF PB4 src_dm_version mismatch: got %u expected %u",
+                  label, (kout.vsif_buf[7] >> 5) & 0x07u, kvsvdb.dm_version & 0x07u);
             CHECK(kout.md_reg3.size > 0 && kout.md_reg3.size <= MESON_DOVI_MAX_CORE3_MD_WORDS,
                   "%s: invalid md_reg3 size %u", label, kout.md_reg3.size);
         } else if (m == 1) {
             CHECK(kout.dovi_ll_enable && kout.vsif_len == 31 &&
-                  (kout.vsif_buf[7] & 0x03) == 0x03,
-                  "%s: LLDV VSIF invalid", label);
+                  (kout.vsif_buf[7] & 0x03u) == 0x03u &&
+                  ((kout.vsif_buf[7] >> 5) & 0x07u) == (kvsvdb.dm_version & 0x07u),
+                  "%s: LLDV VSIF invalid (PB4=0x%02x)", label, kout.vsif_buf[7]);
         }
 
         CHECK(kout.dm_lut2.g_2_l[0] != kout.dm_lut2.g_2_l[32],
@@ -491,6 +498,96 @@ int main(int argc, char **argv)
     size_t n_p8 = build_synthetic_rpu(false, rpu, sizeof(rpu));
     CHECK(n_p8 > 20, "synthetic P8.1 build failed");
     verify_vector("synthetic-P8.1", rpu, n_p8, vsvdb, vsvdb_len, false, true);
+
+    /* 1b. Security/edge-case regression tests */
+    {
+        static struct meson_dovi_rpu_parser p;
+        static struct meson_dovi_rpu_parsed parsed;
+        static struct meson_dovi_comp_cfg ccfg, cscratch;
+        static struct meson_dovi_comp_reg creg;
+        static struct meson_dovi_ctrl_output kout;
+        struct meson_dovi_ctrl_input kin;
+        struct meson_dovi_vsvdb_info v1_info;
+        struct meson_dovi_vsif_param vparam;
+        u8 vsif[32];
+        int vlen;
+
+        /* Dry-run validate must not pollute parser slot cache */
+        memset(&p, 0, sizeof(p));
+        CHECK(meson_dovi_rpu_validate(&p, rpu, n_p8, true, true, &parsed) == 0,
+              "meson_dovi_rpu_validate failed");
+        CHECK(!p.slot_valid[0], "rpu_validate must not mutate parser slot_valid");
+
+        /* signal_bit_depth = 31 (untrusted 5-bit RPU field) must clamp safely to 16 */
+        parsed.dm.signal_bit_depth = 31;
+        parsed.dm.signal_full_range_flag = 0;
+        memset(&kin, 0, sizeof(kin));
+        kin.src_format = MESON_DOVI_FMT_DOVI;
+        kin.dst_format = MESON_DOVI_FMT_DOVI;
+        kin.video_width = 3840;
+        kin.video_height = 2160;
+        kin.osd_width = 3840;
+        kin.osd_height = 2160;
+        kin.rpu = &parsed;
+        kin.vsvdb = vsvdb;
+        kin.vsvdb_len = vsvdb_len;
+        CHECK(meson_dovi_control_path(&kin, &cscratch, &kout) == 0,
+              "signal_bit_depth=31 SMPTE control_path failed");
+        CHECK((kout.dm_reg1.s_range & 0xffffu) == (219u << 8),
+              "signal_bit_depth=31 SMPTE r_span must clamp to 16-bit");
+
+        parsed.dm.signal_full_range_flag = 1;
+        CHECK(meson_dovi_control_path(&kin, &cscratch, &kout) == 0,
+              "signal_bit_depth=31 FULL control_path failed");
+        CHECK((kout.dm_reg1.s_range & 0xffffu) == 65535u,
+              "signal_bit_depth=31 FULL r_span must clamp to 16-bit");
+
+        /* VSVDB v1 12-byte with low_latency=0 must emit legacy 28-byte HDMI 1.4b VSIF */
+        memset(&v1_info, 0, sizeof(v1_info));
+        v1_info.valid = true;
+        v1_info.version = 1;
+        v1_info.length = 12;
+        v1_info.low_latency = false;
+        v1_info.std_mode = true;
+        v1_info.dm_version = 3;
+        memset(&vparam, 0, sizeof(vparam));
+        vparam.dolby_vision_signal = 1;
+        vparam.lowlatency = 0;
+        vparam.src_dm_version = 3;
+        vlen = meson_dovi_build_vsif(&v1_info, &vparam, vsif, sizeof(vsif));
+        CHECK(vlen == 28 && vsif[2] == 0x18u &&
+              vsif[4] == 0x03u && vsif[5] == 0x0cu && vsif[6] == 0x00u,
+              "VSVDB v1 12B low_latency=0 must use 28-byte HDMI 1.4b VSIF (got len=%d)", vlen);
+
+        v1_info.low_latency = true;
+        vlen = meson_dovi_build_vsif(&v1_info, &vparam, vsif, sizeof(vsif));
+        CHECK(vlen == 31 && vsif[4] == 0x46u && vsif[5] == 0xd0u && vsif[6] == 0x00u &&
+              vsif[7] == 0x62u,
+              "VSVDB v1 12B low_latency=1 TV-LED must emit 31-byte Dolby VSIF PB4=0x62 (got len=%d pb4=0x%02x)",
+              vlen, vsif[7]);
+
+        /* Chroma num_pivots[1..2] cap to 5 and negative 8->10-bit EL slope promotion */
+        memset(&ccfg, 0, sizeof(ccfg));
+        ccfg.rpu_bl_bit_depth = 8;
+        ccfg.rpu_el_bit_depth = 8;
+        ccfg.rpu_vdr_bit_depth = 12;
+        ccfg.coefficient_log2_denom = 14;
+        ccfg.num_pivots[0] = 9;
+        ccfg.num_pivots[1] = 8;
+        ccfg.num_pivots[2] = 7;
+        ccfg.disable_residual_flag = 0;
+        ccfg.nlq_coeff_int[0][0] = -1;
+        ccfg.nlq_coeff[0][0] = 0;
+        CHECK(meson_dovi_pack_comp_regs(&ccfg, &cscratch, 3840, 2160, &creg) == 0,
+              "pack_comp_regs 8b->10b failed");
+        CHECK(creg.bl_num_pivots_u == 5 && creg.bl_num_pivots_v == 5,
+              "chroma pivots must cap to 5 (got u=%u v=%u)",
+              creg.bl_num_pivots_u, creg.bl_num_pivots_v);
+        /* -1.0 >> 2 = -0.25 in Q14 = -4096 = 0x00fff000 (24-bit two's complement) */
+        CHECK(creg.el_coefficient_y[0] == 0x00fff000u,
+              "negative 8->10b EL slope corrupted: got 0x%06x expected 0x00fff000",
+              creg.el_coefficient_y[0]);
+    }
 
     /* 2. External real-world RPU vectors passed on CLI */
     int extra_count = 0;

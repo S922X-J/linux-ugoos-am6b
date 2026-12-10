@@ -1,12 +1,15 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Ugoos AM6B+ Linux Port <am6b-port@local>
-Date: Thu, 10 Dec 2026 02:41:43 +0000
+From: Steve Hay <github@stevenhay.com>
+Date: Thu, 10 Dec 2026 13:52:29 -0500
 Subject: [PATCH] arm64: dts: amlogic: meson-g12b-w400: fix usb_pwr_en GPIO
  controller
 
 usb_pwr_en uses GPIOAO_7, which belongs to the AO GPIO controller
 (&gpio_ao), not the main peripheral bank (&gpio). Using &gpio resolves
 pin offset 7 to GPIOZ_7 instead of GPIOAO_7.
+
+Fixes: 3cb74db9b256 ("arm64: dts: meson: convert ugoos-am6 to common w400 dtsi")
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
  arch/arm64/boot/dts/amlogic/meson-g12b-w400.dtsi | 2 +-
  1 file changed, 1 insertion(+), 1 deletion(-)
@@ -15,7 +18,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-w400.dtsi b/arch/arm64/boot/
 index 4834f41..7dc6265 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12b-w400.dtsi
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-w400.dtsi
-@@ -144,7 +144,7 @@ usb_pwr_en: regulator-usb-pwr-en {
+@@ -144,7 +144,7 @@
  		vin-supply = <&vcc_5v>;
  
  		/* Connected to USB3 Type-A Port power enable */

@@ -1,26 +1,31 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Ugoos AM6B+ Linux Port <am6b-port@local>
-Date: Thu, 10 Dec 2026 02:41:50 +0000
+From: Steve Hay <github@stevenhay.com>
+Date: Thu, 10 Dec 2026 13:59:57 -0500
 Subject: [PATCH] dt-bindings: display: amlogic,meson-dw-hdmi: allow indexed
  sound-dai-cells
 
 The Synopsys DW-HDMI TX controller exposes separate I2S (0) and S/PDIF (1)
 audio codec DAIs. Allow #sound-dai-cells to be 1 in addition to legacy 0
-so G12/SM1 boards can bind both the PCM I2S and compressed/HBR S/PDIF
-links.
+and document the DAI cell indices so G12/SM1 boards can bind both the
+PCM I2S and compressed/HBR S/PDIF links.
+
+Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- .../devicetree/bindings/display/amlogic,meson-dw-hdmi.yaml    | 4 +++-
- 1 file changed, 3 insertions(+), 1 deletion(-)
+ .../devicetree/bindings/display/amlogic,meson-dw-hdmi.yaml | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
 
 diff --git a/Documentation/devicetree/bindings/display/amlogic,meson-dw-hdmi.yaml b/Documentation/devicetree/bindings/display/amlogic,meson-dw-hdmi.yaml
-index 416fe26..e4288c9 100644
+index 416fe26..d1ac27f 100644
 --- a/Documentation/devicetree/bindings/display/amlogic,meson-dw-hdmi.yaml
 +++ b/Documentation/devicetree/bindings/display/amlogic,meson-dw-hdmi.yaml
-@@ -104,7 +104,9 @@ properties:
+@@ -104,7 +104,12 @@ properties:
      const: 0
  
    "#sound-dai-cells":
 -    const: 0
++    description:
++      0 for the legacy single-DAI binding (I2S), or 1 to select between
++      I2S (cell 0) and S/PDIF (cell 1) audio inputs.
 +    enum:
 +      - 0
 +      - 1

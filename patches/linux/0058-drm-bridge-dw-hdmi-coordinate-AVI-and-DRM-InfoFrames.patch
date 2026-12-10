@@ -15,14 +15,14 @@ and DRM InfoFrames when cleared.
 
 Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- drivers/gpu/drm/bridge/synopsys/dw-hdmi.c | 62 ++++++++++++++++++++++-
- 1 file changed, 60 insertions(+), 2 deletions(-)
+ drivers/gpu/drm/bridge/synopsys/dw-hdmi.c | 118 ++++++++++++++++++++++++++----
+ 1 file changed, 102 insertions(+), 16 deletions(-)
 
 diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
-index 297c37f..b47aed3 100644
+index ffa6da2..5cde996 100644
 --- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
 +++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
-@@ -1815,6 +1815,23 @@ static void hdmi_tx_hdcp_config(struct dw_hdmi *hdmi)
+@@ -1805,6 +1805,23 @@ static void hdmi_tx_hdcp_config(struct dw_hdmi *hdmi)
  		  HDMI_A_HDCPCFG1_ENCRYPTIONDISABLE_MASK, HDMI_A_HDCPCFG1);
  }
  
@@ -46,7 +46,7 @@ index 297c37f..b47aed3 100644
  static void hdmi_config_AVI(struct dw_hdmi *hdmi,
  			    const struct drm_connector *connector,
  			    const struct drm_display_mode *mode)
-@@ -1880,6 +1897,17 @@ static void hdmi_config_AVI(struct dw_hdmi *hdmi,
+@@ -1870,6 +1887,17 @@ static void hdmi_config_AVI(struct dw_hdmi *hdmi,
  	    connector->state->colorspace != DRM_MODE_COLORIMETRY_DEFAULT)
  		drm_hdmi_avi_infoframe_colorimetry(&frame, connector->state);
  
@@ -64,7 +64,7 @@ index 297c37f..b47aed3 100644
  	/*
  	 * The Designware IP uses a different byte format from standard
  	 * AVI info frames, though generally the bits are in the correct
-@@ -2053,6 +2081,12 @@ static void hdmi_config_drm_infoframe(struct dw_hdmi *hdmi,
+@@ -2041,6 +2069,12 @@ static void hdmi_config_drm_infoframe(struct dw_hdmi *hdmi,
  	if (!hdmi->plat_data->use_drm_infoframe)
  		return;
  
@@ -77,14 +77,88 @@ index 297c37f..b47aed3 100644
  	hdmi_clear_drm_infoframe(hdmi);
  
  	err = drm_hdmi_infoframe_set_hdr_metadata(&frame, conn_state);
-@@ -3156,8 +3190,16 @@ int dw_hdmi_bridge_write_vsi_infoframe(struct drm_bridge *bridge,
+@@ -2225,6 +2259,23 @@ static void hdmi_av_composer(struct dw_hdmi *hdmi,
+ 	hdmi_writeb(hdmi, vsync_len, HDMI_FC_VSYNCINWIDTH);
+ }
+ 
++static void dw_hdmi_update_csc_path(struct dw_hdmi *hdmi)
++{
++	if (is_csc_needed(hdmi)) {
++		hdmi->mc_clkdis &= ~HDMI_MC_CLKDIS_CSCCLK_DISABLE;
++		hdmi_writeb(hdmi, hdmi->mc_clkdis, HDMI_MC_CLKDIS);
++
++		hdmi_writeb(hdmi, HDMI_MC_FLOWCTRL_FEED_THROUGH_OFF_CSC_IN_PATH,
++			    HDMI_MC_FLOWCTRL);
++	} else {
++		hdmi->mc_clkdis |= HDMI_MC_CLKDIS_CSCCLK_DISABLE;
++		hdmi_writeb(hdmi, hdmi->mc_clkdis, HDMI_MC_CLKDIS);
++
++		hdmi_writeb(hdmi, HDMI_MC_FLOWCTRL_FEED_THROUGH_OFF_CSC_BYPASS,
++			    HDMI_MC_FLOWCTRL);
++	}
++}
++
+ /* HDMI Initialization Step B.4 */
+ static void dw_hdmi_enable_video_path(struct dw_hdmi *hdmi)
+ {
+@@ -2251,19 +2302,7 @@ static void dw_hdmi_enable_video_path(struct dw_hdmi *hdmi)
+ 	hdmi_writeb(hdmi, hdmi->mc_clkdis, HDMI_MC_CLKDIS);
+ 
+ 	/* Enable csc path */
+-	if (is_csc_needed(hdmi)) {
+-		hdmi->mc_clkdis &= ~HDMI_MC_CLKDIS_CSCCLK_DISABLE;
+-		hdmi_writeb(hdmi, hdmi->mc_clkdis, HDMI_MC_CLKDIS);
+-
+-		hdmi_writeb(hdmi, HDMI_MC_FLOWCTRL_FEED_THROUGH_OFF_CSC_IN_PATH,
+-			    HDMI_MC_FLOWCTRL);
+-	} else {
+-		hdmi->mc_clkdis |= HDMI_MC_CLKDIS_CSCCLK_DISABLE;
+-		hdmi_writeb(hdmi, hdmi->mc_clkdis, HDMI_MC_CLKDIS);
+-
+-		hdmi_writeb(hdmi, HDMI_MC_FLOWCTRL_FEED_THROUGH_OFF_CSC_BYPASS,
+-			    HDMI_MC_FLOWCTRL);
+-	}
++	dw_hdmi_update_csc_path(hdmi);
+ }
+ 
+ /* Workaround to clear the overflow condition */
+@@ -2352,6 +2391,9 @@ static int dw_hdmi_setup(struct dw_hdmi *hdmi,
+ 		hdmi->hdmi_data.enc_out_bus_format = MEDIA_BUS_FMT_RGB888_1X24;
+ 
+ 	hdmi->hdmi_data.rgb_limited_range = hdmi->sink_is_hdmi &&
++		!(hdmi->custom_vsi_active &&
++		  dw_hdmi_is_dolby_vsi(hdmi->custom_vsi,
++				       hdmi->custom_vsi_len)) &&
+ 		drm_default_rgb_quant_range(mode) ==
+ 		HDMI_QUANTIZATION_RANGE_LIMITED;
+ 
+@@ -3113,7 +3155,9 @@ static int dw_hdmi_bridge_hdmi_write_hdr_drm_infoframe(struct drm_bridge *bridge
+ 		return -EINVAL;
+ 
+ 	mutex_lock(&hdmi->mutex);
+-	if (hdmi->sink_is_hdmi)
++	if (hdmi->sink_is_hdmi &&
++	    !(hdmi->custom_vsi_active &&
++	      dw_hdmi_is_dolby_vsi(hdmi->custom_vsi, hdmi->custom_vsi_len)))
+ 		hdmi_write_drm_infoframe(hdmi, buffer);
+ 	mutex_unlock(&hdmi->mutex);
+ 
+@@ -3154,8 +3198,24 @@ int dw_hdmi_bridge_write_vsi_infoframe(struct drm_bridge *bridge,
  	memcpy(hdmi->custom_vsi, buffer, len);
  	hdmi->custom_vsi_len = len;
  	hdmi->custom_vsi_active = true;
--	if (hdmi->bridge_is_on)
-+	if (hdmi->bridge_is_on) {
+-	if (hdmi->bridge_is_on && hdmi->sink_is_hdmi)
++	if (hdmi->bridge_is_on && hdmi->sink_is_hdmi) {
 +		bool is_dolby = dw_hdmi_is_dolby_vsi(buffer, len);
++		bool want_limited = !is_dolby &&
++			drm_default_rgb_quant_range(&hdmi->previous_mode) ==
++			HDMI_QUANTIZATION_RANGE_LIMITED;
 +
++		if (hdmi->hdmi_data.rgb_limited_range != want_limited) {
++			hdmi->hdmi_data.rgb_limited_range = want_limited;
++			hdmi_video_csc(hdmi);
++			dw_hdmi_update_csc_path(hdmi);
++		}
 +		if (is_dolby)
 +			hdmi_clear_drm_infoframe(hdmi);
  		hdmi_write_vsi_infoframe(hdmi, buffer, len);
@@ -95,20 +169,34 @@ index 297c37f..b47aed3 100644
  	mutex_unlock(&hdmi->mutex);
  
  	return 0;
-@@ -3171,12 +3213,28 @@ void dw_hdmi_bridge_clear_vsi_infoframe(struct drm_bridge *bridge)
+@@ -3165,16 +3225,42 @@ EXPORT_SYMBOL_GPL(dw_hdmi_bridge_write_vsi_infoframe);
+ void dw_hdmi_bridge_clear_vsi_infoframe(struct drm_bridge *bridge)
+ {
+ 	struct dw_hdmi *hdmi;
++	bool was_dolby;
+ 
  	if (!bridge || bridge->funcs != &dw_hdmi_bridge_funcs)
  		return;
  
-+	bool was_dolby;
-+
  	hdmi = bridge->driver_private;
  	mutex_lock(&hdmi->mutex);
 +	was_dolby = hdmi->custom_vsi_active &&
 +		dw_hdmi_is_dolby_vsi(hdmi->custom_vsi, hdmi->custom_vsi_len);
  	hdmi->custom_vsi_active = false;
  	hdmi->custom_vsi_len = 0;
--	if (hdmi->bridge_is_on)
-+	if (hdmi->bridge_is_on) {
+-	if (hdmi->bridge_is_on && hdmi->sink_is_hdmi)
++	if (hdmi->bridge_is_on && hdmi->sink_is_hdmi) {
++		if (was_dolby) {
++			bool want_limited =
++				drm_default_rgb_quant_range(&hdmi->previous_mode) ==
++				HDMI_QUANTIZATION_RANGE_LIMITED;
++
++			if (hdmi->hdmi_data.rgb_limited_range != want_limited) {
++				hdmi->hdmi_data.rgb_limited_range = want_limited;
++				hdmi_video_csc(hdmi);
++				dw_hdmi_update_csc_path(hdmi);
++			}
++		}
  		hdmi_clear_vsi_infoframe(hdmi);
 +		if (hdmi->curr_conn) {
 +			if (was_dolby)
@@ -125,6 +213,3 @@ index 297c37f..b47aed3 100644
  	mutex_unlock(&hdmi->mutex);
  }
  EXPORT_SYMBOL_GPL(dw_hdmi_bridge_clear_vsi_infoframe);
--- 
-2.55.0
-

@@ -1,0 +1,396 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Thu, 10 Dec 2026 07:53:02 +0000
+Subject: [PATCH] drm/meson: wire Dolby Vision CRTC properties, VSYNC commit,
+ and HDMI VSIF
+
+Expose opt-in DOVI_OUTPUT_MODE and DOVI_RPU_METADATA properties on the
+G12A/G12B CRTC, parse sink VSVDB from connector EDID on HPD, synthesize
+Core 1A/3 register sets and Dolby VSIF on atomic flush, and commit
+hardware registers at VSYNC.
+
+Dolby Vision remains fully bypassed when DOVI_OUTPUT_MODE is off.
+
+Signed-off-by: Steve Hay <github@stevenhay.com>
+---
+ drivers/gpu/drm/meson/meson_crtc.c         | 164 ++++++++++++++++++++-
+ drivers/gpu/drm/meson/meson_drv.c          |  12 +-
+ drivers/gpu/drm/meson/meson_encoder_hdmi.c |  36 ++++-
+ drivers/gpu/drm/meson/meson_encoder_hdmi.h |   2 +
+ 4 files changed, 202 insertions(+), 12 deletions(-)
+
+diff --git a/drivers/gpu/drm/meson/meson_crtc.c b/drivers/gpu/drm/meson/meson_crtc.c
+index 8b6fb51..34e1cb0 100644
+--- a/drivers/gpu/drm/meson/meson_crtc.c
++++ b/drivers/gpu/drm/meson/meson_crtc.c
+@@ -19,6 +19,7 @@
+ #include <drm/drm_vblank.h>
+ 
+ #include "meson_crtc.h"
++#include "meson_dovi.h"
+ #include "meson_encoder_hdmi.h"
+ #include "meson_plane.h"
+ #include "meson_registers.h"
+@@ -32,10 +33,20 @@
+ 
+ /* CRTC definition */
+ 
++struct meson_crtc_state {
++	struct drm_crtc_state base;
++	enum meson_dovi_output_mode dovi_mode;
++	struct drm_property_blob *dovi_rpu;
++};
++
++#define to_meson_crtc_state(x) container_of(x, struct meson_crtc_state, base)
++
+ struct meson_crtc {
+ 	struct drm_crtc base;
+ 	struct drm_pending_vblank_event *event;
+ 	struct meson_drm *priv;
++	struct drm_property *dovi_mode_prop;
++	struct drm_property *dovi_rpu_prop;
+ 	void (*enable_osd1)(struct meson_drm *priv);
+ 	void (*enable_vd1)(struct meson_drm *priv);
+ 	void (*enable_osd1_afbc)(struct meson_drm *priv);
+@@ -46,6 +57,14 @@ struct meson_crtc {
+ };
+ #define to_meson_crtc(x) container_of(x, struct meson_crtc, base)
+ 
++static const struct drm_prop_enum_list meson_dovi_mode_enum_list[] = {
++	{ MESON_DOVI_MODE_OFF, "off" },
++	{ MESON_DOVI_MODE_TV_LED, "tv-led" },
++	{ MESON_DOVI_MODE_LLDV_YUV422, "lldv-yuv422" },
++	{ MESON_DOVI_MODE_LLDV_RGB444, "lldv-rgb444" },
++	{ MESON_DOVI_MODE_HDR10, "hdr10" },
++};
++
+ /* CRTC */
+ 
+ static int meson_crtc_enable_vblank(struct drm_crtc *crtc)
+@@ -70,16 +89,105 @@ static void meson_crtc_disable_vblank(struct drm_crtc *crtc)
+ 	}
+ }
+ 
++static void meson_crtc_reset(struct drm_crtc *crtc)
++{
++	struct meson_crtc_state *state;
++
++	if (crtc->state) {
++		state = to_meson_crtc_state(crtc->state);
++		drm_property_blob_put(state->dovi_rpu);
++		__drm_atomic_helper_crtc_destroy_state(crtc->state);
++		kfree(state);
++		crtc->state = NULL;
++	}
++
++	state = kzalloc_obj(*state);
++	if (!state)
++		return;
++
++	__drm_atomic_helper_crtc_reset(crtc, &state->base);
++}
++
++static struct drm_crtc_state *meson_crtc_duplicate_state(struct drm_crtc *crtc)
++{
++	struct meson_crtc_state *old, *copy;
++
++	if (WARN_ON(!crtc->state))
++		return NULL;
++
++	old = to_meson_crtc_state(crtc->state);
++	copy = kzalloc_obj(*copy);
++	if (!copy)
++		return NULL;
++
++	__drm_atomic_helper_crtc_duplicate_state(crtc, &copy->base);
++	copy->dovi_mode = old->dovi_mode;
++	copy->dovi_rpu = old->dovi_rpu ? drm_property_blob_get(old->dovi_rpu) : NULL;
++	return &copy->base;
++}
++
++static void meson_crtc_destroy_state(struct drm_crtc *crtc,
++				     struct drm_crtc_state *s)
++{
++	struct meson_crtc_state *state = to_meson_crtc_state(s);
++
++	drm_property_blob_put(state->dovi_rpu);
++	__drm_atomic_helper_crtc_destroy_state(s);
++	kfree(state);
++}
++
++static int meson_crtc_atomic_set_property(struct drm_crtc *crtc,
++					  struct drm_crtc_state *s,
++					  struct drm_property *property,
++					  uint64_t val)
++{
++	struct meson_crtc *meson_crtc = to_meson_crtc(crtc);
++	struct meson_crtc_state *state = to_meson_crtc_state(s);
++	bool replaced = false;
++
++	if (property == meson_crtc->dovi_mode_prop) {
++		state->dovi_mode = (enum meson_dovi_output_mode)val;
++		return 0;
++	}
++	if (property == meson_crtc->dovi_rpu_prop)
++		return drm_property_replace_blob_from_id(crtc->dev,
++							 &state->dovi_rpu,
++							 val,
++							 MESON_DOVI_WORK_BUF_SIZE,
++							 -1, 1, &replaced);
++	return -EINVAL;
++}
++
++static int meson_crtc_atomic_get_property(struct drm_crtc *crtc,
++					  const struct drm_crtc_state *s,
++					  struct drm_property *property,
++					  uint64_t *val)
++{
++	struct meson_crtc *meson_crtc = to_meson_crtc(crtc);
++	const struct meson_crtc_state *state = to_meson_crtc_state(s);
++
++	if (property == meson_crtc->dovi_mode_prop) {
++		*val = state->dovi_mode;
++		return 0;
++	}
++	if (property == meson_crtc->dovi_rpu_prop) {
++		*val = state->dovi_rpu ? state->dovi_rpu->base.id : 0;
++		return 0;
++	}
++	return -EINVAL;
++}
++
+ static const struct drm_crtc_funcs meson_crtc_funcs = {
+-	.atomic_destroy_state	= drm_atomic_helper_crtc_destroy_state,
+-	.atomic_duplicate_state = drm_atomic_helper_crtc_duplicate_state,
++	.atomic_destroy_state	= meson_crtc_destroy_state,
++	.atomic_duplicate_state = meson_crtc_duplicate_state,
++	.atomic_set_property	= meson_crtc_atomic_set_property,
++	.atomic_get_property	= meson_crtc_atomic_get_property,
+ 	.destroy		= drm_crtc_cleanup,
+ 	.page_flip		= drm_atomic_helper_page_flip,
+-	.reset			= drm_atomic_helper_crtc_reset,
++	.reset			= meson_crtc_reset,
+ 	.set_config             = drm_atomic_helper_set_config,
+ 	.enable_vblank		= meson_crtc_enable_vblank,
+ 	.disable_vblank		= meson_crtc_disable_vblank,
+-
+ };
+ 
+ static void meson_g12a_crtc_atomic_enable(struct drm_crtc *crtc,
+@@ -226,6 +334,26 @@ static void meson_crtc_atomic_flush(struct drm_crtc *crtc,
+ 	priv->viu.osd1_commit = true;
+ 	priv->viu.vd1_commit = true;
+ 
++	if (priv->dovi && crtc->state) {
++		struct meson_crtc_state *mstate = to_meson_crtc_state(crtc->state);
++		const u8 *rpu = mstate->dovi_rpu ? mstate->dovi_rpu->data : NULL;
++		size_t rpu_len = mstate->dovi_rpu ? mstate->dovi_rpu->length : 0;
++		u8 vsif[32];
++		size_t vsif_len = 0;
++
++		if (meson_dovi_prepare_frame(priv, mstate->dovi_mode,
++					     rpu, rpu_len,
++					     crtc->state->mode.hdisplay,
++					     crtc->state->mode.vdisplay,
++					     false, false,
++					     vsif, &vsif_len) == 0) {
++			if (mstate->dovi_mode == MESON_DOVI_MODE_OFF)
++				meson_encoder_hdmi_update_vsi(priv, NULL, 0);
++			else if (vsif_len > 0)
++				meson_encoder_hdmi_update_vsi(priv, vsif, vsif_len);
++		}
++	}
++
+ 	meson_encoder_hdmi_update_hdr(priv, state);
+ }
+ 
+@@ -660,6 +788,8 @@ void meson_crtc_irq(struct meson_drm *priv)
+ 		priv->viu.vd1_commit = false;
+ 	}
+ 
++	meson_dovi_hw_commit_vsync(priv);
++
+ 	if (meson_crtc->vsync_disabled)
+ 		return;
+ 
+@@ -674,6 +804,31 @@ void meson_crtc_irq(struct meson_drm *priv)
+ 	spin_unlock_irqrestore(&priv->drm->event_lock, flags);
+ }
+ 
++static void meson_crtc_attach_dovi_props(struct meson_drm *priv,
++					 struct meson_crtc *meson_crtc)
++{
++	struct drm_crtc *crtc = &meson_crtc->base;
++
++	if (!IS_ENABLED(CONFIG_DRM_MESON_DOVI))
++		return;
++
++	meson_crtc->dovi_mode_prop =
++		drm_property_create_enum(priv->drm, 0, "DOVI_OUTPUT_MODE",
++					 meson_dovi_mode_enum_list,
++					 ARRAY_SIZE(meson_dovi_mode_enum_list));
++	if (meson_crtc->dovi_mode_prop)
++		drm_object_attach_property(&crtc->base,
++					   meson_crtc->dovi_mode_prop,
++					   MESON_DOVI_MODE_OFF);
++
++	meson_crtc->dovi_rpu_prop =
++		drm_property_create(priv->drm, DRM_MODE_PROP_BLOB,
++				    "DOVI_RPU_METADATA", 0);
++	if (meson_crtc->dovi_rpu_prop)
++		drm_object_attach_property(&crtc->base,
++					   meson_crtc->dovi_rpu_prop, 0);
++}
++
+ int meson_crtc_create(struct meson_drm *priv)
+ {
+ 	struct meson_crtc *meson_crtc;
+@@ -704,6 +859,7 @@ int meson_crtc_create(struct meson_drm *priv)
+ 		meson_crtc->disable_osd1_afbc =
+ 					meson_viu_g12a_disable_osd1_afbc;
+ 		drm_crtc_helper_add(crtc, &meson_g12a_crtc_helper_funcs);
++		meson_crtc_attach_dovi_props(priv, meson_crtc);
+ 	} else {
+ 		meson_crtc->enable_osd1 = meson_crtc_enable_osd1;
+ 		meson_crtc->enable_vd1 = meson_crtc_enable_vd1;
+diff --git a/drivers/gpu/drm/meson/meson_drv.c b/drivers/gpu/drm/meson/meson_drv.c
+index 49ff9f1..ce33989 100644
+--- a/drivers/gpu/drm/meson/meson_drv.c
++++ b/drivers/gpu/drm/meson/meson_drv.c
+@@ -28,6 +28,7 @@
+ #include <drm/drm_vblank.h>
+ 
+ #include "meson_crtc.h"
++#include "meson_dovi.h"
+ #include "meson_drv.h"
+ #include "meson_overlay.h"
+ #include "meson_plane.h"
+@@ -336,13 +337,17 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
+ 	if (ret)
+ 		goto exit_afbcd;
+ 
+-	ret = meson_crtc_create(priv);
++	ret = meson_dovi_init(priv);
+ 	if (ret)
+ 		goto exit_afbcd;
+ 
++	ret = meson_crtc_create(priv);
++	if (ret)
++		goto exit_dovi;
++
+ 	ret = request_irq(priv->vsync_irq, meson_irq, 0, drm->driver->name, drm);
+ 	if (ret)
+-		goto exit_afbcd;
++		goto exit_dovi;
+ 
+ 	drm_mode_config_reset(drm);
+ 
+@@ -360,6 +365,8 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
+ 
+ uninstall_irq:
+ 	free_irq(priv->vsync_irq, drm);
++exit_dovi:
++	meson_dovi_fini(priv);
+ exit_afbcd:
+ 	if (priv->afbcd.ops)
+ 		priv->afbcd.ops->exit(priv);
+@@ -405,6 +412,7 @@ static void meson_drv_unbind(struct device *dev)
+ 	drm_kms_helper_poll_fini(drm);
+ 	drm_atomic_helper_shutdown(drm);
+ 	free_irq(priv->vsync_irq, drm);
++	meson_dovi_fini(priv);
+ 	drm_dev_put(drm);
+ 
+ 	meson_encoder_dsi_remove(priv);
+diff --git a/drivers/gpu/drm/meson/meson_encoder_hdmi.c b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
+index 2d7e8d1..69b60d5 100644
+--- a/drivers/gpu/drm/meson/meson_encoder_hdmi.c
++++ b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
+@@ -25,11 +25,13 @@
+ #include <drm/drm_edid.h>
+ #include <drm/drm_probe_helper.h>
+ #include <drm/drm_simple_kms_helper.h>
++#include <drm/bridge/dw_hdmi.h>
+ #include <drm/display/drm_hdmi_helper.h>
+ 
+ #include <linux/media-bus-format.h>
+ #include <linux/videodev2.h>
+ 
++#include "meson_dovi.h"
+ #include "meson_drv.h"
+ #include "meson_registers.h"
+ #include "meson_vclk.h"
+@@ -461,9 +463,6 @@ static void meson_encoder_hdmi_hpd_notify(struct drm_bridge *bridge,
+ {
+ 	struct meson_encoder_hdmi *encoder_hdmi = bridge_to_meson_encoder_hdmi(bridge);
+ 
+-	if (!encoder_hdmi->cec_notifier)
+-		return;
+-
+ 	if (status == connector_status_connected) {
+ 		const struct drm_edid *drm_edid;
+ 		const struct edid *edid;
+@@ -481,12 +480,21 @@ static void meson_encoder_hdmi_hpd_notify(struct drm_bridge *bridge,
+ 		 * drm_edid_connector_update().
+ 		 */
+ 		edid = drm_edid_raw(drm_edid);
++		if (edid)
++			meson_dovi_update_edid(encoder_hdmi->priv,
++					       (const u8 *)edid,
++					       (size_t)(1 + edid->extensions) * 128);
+ 
+-		cec_notifier_set_phys_addr_from_edid(encoder_hdmi->cec_notifier, edid);
++		if (encoder_hdmi->cec_notifier)
++			cec_notifier_set_phys_addr_from_edid(encoder_hdmi->cec_notifier,
++							     edid);
+ 
+ 		drm_edid_free(drm_edid);
+-	} else
+-		cec_notifier_phys_addr_invalidate(encoder_hdmi->cec_notifier);
++	} else {
++		meson_dovi_update_edid(encoder_hdmi->priv, NULL, 0);
++		if (encoder_hdmi->cec_notifier)
++			cec_notifier_phys_addr_invalidate(encoder_hdmi->cec_notifier);
++	}
+ }
+ 
+ static const struct drm_bridge_funcs meson_encoder_hdmi_bridge_funcs = {
+@@ -668,6 +676,22 @@ void meson_encoder_hdmi_update_hdr(struct meson_drm *priv,
+ 	next_bridge->funcs->hdmi_write_hdr_drm_infoframe(next_bridge, buffer, len);
+ }
+ 
++void meson_encoder_hdmi_update_vsi(struct meson_drm *priv,
++				   const u8 *vsif, size_t len)
++{
++	struct meson_encoder_hdmi *encoder_hdmi = priv->encoders[MESON_ENC_HDMI];
++	struct drm_bridge *next_bridge;
++
++	if (!encoder_hdmi || !encoder_hdmi->bridge.next_bridge)
++		return;
++
++	next_bridge = encoder_hdmi->bridge.next_bridge;
++	if (vsif && len >= 7)
++		dw_hdmi_bridge_write_vsi_infoframe(next_bridge, vsif, len);
++	else
++		dw_hdmi_bridge_clear_vsi_infoframe(next_bridge);
++}
++
+ void meson_encoder_hdmi_remove(struct meson_drm *priv)
+ {
+ 	struct meson_encoder_hdmi *meson_encoder_hdmi;
+diff --git a/drivers/gpu/drm/meson/meson_encoder_hdmi.h b/drivers/gpu/drm/meson/meson_encoder_hdmi.h
+index cc7edaa..0c17c21 100644
+--- a/drivers/gpu/drm/meson/meson_encoder_hdmi.h
++++ b/drivers/gpu/drm/meson/meson_encoder_hdmi.h
+@@ -12,6 +12,8 @@ struct drm_atomic_commit;
+ int meson_encoder_hdmi_probe(struct meson_drm *priv);
+ void meson_encoder_hdmi_update_hdr(struct meson_drm *priv,
+ 				   struct drm_atomic_commit *state);
++void meson_encoder_hdmi_update_vsi(struct meson_drm *priv,
++				   const u8 *vsif, size_t len);
+ void meson_encoder_hdmi_remove(struct meson_drm *priv);
+ 
+ #endif /* __MESON_ENCODER_HDMI_H */
+-- 
+2.55.0
+

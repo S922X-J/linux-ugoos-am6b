@@ -52,3 +52,6 @@
 0052-media-meson-vdec-multiple-fixes-for-HEVC-codec.patch
 0053-media-meson-vdec-program-HEVC-workspace-MMU-register.patch
 0054-media-meson-vdec-enable-HEVC-decode-on-G12A-G12B.patch
+0055-drm-bridge-dw-hdmi-add-raw-VSI-InfoFrame-helpers.patch
+0056-drm-meson-add-clean-room-Dolby-Vision-RPU-control-pa.patch
+0057-drm-meson-wire-Dolby-Vision-CRTC-properties-VSYNC-co.patch

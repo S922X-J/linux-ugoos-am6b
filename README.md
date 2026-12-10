@@ -15,7 +15,7 @@ sibling repository `../dovi-ko-reverse-eng`.
   `am6b-baseline` container. Clean builds of `Image`, DTBs, and 1,655 modules
   reproduce deterministically and pass DT-schema checks
   ([docs/work-packages/B-STABLE.md](docs/work-packages/B-STABLE.md)).
-- **Current patch series** (`patches/linux/series`, 54 mainline-formatted patches on `v7.2.11`):
+- **Current patch series** (`patches/linux/series`, 57 mainline-formatted patches on `v7.2.11`):
   - **Board & platform (`0001`–`0004`):** upstream W400 USB3 GPIO bank fix,
     `ugoos,am6b-plus` DT binding + full AM6B+ DTS (S922X-J/A311D OPPs, 1500 ns
     PWM CPU regulators, 4 GiB memory window, BCM43752 SDIO Wi-Fi + UART-A BT,
@@ -35,10 +35,18 @@ sibling repository `../dovi-ko-reverse-eng`.
   - **Video Decode (`0042`–`0054`):** `meson-vdec` 10-bit bitstream handling,
     HEVC codec + DVB/CRA/POC robustness fixes, G12A/G12B HEVC MMU workspace
     resume fix, and `V4L2_PIX_FMT_HEVC` enablement on G12A/G12B (`g12a_hevc_mmu.bin`).
+  - **Dolby Vision (`0055`–`0057`):** `dw-hdmi` raw 24-byte VSI InfoFrame
+    helpers (`dw_hdmi_bridge_write_vsi_infoframe` / `clear_vsi_infoframe`),
+    opt-in clean-room G12A/G12B Dolby Vision engine (`CONFIG_DRM_MESON_DOVI`:
+    RPU bitstream parser, integer-only ST 2084/BT.1886/HLG LUT & Core 1A/2A/3
+    register synthesizer, and VCBUS Core 1A/3 programming with safe bypass),
+    and `drm/meson` CRTC `DOVI_OUTPUT_MODE`/`DOVI_RPU_METADATA` properties,
+    EDID VSVDB parsing, VSYNC commit, and HDMI Dolby VSIF wiring.
 - **Kernel config & build:** `configs/am6b-plus.fragment` + `scripts/build-am6b.sh`
   layer boot essentials (built-in PWM, RTC, watchdog, Ethernet/DWMAC/MDIO mux,
   compressed `.xz`/`.zst` firmware loader, `overlayfs`, `fuse`, `uas`, `exfat`,
-  `zram`, 200 ms thermal emergency poweroff delay) onto ARM64 `defconfig`.
+  `zram`, 200 ms thermal emergency poweroff delay, and `CONFIG_DRM_MESON_DOVI=y`)
+  onto ARM64 `defconfig`.
 - **Hardware status:** Live AM6B+ is currently accessed via SSH to running
   CoreELEC 22 (kernel 5.15.196); no mainline hardware boot has occurred yet.
 

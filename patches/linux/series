@@ -58,3 +58,4 @@
 0058-drm-bridge-dw-hdmi-coordinate-AVI-and-DRM-InfoFrames.patch
 0059-drm-meson-add-Core-2A-OSD-DV-HDMI-bus-formats-and-CR.patch
 0060-media-meson-vdec-handle-HEVC-SEI-status-and-reset-AU.patch
+0061-drm-meson-add-G12A-G12B-VD2-plane-for-Dolby-Vision-F.patch

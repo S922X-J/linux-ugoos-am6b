@@ -15,7 +15,7 @@ sibling repository `../dovi-ko-reverse-eng`.
   `am6b-baseline` container. Clean builds of `Image`, DTBs, and 1,655 modules
   reproduce deterministically and pass DT-schema checks
   ([docs/work-packages/B-STABLE.md](docs/work-packages/B-STABLE.md)).
-- **Current patch series** (`patches/linux/series`, 60 mainline-formatted patches on `v7.2.11`):
+- **Current patch series** (`patches/linux/series`, 61 mainline-formatted patches on `v7.2.11`):
   - **Board & platform (`0001`–`0004`):** upstream W400 USB3 GPIO bank fix,
     `ugoos,am6b-plus` DT binding + full AM6B+ DTS (S922X-J/A311D OPPs, 1500 ns
     PWM CPU regulators, 4 GiB memory window, BCM43752 SDIO Wi-Fi + UART-A BT,
@@ -37,7 +37,7 @@ sibling repository `../dovi-ko-reverse-eng`.
     workspace resume fix, `V4L2_PIX_FMT_HEVC` enablement on G12A/G12B
     (`g12a_hevc_mmu.bin`), and HEVC `HEVC_SEI_DAT` acknowledgment + per-frame
     `HEVC_AUX_DATA_SIZE` reset for Dolby Vision UNSPEC62 streams.
-  - **Dolby Vision (`0055`–`0059`):** `dw-hdmi` raw 24-byte VSI InfoFrame
+  - **Dolby Vision (`0055`–`0059`, `0061`):** `dw-hdmi` raw 24-byte VSI InfoFrame
     helpers + Dolby Vision AVI (BT.2020 / full range) and HDR DRM InfoFrame
     coordination (`0055`, `0058`), opt-in clean-room G12A/G12B Dolby Vision
     engine (`CONFIG_DRM_MESON_DOVI`: RPU bitstream parser, integer-only
@@ -45,7 +45,9 @@ sibling repository `../dovi-ko-reverse-eng`.
     VCBUS programming with Core 1A reset and safe bypass), `drm/meson` CRTC
     `DOVI_OUTPUT_MODE`/`DOVI_RPU_METADATA` properties, EDID VSVDB parsing,
     VSYNC commit, zero-CSC/zero-dither TV-LED `RGB888_1X24` and LLDV
-    `UYVY12_1X24` HDMI bus-format negotiation, and synchronous CRTC teardown.
+    `UYVY12_1X24` HDMI bus-format negotiation, synchronous CRTC teardown, and
+    G12A/G12B `meson_vd2_el_plane` VD2 overlay plane feeding Profile 7 FEL
+    enhancement-layer frames directly into Core 1A composer (`0061`).
 - **Kernel config & build:** `configs/am6b-plus.fragment` + `scripts/build-am6b.sh`
   layer boot essentials (built-in PWM, RTC, watchdog, `STMMAC_ETH` /
   `STMMAC_PLATFORM` / `DWMAC_MESON` / G12A MDIO mux, `PSTORE_RAM` +

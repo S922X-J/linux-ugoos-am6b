@@ -1,0 +1,793 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Thu, 10 Dec 2026 14:59:45 -0500
+Subject: [PATCH] media: meson: vdec: add 10-bit and 8-bit Amlogic FBC output
+
+On Amlogic G12A/G12B SoCs, the DOS HEVC/VP9 hardware decodes 10-bit
+bitstreams internally in 10-bit Amlogic FBC scatter (MMU) format and
+does not support linear 10-bit P010 double-write; the SAO uncompressed
+double-write path always downsamples to 8-bit NV12M.
+
+Add V4L2_PIX_FMT_AM21C10 (10-bit scatter FBC) and V4L2_PIX_FMT_AM21C
+(8-bit scatter FBC mem-saving) so userspace can export self-contained
+single-plane DMA-BUF frames directly to drm/meson AFBC scanout:
+
+- Define V4L2_PIX_FMT_AM21C and V4L2_PIX_FMT_AM21C10 in uapi
+  videodev2.h with descriptions in v4l2-ioctl.c, and advertise them on
+  G12A HEVC and VP9 while keeping V4L2_PIX_FMT_NV12M as the default
+  CAPTURE format for backward compatibility.
+- Size FBC CAPTURE plane 0 to ALIGN(MMU_COMPRESS_HEADER_SIZE +
+  body_size, SZ_64K) with bytesperline aligned to 64, placing the MMU
+  header at offset 0 and compressed body at offset 0x48000 inside the
+  single vb2_dma_contig allocation so DMA-BUF refcounting preserves
+  both header and body lifetimes without private fbc_buffer or
+  mmu_header allocations.
+- Update codec_hevc_use_fbc() and codec_hevc_use_downsample() for FBC
+  formats, guard MMU map page counts against MMU_MAP_SIZE, point
+  HEVC_CM_HEADER_START_ADDR and HEVC_CM_BODY_START_ADDR into the
+  CAPTURE buffer, populate the MMU map from body_paddr, and leave
+  HEVC_DBLK_CFGB bit 9 clear to skip 8-bit double-write.
+- Filter CAPTURE enum_fmt and try_fmt/s_fmt against sess->bitdepth
+  once known, and expose the visible conformance crop rectangle via
+  vidioc_g_selection.
+
+Signed-off-by: Steve Hay <github@stevenhay.com>
+---
+ drivers/media/v4l2-core/v4l2-ioctl.c          |   6 +
+ drivers/staging/media/meson/vdec/codec_hevc.c |  73 +++++++----
+ .../media/meson/vdec/codec_hevc_common.c      |  52 ++++++--
+ .../media/meson/vdec/codec_hevc_common.h      |   6 +-
+ drivers/staging/media/meson/vdec/codec_vp9.c  |  12 +-
+ drivers/staging/media/meson/vdec/vdec.c       | 117 ++++++++++++++++--
+ drivers/staging/media/meson/vdec/vdec.h       |   7 ++
+ .../staging/media/meson/vdec/vdec_helpers.c   |  39 +++++-
+ .../staging/media/meson/vdec/vdec_helpers.h   |  12 +-
+ .../staging/media/meson/vdec/vdec_platform.c  |   6 +-
+ include/uapi/linux/videodev2.h                |   2 +
+ 11 files changed, 276 insertions(+), 56 deletions(-)
+
+diff --git a/drivers/media/v4l2-core/v4l2-ioctl.c b/drivers/media/v4l2-core/v4l2-ioctl.c
+index a2b650f..2b8adc3 100644
+--- a/drivers/media/v4l2-core/v4l2-ioctl.c
++++ b/drivers/media/v4l2-core/v4l2-ioctl.c
+@@ -1548,6 +1548,12 @@ static void v4l_fill_fmtdesc(struct v4l2_fmtdesc *fmt)
+ 		case V4L2_PIX_FMT_MT2110T:	descr = "Mediatek 10bit Tile Mode"; break;
+ 		case V4L2_PIX_FMT_MT2110R:	descr = "Mediatek 10bit Raster Mode"; break;
+ 		case V4L2_PIX_FMT_HEXTILE:	descr = "Hextile Compressed Format"; break;
++		case V4L2_PIX_FMT_AM21C:
++			descr = "Amlogic 8-bit FBC Format";
++			break;
++		case V4L2_PIX_FMT_AM21C10:
++			descr = "Amlogic 10-bit FBC Format";
++			break;
+ 		case V4L2_PIX_FMT_PISP_COMP1_RGGB: descr = "PiSP 8b RGRG/GBGB mode1 compr"; break;
+ 		case V4L2_PIX_FMT_PISP_COMP1_GRBG: descr = "PiSP 8b GRGR/BGBG mode1 compr"; break;
+ 		case V4L2_PIX_FMT_PISP_COMP1_GBRG: descr = "PiSP 8b GBGB/RGRG mode1 compr"; break;
+diff --git a/drivers/staging/media/meson/vdec/codec_hevc.c b/drivers/staging/media/meson/vdec/codec_hevc.c
+index 482890f..4990321 100644
+--- a/drivers/staging/media/meson/vdec/codec_hevc.c
++++ b/drivers/staging/media/meson/vdec/codec_hevc.c
+@@ -298,6 +298,8 @@ struct codec_hevc {
+ 
+ 	/* Coded resolution reported by the hardware */
+ 	u32 width, height;
++	/* Conformance window crop rectangle */
++	u32 crop_left, crop_top;
+ 	/* Resolution minus the conformance window offsets */
+ 	u32 dst_width, dst_height;
+ 
+@@ -1012,14 +1014,14 @@ codec_hevc_set_sao(struct amvdec_session *sess, struct hevc_frame *frame)
+ 	amvdec_write_dos(core, HEVC_SAO_PIC_SIZE_LCU,
+ 			 (hevc->lcu_x_num - 1) | (hevc->lcu_y_num - 1) << 16);
+ 
+-	if (codec_hevc_use_downsample(sess->pixfmt_cap, hevc->is_10bit) ||
+-	    codec_hevc_use_mmu(core->platform->revision, sess->pixfmt_cap,
+-			       hevc->is_10bit))
+-		buf_y_paddr =
+-		     hevc->common.fbc_buffer_paddr[vb->index];
++	if (codec_hevc_use_downsample(sess->pixfmt_cap, hevc->is_10bit))
++		buf_y_paddr = hevc->common.fbc_buffer_paddr[vb->index];
++	else if (codec_hevc_use_mmu(core->platform->revision, sess->pixfmt_cap,
++				    hevc->is_10bit))
++		buf_y_paddr = vb2_dma_contig_plane_dma_addr(vb, 0) +
++			      MMU_COMPRESS_HEADER_SIZE;
+ 	else
+-		buf_y_paddr =
+-		       vb2_dma_contig_plane_dma_addr(vb, 0);
++		buf_y_paddr = vb2_dma_contig_plane_dma_addr(vb, 0);
+ 
+ 	if (codec_hevc_use_fbc(sess->pixfmt_cap, hevc->is_10bit)) {
+ 		val = amvdec_read_dos(core, HEVC_SAO_CTRL5) & ~0xff0000;
+@@ -1048,6 +1050,9 @@ codec_hevc_set_sao(struct amvdec_session *sess, struct hevc_frame *frame)
+ 		/* use HEVC_CM_HEADER_START_ADDR */
+ 		amvdec_write_dos_bits(core, HEVC_SAO_CTRL5, BIT(10));
+ 		amvdec_write_dos_bits(core, HEVC_SAO_CTRL9, BIT(0));
++	} else if (core->platform->revision >= VDEC_REVISION_G12A) {
++		amvdec_clear_dos_bits(core, HEVC_SAO_CTRL5, BIT(10));
++		amvdec_clear_dos_bits(core, HEVC_SAO_CTRL9, BIT(0));
+ 	}
+ 
+ 	amvdec_write_dos(core, HEVC_SAO_Y_LENGTH,
+@@ -1655,6 +1660,7 @@ static int codec_hevc_process_rpm(struct amvdec_session *sess)
+ 	union rpm_param *param = &hevc->rpm_param;
+ 	int src_changed = 0;
+ 	u32 width, height;
++	u32 crop_left, crop_top;
+ 	u32 dst_width, dst_height;
+ 	u32 lcu_size_log2, lcu_size;
+ 	u32 lcu_x_num, lcu_y_num, lcu_total;
+@@ -1707,14 +1713,22 @@ static int codec_hevc_process_rpm(struct amvdec_session *sess)
+ 
+ 	use_mmu = codec_hevc_use_mmu(core->platform->revision,
+ 				     sess->pixfmt_cap, is_10bit);
+-	if (use_mmu &&
+-	    amvdec_amfbc_size(width, height, is_10bit, use_mmu) / SZ_4K >
+-	    MMU_MAP_SIZE / sizeof(u32)) {
+-		dev_err(core->dev, "HEVC MMU map exceeded for %ux%u\n",
+-			width, height);
+-		return -EINVAL;
++	if (use_mmu) {
++		u32 mmu_size = codec_hevc_use_downsample(sess->pixfmt_cap,
++							 is_10bit) ?
++			amvdec_amfbc_size(width, height, is_10bit, 1) :
++			amvdec_amfbc_body_size(width, height, is_10bit, 1);
++
++		if (DIV_ROUND_UP(mmu_size, SZ_4K) >
++		    MMU_MAP_SIZE / sizeof(u32)) {
++			dev_err(core->dev, "HEVC MMU map exceeded for %ux%u\n",
++				width, height);
++			return -EINVAL;
++		}
+ 	}
+ 
++	crop_left = 0;
++	crop_top = 0;
+ 	dst_width = width;
+ 	dst_height = height;
+ 
+@@ -1731,12 +1745,12 @@ static int codec_hevc_process_rpm(struct amvdec_session *sess)
+ 			break;
+ 		}
+ 
+-		crop_w = sub_width *
+-			 ((u32)param->p.conf_win_left_offset +
+-			  param->p.conf_win_right_offset);
+-		crop_h = sub_height *
+-			 ((u32)param->p.conf_win_top_offset +
+-			  param->p.conf_win_bottom_offset);
++		crop_left = sub_width * (u32)param->p.conf_win_left_offset;
++		crop_top = sub_height * (u32)param->p.conf_win_top_offset;
++		crop_w = crop_left +
++			 sub_width * (u32)param->p.conf_win_right_offset;
++		crop_h = crop_top +
++			 sub_height * (u32)param->p.conf_win_bottom_offset;
+ 		if (crop_w >= width || crop_h >= height) {
+ 			dev_err(core->dev,
+ 				"Invalid HEVC conformance crop (%ux%u vs %ux%u)\n",
+@@ -1750,6 +1764,8 @@ static int codec_hevc_process_rpm(struct amvdec_session *sess)
+ 
+ 	if (width != hevc->width ||
+ 	    height != hevc->height ||
++	    crop_left != hevc->crop_left ||
++	    crop_top != hevc->crop_top ||
+ 	    dst_width != hevc->dst_width ||
+ 	    dst_height != hevc->dst_height ||
+ 	    lcu_size != hevc->lcu_size ||
+@@ -1758,6 +1774,8 @@ static int codec_hevc_process_rpm(struct amvdec_session *sess)
+ 
+ 	hevc->width = width;
+ 	hevc->height = height;
++	hevc->crop_left = crop_left;
++	hevc->crop_top = crop_top;
+ 	hevc->lcu_size = lcu_size;
+ 	hevc->lcu_x_num = lcu_x_num;
+ 	hevc->lcu_y_num = lcu_y_num;
+@@ -1789,9 +1807,11 @@ static void codec_hevc_fetch_rpm(struct amvdec_session *sess)
+ static int __codec_hevc_resume(struct amvdec_session *sess)
+ {
+ 	struct codec_hevc *hevc = sess->priv;
++	int ret;
+ 
+-	if (codec_hevc_setup_buffers(sess, &hevc->common, hevc->is_10bit))
+-		return -ENOMEM;
++	ret = codec_hevc_setup_buffers(sess, &hevc->common, hevc->is_10bit);
++	if (ret)
++		return ret;
+ 
+ 	codec_hevc_setup_workspace(sess, hevc);
+ 	codec_hevc_setup_decode_head(sess, hevc->is_10bit);
+@@ -1958,17 +1978,24 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+ 		goto unlock;
+ 	}
+ 	if (ret > 0) {
++		struct v4l2_rect compose = {
++			.left = hevc->crop_left,
++			.top = hevc->crop_top,
++			.width = hevc->dst_width,
++			.height = hevc->dst_height,
++		};
+ 		u32 width = hevc->width;
+ 		u32 height = hevc->height;
+ 		u32 bitdepth = hevc->is_10bit ? 10 : 8;
+ 
+ 		/*
+-		 * Release hevc->lock before amvdec_src_change(), which may
++		 * Release hevc->lock before amvdec_src_change_crop(), which may
+ 		 * synchronously invoke codec_hevc_resume() on the fast path
+ 		 * when CAPTURE buffers already match.
+ 		 */
+ 		mutex_unlock(&hevc->lock);
+-		amvdec_src_change(sess, width, height, 16, bitdepth);
++		amvdec_src_change_crop(sess, width, height, &compose, 16,
++				       bitdepth);
+ 		return IRQ_HANDLED;
+ 	}
+ 
+diff --git a/drivers/staging/media/meson/vdec/codec_hevc_common.c b/drivers/staging/media/meson/vdec/codec_hevc_common.c
+index 0883e7a..f534b26 100644
+--- a/drivers/staging/media/meson/vdec/codec_hevc_common.c
++++ b/drivers/staging/media/meson/vdec/codec_hevc_common.c
+@@ -3,6 +3,7 @@
+  * Copyright (C) 2018 Maxime Jourdan <mjourdan@baylibre.com>
+  */
+ 
++#include <asm/barrier.h>
+ #include <media/v4l2-mem2mem.h>
+ #include <media/videobuf2-dma-contig.h>
+ 
+@@ -10,8 +11,6 @@
+ #include "vdec_helpers.h"
+ #include "hevc_regs.h"
+ 
+-#define MMU_COMPRESS_HEADER_SIZE 0x48000
+-
+ const u16 vdec_hevc_parser_cmd[] = {
+ 	0x0401,	0x8401,	0x0800,	0x0402,
+ 	0x9002,	0x1423,	0x8CC3,	0x1423,
+@@ -291,13 +290,30 @@ int codec_hevc_setup_buffers(struct amvdec_session *sess,
+ {
+ 	struct amvdec_core *core = sess->core;
+ 	struct device *dev = core->dev;
++	u32 use_mmu = codec_hevc_use_mmu(core->platform->revision,
++					 sess->pixfmt_cap, is_10bit);
++	u32 use_downsample = codec_hevc_use_downsample(sess->pixfmt_cap,
++						       is_10bit);
+ 	int ret;
+ 
+ 	/* Free any previous allocations on mid-stream resume */
+ 	codec_hevc_free_fbc_buffers(sess, comm);
+ 
+-	if (codec_hevc_use_mmu(core->platform->revision,
+-			       sess->pixfmt_cap, is_10bit)) {
++	if (use_mmu) {
++		u32 mmu_size = use_downsample ?
++			amvdec_amfbc_size(sess->width, sess->height,
++					  is_10bit, 1) :
++			amvdec_amfbc_body_size(sess->width, sess->height,
++					       is_10bit, 1);
++		u32 mmu_pages = DIV_ROUND_UP(mmu_size, SZ_4K);
++
++		if (mmu_pages > MMU_MAP_SIZE / sizeof(u32)) {
++			dev_err(dev,
++				"AMFBC MMU map exceeded (%u pages) for %ux%u\n",
++				mmu_pages, sess->width, sess->height);
++			return -EINVAL;
++		}
++
+ 		comm->mmu_map_vaddr = dma_alloc_coherent(dev, MMU_MAP_SIZE,
+ 							 &comm->mmu_map_paddr,
+ 							 GFP_KERNEL);
+@@ -305,9 +321,7 @@ int codec_hevc_setup_buffers(struct amvdec_session *sess,
+ 			return -ENOMEM;
+ 	}
+ 
+-	if (codec_hevc_use_mmu(core->platform->revision,
+-			       sess->pixfmt_cap, is_10bit) ||
+-	    codec_hevc_use_downsample(sess->pixfmt_cap, is_10bit)) {
++	if (use_downsample) {
+ 		ret = codec_hevc_alloc_fbc_buffers(sess, comm, is_10bit);
+ 		if (ret)
+ 			return ret;
+@@ -333,14 +347,28 @@ void codec_hevc_fill_mmu_map(struct amvdec_session *sess,
+ 	u32 first_page;
+ 	u32 i;
+ 
+-	if (!mmu_map || vb->index >= MAX_REF_PIC_NUM ||
+-	    !comm->fbc_buffer_vaddr[vb->index])
++	if (!mmu_map || vb->index >= MAX_REF_PIC_NUM)
+ 		return;
+ 
+-	size = comm->fbc_buffer_size;
+-	nb_pages = min_t(u32, size / SZ_4K, MMU_MAP_SIZE / sizeof(*mmu_map));
+-	first_page = comm->fbc_buffer_paddr[vb->index] >> 12;
++	if (codec_hevc_use_downsample(sess->pixfmt_cap, is_10bit)) {
++		if (!comm->fbc_buffer_vaddr[vb->index])
++			return;
++
++		size = comm->fbc_buffer_size;
++		first_page = comm->fbc_buffer_paddr[vb->index] >> 12;
++	} else {
++		dma_addr_t body_paddr = vb2_dma_contig_plane_dma_addr(vb, 0) +
++					MMU_COMPRESS_HEADER_SIZE;
++
++		size = amvdec_amfbc_body_size(sess->width, sess->height,
++					      is_10bit, 1);
++		first_page = body_paddr >> 12;
++	}
++
++	nb_pages = min_t(u32, DIV_ROUND_UP(size, SZ_4K),
++			 MMU_MAP_SIZE / sizeof(*mmu_map));
+ 	for (i = 0; i < nb_pages; ++i)
+ 		mmu_map[i] = first_page + i;
++	dma_wmb();
+ }
+ EXPORT_SYMBOL_GPL(codec_hevc_fill_mmu_map);
+diff --git a/drivers/staging/media/meson/vdec/codec_hevc_common.h b/drivers/staging/media/meson/vdec/codec_hevc_common.h
+index e782aa8..7587557 100644
+--- a/drivers/staging/media/meson/vdec/codec_hevc_common.h
++++ b/drivers/staging/media/meson/vdec/codec_hevc_common.h
+@@ -34,13 +34,15 @@ struct codec_hevc_common {
+ /* Returns 1 if we must use framebuffer compression */
+ static inline int codec_hevc_use_fbc(u32 pixfmt, int is_10bit)
+ {
+-	/* TOFIX: Handle Amlogic Compressed buffer for 8bit also */
+-	return is_10bit;
++	return is_10bit || amvdec_pixfmt_is_amfbc(pixfmt);
+ }
+ 
+ /* Returns 1 if we are decoding 10-bit but outputting 8-bit NV12 */
+ static inline int codec_hevc_use_downsample(u32 pixfmt, int is_10bit)
+ {
++	if (amvdec_pixfmt_is_amfbc(pixfmt))
++		return 0;
++
+ 	return is_10bit;
+ }
+ 
+diff --git a/drivers/staging/media/meson/vdec/codec_vp9.c b/drivers/staging/media/meson/vdec/codec_vp9.c
+index 343a9dd..71c3f15 100644
+--- a/drivers/staging/media/meson/vdec/codec_vp9.c
++++ b/drivers/staging/media/meson/vdec/codec_vp9.c
+@@ -889,11 +889,13 @@ static void codec_vp9_set_sao(struct amvdec_session *sess,
+ 	u32 val;
+ 
+ 	if (codec_hevc_use_downsample(sess->pixfmt_cap, vp9->is_10bit))
+-		buf_y_paddr =
+-			vp9->common.fbc_buffer_paddr[vb->index];
++		buf_y_paddr = vp9->common.fbc_buffer_paddr[vb->index];
++	else if (codec_hevc_use_mmu(core->platform->revision, sess->pixfmt_cap,
++				    vp9->is_10bit))
++		buf_y_paddr = vb2_dma_contig_plane_dma_addr(vb, 0) +
++			      MMU_COMPRESS_HEADER_SIZE;
+ 	else
+-		buf_y_paddr =
+-		       vb2_dma_contig_plane_dma_addr(vb, 0);
++		buf_y_paddr = vb2_dma_contig_plane_dma_addr(vb, 0);
+ 
+ 	if (codec_hevc_use_fbc(sess->pixfmt_cap, vp9->is_10bit)) {
+ 		val = amvdec_read_dos(core, HEVC_SAO_CTRL5) & ~0xff0000;
+@@ -923,6 +925,8 @@ static void codec_vp9_set_sao(struct amvdec_session *sess,
+ 		amvdec_write_dos(core, HEVC_CM_HEADER_START_ADDR, header_adr);
+ 		/* use HEVC_CM_HEADER_START_ADDR */
+ 		amvdec_write_dos_bits(core, HEVC_SAO_CTRL5, BIT(10));
++	} else if (core->platform->revision >= VDEC_REVISION_G12A) {
++		amvdec_clear_dos_bits(core, HEVC_SAO_CTRL5, BIT(10));
+ 	}
+ 
+ 	amvdec_write_dos(core, HEVC_SAO_Y_LENGTH,
+diff --git a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meson/vdec/vdec.c
+index 7f81966..62d9208 100644
+--- a/drivers/staging/media/meson/vdec/vdec.c
++++ b/drivers/staging/media/meson/vdec/vdec.c
+@@ -193,6 +193,7 @@ static int vdec_queue_setup(struct vb2_queue *q, unsigned int *num_buffers,
+ {
+ 	struct amvdec_session *sess = vb2_get_drv_priv(q);
+ 	u32 output_size = amvdec_get_output_size(sess);
++	u32 fbc_size;
+ 
+ 	if (*num_planes) {
+ 		switch (q->type) {
+@@ -216,6 +217,15 @@ static int vdec_queue_setup(struct vb2_queue *q, unsigned int *num_buffers,
+ 				    sizes[2] < output_size / 4)
+ 					return -EINVAL;
+ 				break;
++			case V4L2_PIX_FMT_AM21C:
++			case V4L2_PIX_FMT_AM21C10:
++				fbc_size = amvdec_amfbc_scatter_size(sess->width,
++								     sess->height,
++								     sess->pixfmt_cap ==
++								     V4L2_PIX_FMT_AM21C10);
++				if (*num_planes != 1 || sizes[0] < fbc_size)
++					return -EINVAL;
++				break;
+ 			default:
+ 				return -EINVAL;
+ 			}
+@@ -245,6 +255,14 @@ static int vdec_queue_setup(struct vb2_queue *q, unsigned int *num_buffers,
+ 			sizes[2] = output_size / 4;
+ 			*num_planes = 3;
+ 			break;
++		case V4L2_PIX_FMT_AM21C:
++		case V4L2_PIX_FMT_AM21C10:
++			sizes[0] = amvdec_amfbc_scatter_size(sess->width,
++							     sess->height,
++							     sess->pixfmt_cap ==
++							     V4L2_PIX_FMT_AM21C10);
++			*num_planes = 1;
++			break;
+ 		default:
+ 			return -EINVAL;
+ 		}
+@@ -417,6 +435,7 @@ static void vdec_stop_streaming(struct vb2_queue *q)
+ 		kfree(sess->priv);
+ 		sess->priv = NULL;
+ 		core->cur_sess = NULL;
++		sess->bitdepth = 0;
+ 		sess->status = STATUS_STOPPED;
+ 	}
+ 
+@@ -479,15 +498,31 @@ find_format(const struct amvdec_format *fmts, u32 size, u32 pixfmt)
+ static unsigned int
+ vdec_supports_pixfmt_cap(const struct amvdec_format *fmt_out, u32 pixfmt_cap)
+ {
+-	int i;
++	unsigned int i;
+ 
+-	for (i = 0; fmt_out->pixfmts_cap[i]; i++)
++	for (i = 0; i < ARRAY_SIZE(fmt_out->pixfmts_cap) &&
++	     fmt_out->pixfmts_cap[i]; i++)
+ 		if (fmt_out->pixfmts_cap[i] == pixfmt_cap)
+ 			return 1;
+ 
+ 	return 0;
+ }
+ 
++static bool vdec_pixfmt_cap_matches_bitdepth(u32 pixfmt_cap, u32 bitdepth)
++{
++	if (!bitdepth)
++		return true;
++
++	switch (pixfmt_cap) {
++	case V4L2_PIX_FMT_AM21C10:
++		return bitdepth == 10;
++	case V4L2_PIX_FMT_AM21C:
++		return bitdepth == 8;
++	default:
++		return true;
++	}
++}
++
+ static const struct amvdec_format *
+ vdec_try_fmt_common(struct amvdec_session *sess, u32 size,
+ 		    struct v4l2_format *f)
+@@ -527,7 +562,9 @@ vdec_try_fmt_common(struct amvdec_session *sess, u32 size,
+ 		pixmp->num_planes = 1;
+ 	} else if (f->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
+ 		fmt_out = sess->fmt_out;
+-		if (!vdec_supports_pixfmt_cap(fmt_out, pixmp->pixelformat))
++		if (!vdec_supports_pixfmt_cap(fmt_out, pixmp->pixelformat) ||
++		    !vdec_pixfmt_cap_matches_bitdepth(pixmp->pixelformat,
++						      sess->bitdepth))
+ 			pixmp->pixelformat = fmt_out->pixfmts_cap[0];
+ 
+ 		memset(pfmt[1].reserved, 0, sizeof(pfmt[1].reserved));
+@@ -548,6 +585,15 @@ vdec_try_fmt_common(struct amvdec_session *sess, u32 size,
+ 			pfmt[2].sizeimage = output_size / 2;
+ 			pfmt[2].bytesperline = ALIGN(pixmp->width, 32) / 2;
+ 			pixmp->num_planes = 3;
++		} else if (amvdec_pixfmt_is_amfbc(pixmp->pixelformat)) {
++			u32 is_10bit = pixmp->pixelformat ==
++				       V4L2_PIX_FMT_AM21C10;
++
++			pfmt[0].sizeimage = amvdec_amfbc_scatter_size(pixmp->width,
++								      pixmp->height,
++								      is_10bit);
++			pfmt[0].bytesperline = ALIGN(pixmp->width, 64);
++			pixmp->num_planes = 1;
+ 		}
+ 	}
+ 
+@@ -601,6 +647,8 @@ static int vdec_s_fmt(struct file *file, void *fh, struct v4l2_format *f)
+ 	const struct amvdec_format *fmt_out;
+ 	struct v4l2_pix_format_mplane orig_pixmp;
+ 	struct v4l2_format format;
++	u32 old_width = sess->width;
++	u32 old_height = sess->height;
+ 	u32 pixfmt_out = 0, pixfmt_cap = 0;
+ 
+ 	orig_pixmp = *pixmp;
+@@ -645,11 +693,20 @@ static int vdec_s_fmt(struct file *file, void *fh, struct v4l2_format *f)
+ 
+ 	sess->width = format.fmt.pix_mp.width;
+ 	sess->height = format.fmt.pix_mp.height;
++	if (sess->width != old_width || sess->height != old_height) {
++		sess->compose.left = 0;
++		sess->compose.top = 0;
++		sess->compose.width = sess->width;
++		sess->compose.height = sess->height;
++	}
+ 
+-	if (f->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)
++	if (f->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
+ 		sess->fmt_out = fmt_out;
+-	else if (f->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE)
++		if (!vdec_supports_pixfmt_cap(fmt_out, sess->pixfmt_cap))
++			sess->pixfmt_cap = fmt_out->pixfmts_cap[0];
++	} else if (f->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
+ 		sess->pixfmt_cap = format.fmt.pix_mp.pixelformat;
++	}
+ 
+ 	return 0;
+ }
+@@ -670,11 +727,25 @@ static int vdec_enum_fmt(struct file *file, void *fh, struct v4l2_fmtdesc *f)
+ 		f->pixelformat = fmt_out->pixfmt;
+ 		f->flags = fmt_out->flags;
+ 	} else if (f->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
++		unsigned int i, match = 0;
++
+ 		fmt_out = sess->fmt_out;
+-		if (f->index >= 4 || !fmt_out->pixfmts_cap[f->index])
+-			return -EINVAL;
++		for (i = 0; i < ARRAY_SIZE(fmt_out->pixfmts_cap) &&
++		     fmt_out->pixfmts_cap[i]; i++) {
++			u32 pixfmt = fmt_out->pixfmts_cap[i];
+ 
+-		f->pixelformat = fmt_out->pixfmts_cap[f->index];
++			if (!vdec_pixfmt_cap_matches_bitdepth(pixfmt,
++							      sess->bitdepth))
++				continue;
++
++			if (match == f->index) {
++				f->pixelformat = pixfmt;
++				return 0;
++			}
++			match++;
++		}
++
++		return -EINVAL;
+ 	} else {
+ 		return -EINVAL;
+ 	}
+@@ -794,6 +865,33 @@ static int vdec_g_pixelaspect(struct file *file, void *fh, int type,
+ 	return 0;
+ }
+ 
++static int vdec_g_selection(struct file *file, void *fh,
++			    struct v4l2_selection *s)
++{
++	struct amvdec_session *sess = file_to_amvdec_session(file);
++
++	if (s->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
++		return -EINVAL;
++
++	switch (s->target) {
++	case V4L2_SEL_TGT_COMPOSE_BOUNDS:
++	case V4L2_SEL_TGT_COMPOSE_PADDED:
++		s->r.left = 0;
++		s->r.top = 0;
++		s->r.width = sess->width;
++		s->r.height = sess->height;
++		break;
++	case V4L2_SEL_TGT_COMPOSE_DEFAULT:
++	case V4L2_SEL_TGT_COMPOSE:
++		s->r = sess->compose;
++		break;
++	default:
++		return -EINVAL;
++	}
++
++	return 0;
++}
++
+ static const struct v4l2_ioctl_ops vdec_ioctl_ops = {
+ 	.vidioc_querycap = vdec_querycap,
+ 	.vidioc_enum_fmt_vid_cap = vdec_enum_fmt,
+@@ -819,6 +917,7 @@ static const struct v4l2_ioctl_ops vdec_ioctl_ops = {
+ 	.vidioc_try_decoder_cmd = v4l2_m2m_ioctl_try_decoder_cmd,
+ 	.vidioc_decoder_cmd = vdec_decoder_cmd,
+ 	.vidioc_g_pixelaspect = vdec_g_pixelaspect,
++	.vidioc_g_selection = vdec_g_selection,
+ };
+ 
+ static int m2m_queue_init(void *priv, struct vb2_queue *src_vq,
+@@ -913,6 +1012,8 @@ static int vdec_open(struct file *file)
+ 	sess->fmt_out = &formats[0];
+ 	sess->width = 1280;
+ 	sess->height = 720;
++	sess->compose.width = sess->width;
++	sess->compose.height = sess->height;
+ 	sess->pixelaspect.numerator = 1;
+ 	sess->pixelaspect.denominator = 1;
+ 	sess->src_buffer_size = SZ_1M;
+diff --git a/drivers/staging/media/meson/vdec/vdec.h b/drivers/staging/media/meson/vdec/vdec.h
+index d98b74f..c0ca728 100644
+--- a/drivers/staging/media/meson/vdec/vdec.h
++++ b/drivers/staging/media/meson/vdec/vdec.h
+@@ -193,6 +193,7 @@ enum amvdec_status {
+  * @src_buffer_size: size in bytes of the OUTPUT buffers' only plane
+  * @width: current picture width
+  * @height: current picture height
++ * @compose: visible picture crop rectangle
+  * @colorspace: current colorspace
+  * @bitdepth: current bitstream bit depth
+  * @ycbcr_enc: current ycbcr_enc
+@@ -243,6 +244,7 @@ struct amvdec_session {
+ 
+ 	u32 width;
+ 	u32 height;
++	struct v4l2_rect compose;
+ 	u32 colorspace;
+ 	u32 bitdepth;
+ 	u8 ycbcr_enc;
+@@ -289,6 +291,11 @@ static inline struct amvdec_session *file_to_amvdec_session(struct file *filp)
+ 	return container_of(file_to_v4l2_fh(filp), struct amvdec_session, fh);
+ }
+ 
++static inline bool amvdec_pixfmt_is_amfbc(u32 pixfmt)
++{
++	return pixfmt == V4L2_PIX_FMT_AM21C || pixfmt == V4L2_PIX_FMT_AM21C10;
++}
++
+ u32 amvdec_get_output_size(struct amvdec_session *sess);
+ 
+ #endif
+diff --git a/drivers/staging/media/meson/vdec/vdec_helpers.c b/drivers/staging/media/meson/vdec/vdec_helpers.c
+index 61fb1d0..4fcc757 100644
+--- a/drivers/staging/media/meson/vdec/vdec_helpers.c
++++ b/drivers/staging/media/meson/vdec/vdec_helpers.c
+@@ -85,6 +85,14 @@ u32 amvdec_amfbc_size(u32 width, u32 height, u32 is_10bit, u32 use_mmu)
+ }
+ EXPORT_SYMBOL_GPL(amvdec_amfbc_size);
+ 
++u32 amvdec_amfbc_scatter_size(u32 width, u32 height, u32 is_10bit)
++{
++	u32 body_size = amvdec_amfbc_body_size(width, height, is_10bit, 1);
++
++	return ALIGN(MMU_COMPRESS_HEADER_SIZE + body_size, SZ_64K);
++}
++EXPORT_SYMBOL_GPL(amvdec_amfbc_scatter_size);
++
+ static int canvas_alloc(struct amvdec_session *sess, u8 *canvas_id)
+ {
+ 	int ret;
+@@ -301,6 +309,14 @@ static void dst_buf_done(struct amvdec_session *sess,
+ 		vb2_set_plane_payload(&vbuf->vb2_buf, 1, output_size / 4);
+ 		vb2_set_plane_payload(&vbuf->vb2_buf, 2, output_size / 4);
+ 		break;
++	case V4L2_PIX_FMT_AM21C:
++	case V4L2_PIX_FMT_AM21C10:
++		vb2_set_plane_payload(&vbuf->vb2_buf, 0,
++				      amvdec_amfbc_scatter_size(sess->width,
++								sess->height,
++								sess->pixfmt_cap ==
++								V4L2_PIX_FMT_AM21C10));
++		break;
+ 	}
+ 
+ 	vbuf->vb2_buf.timestamp = timestamp;
+@@ -477,8 +493,9 @@ void amvdec_set_par_from_dar(struct amvdec_session *sess,
+ }
+ EXPORT_SYMBOL_GPL(amvdec_set_par_from_dar);
+ 
+-void amvdec_src_change(struct amvdec_session *sess, u32 width,
+-		       u32 height, u32 dpb_size, u32 bitdepth)
++void amvdec_src_change_crop(struct amvdec_session *sess, u32 width,
++			    u32 height, const struct v4l2_rect *compose,
++			    u32 dpb_size, u32 bitdepth)
+ {
+ 	static const struct v4l2_event ev = {
+ 		.type = V4L2_EVENT_SOURCE_CHANGE,
+@@ -494,6 +511,7 @@ void amvdec_src_change(struct amvdec_session *sess, u32 width,
+ 	    sess->width == width &&
+ 	    sess->height == height &&
+ 	    sess->bitdepth == bitdepth &&
++	    !memcmp(&sess->compose, compose, sizeof(*compose)) &&
+ 	    dpb_size <= sess->num_dst_bufs) {
+ 		if (sess->fmt_out->codec_ops->resume)
+ 			sess->fmt_out->codec_ops->resume(sess);
+@@ -503,13 +521,30 @@ void amvdec_src_change(struct amvdec_session *sess, u32 width,
+ 	sess->changed_format = 0;
+ 	sess->width = width;
+ 	sess->height = height;
++	sess->compose = *compose;
+ 	sess->bitdepth = bitdepth;
++	if ((sess->pixfmt_cap == V4L2_PIX_FMT_AM21C10 && bitdepth != 10) ||
++	    (sess->pixfmt_cap == V4L2_PIX_FMT_AM21C && bitdepth != 8))
++		sess->pixfmt_cap = sess->fmt_out->pixfmts_cap[0];
+ 	sess->status = STATUS_NEEDS_RESUME;
+ 
+ 	dev_dbg(sess->core->dev, "Res. changed (%ux%u), DPB %u, bitdepth %u\n",
+ 		width, height, dpb_size, bitdepth);
+ 	v4l2_event_queue_fh(&sess->fh, &ev);
+ }
++EXPORT_SYMBOL_GPL(amvdec_src_change_crop);
++
++void amvdec_src_change(struct amvdec_session *sess, u32 width,
++		       u32 height, u32 dpb_size, u32 bitdepth)
++{
++	struct v4l2_rect compose = {
++		.width = width,
++		.height = height,
++	};
++
++	amvdec_src_change_crop(sess, width, height, &compose, dpb_size,
++			       bitdepth);
++}
+ EXPORT_SYMBOL_GPL(amvdec_src_change);
+ 
+ void amvdec_abort(struct amvdec_session *sess)
+diff --git a/drivers/staging/media/meson/vdec/vdec_helpers.h b/drivers/staging/media/meson/vdec/vdec_helpers.h
+index f5bb7ab7..8c98206 100644
+--- a/drivers/staging/media/meson/vdec/vdec_helpers.h
++++ b/drivers/staging/media/meson/vdec/vdec_helpers.h
+@@ -28,9 +28,11 @@ u32 amvdec_read_parser(struct amvdec_core *core, u32 reg);
+ void amvdec_write_parser(struct amvdec_core *core, u32 reg, u32 val);
+ 
+ /* Helpers for the Amlogic compressed framebuffer format */
++#define MMU_COMPRESS_HEADER_SIZE 0x48000
+ u32 amvdec_amfbc_body_size(u32 width, u32 height, u32 is_10bit, u32 use_mmu);
+ u32 amvdec_amfbc_head_size(u32 width, u32 height);
+ u32 amvdec_amfbc_size(u32 width, u32 height, u32 is_10bit, u32 use_mmu);
++u32 amvdec_amfbc_scatter_size(u32 width, u32 height, u32 is_10bit);
+ 
+ /**
+  * amvdec_dst_buf_done_idx() - Signal that a buffer is done decoding
+@@ -73,14 +75,18 @@ void amvdec_set_par_from_dar(struct amvdec_session *sess,
+ 			     u32 dar_num, u32 dar_den);
+ 
+ /**
+- * amvdec_src_change() - Notify new resolution/DPB size to the core
++ * amvdec_src_change_crop() - Notify new resolution/crop/DPB size to the core
+  *
+  * @sess: current session
+- * @width: picture width detected by the hardware
+- * @height: picture height detected by the hardware
++ * @width: coded picture width detected by the hardware
++ * @height: coded picture height detected by the hardware
++ * @compose: visible picture crop rectangle
+  * @dpb_size: Decoded Picture Buffer size (= amount of buffers for decoding)
+  * @bitdepth: Bit depth (usually 10 or 8) of the coded content
+  */
++void amvdec_src_change_crop(struct amvdec_session *sess, u32 width,
++			    u32 height, const struct v4l2_rect *compose,
++			    u32 dpb_size, u32 bitdepth);
+ void amvdec_src_change(struct amvdec_session *sess, u32 width,
+ 		       u32 height, u32 dpb_size, u32 bitdepth);
+ 
+diff --git a/drivers/staging/media/meson/vdec/vdec_platform.c b/drivers/staging/media/meson/vdec/vdec_platform.c
+index b3c9d0c..a067c3a 100644
+--- a/drivers/staging/media/meson/vdec/vdec_platform.c
++++ b/drivers/staging/media/meson/vdec/vdec_platform.c
+@@ -248,7 +248,8 @@ static const struct amvdec_format vdec_formats_g12a[] = {
+ 		.vdec_ops = &vdec_hevc_ops,
+ 		.codec_ops = &codec_hevc_ops,
+ 		.firmware_path = "meson/vdec/g12a_hevc_mmu.bin",
+-		.pixfmts_cap = { V4L2_PIX_FMT_NV12M, 0 },
++		.pixfmts_cap = { V4L2_PIX_FMT_NV12M, V4L2_PIX_FMT_AM21C10,
++				 V4L2_PIX_FMT_AM21C, 0 },
+ 		.flags = V4L2_FMT_FLAG_COMPRESSED |
+ 			 V4L2_FMT_FLAG_DYN_RESOLUTION,
+ 	}, {
+@@ -260,7 +261,8 @@ static const struct amvdec_format vdec_formats_g12a[] = {
+ 		.vdec_ops = &vdec_hevc_ops,
+ 		.codec_ops = &codec_vp9_ops,
+ 		.firmware_path = "meson/vdec/g12a_vp9.bin",
+-		.pixfmts_cap = { V4L2_PIX_FMT_NV12M, 0 },
++		.pixfmts_cap = { V4L2_PIX_FMT_NV12M, V4L2_PIX_FMT_AM21C10,
++				 V4L2_PIX_FMT_AM21C, 0 },
+ 		.flags = V4L2_FMT_FLAG_COMPRESSED |
+ 			 V4L2_FMT_FLAG_DYN_RESOLUTION,
+ 	}, {
+diff --git a/include/uapi/linux/videodev2.h b/include/uapi/linux/videodev2.h
+index eda4492..7ff83c0 100644
+--- a/include/uapi/linux/videodev2.h
++++ b/include/uapi/linux/videodev2.h
+@@ -822,6 +822,8 @@ struct v4l2_pix_format {
+ #define V4L2_PIX_FMT_QC10C    v4l2_fourcc('Q', '1', '0', 'C') /* Qualcomm 10-bit compressed */
+ #define V4L2_PIX_FMT_AJPG     v4l2_fourcc('A', 'J', 'P', 'G') /* Aspeed JPEG */
+ #define V4L2_PIX_FMT_HEXTILE  v4l2_fourcc('H', 'X', 'T', 'L') /* Hextile compressed */
++#define V4L2_PIX_FMT_AM21C    v4l2_fourcc('A', 'M', '2', '1') /* Amlogic 8-bit FBC scatter */
++#define V4L2_PIX_FMT_AM21C10  v4l2_fourcc('A', 'M', '1', '0') /* Amlogic 10-bit FBC scatter */
+ 
+ /* 10bit raw packed, 32 bytes for every 25 pixels, last LSB 6 bits unused */
+ #define V4L2_PIX_FMT_IPU3_SBGGR10	v4l2_fourcc('i', 'p', '3', 'b') /* IPU3 packed 10-bit BGGR bayer */

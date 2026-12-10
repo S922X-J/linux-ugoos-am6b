@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Minimal zero-dependency Linux DRM atomic test utility for exercising
- * drm/meson's DOVI_OUTPUT_MODE and DOVI_RPU_METADATA CRTC properties on
- * Ugoos AM6B+ (Amlogic S922X-J / G12B).
+ * drm/meson's DOVI_OUTPUT_MODE, DOVI_RPU_METADATA, and HDR10PLUS_METADATA
+ * CRTC properties on Ugoos AM6B+ (Amlogic S922X-J / G12B).
  *
  * Build on target or ARM64 toolchain:
- *   cc -O2 -Wall -Wextra -Werror tools/dovi-drm-test.c -o dovi-drm-test
+ *   cc -std=c11 -O2 -Wall -Wextra -Werror tools/dovi-drm-test.c -o dovi-drm-test
  *
  * Examples:
  *   ./dovi-drm-test --list
  *   ./dovi-drm-test --mode tv-led --rpu sample.rpu --event
  *   ./dovi-drm-test --mode lldv-yuv422 --rpu sample.rpu
  *   ./dovi-drm-test --mode off
+ *   ./dovi-drm-test --hdr10plus sample --event
+ *   ./dovi-drm-test --hdr10plus off
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -31,13 +33,15 @@
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
 
-#define MAX_MODE_ENUMS 16
-#define MAX_RPU_BYTES  4096
+#define MAX_MODE_ENUMS       16
+#define MAX_RPU_BYTES        4096
+#define HDR10PLUS_BLOB_BYTES 27
 
 struct dovi_crtc_info {
 	uint32_t crtc_id;
 	uint32_t mode_prop;
 	uint32_t rpu_prop;
+	uint32_t hdr10plus_prop;
 	struct drm_mode_property_enum mode_enums[MAX_MODE_ENUMS];
 	uint32_t mode_enum_count;
 };
@@ -71,7 +75,7 @@ static int find_crtc_and_dovi_props(int fd, struct dovi_crtc_info *info,
 		struct drm_mode_obj_get_properties props;
 		uint32_t prop_ids[64];
 		uint64_t prop_vals[64];
-		uint32_t mode_prop = 0, rpu_prop = 0;
+		uint32_t mode_prop = 0, rpu_prop = 0, hdr10plus_prop = 0;
 		struct drm_mode_property_enum saved_enums[MAX_MODE_ENUMS];
 		uint32_t saved_enum_count = 0;
 
@@ -117,13 +121,21 @@ static int find_crtc_and_dovi_props(int fd, struct dovi_crtc_info *info,
 					       crtcs[i], gp.name, gp.prop_id,
 					       (uint64_t)prop_vals[p]);
 				}
+			} else if (strcmp(gp.name, "HDR10PLUS_METADATA") == 0) {
+				hdr10plus_prop = gp.prop_id;
+				if (print_info) {
+					printf("CRTC %u: %s (id=%u, blob=%" PRIu64 ")\n",
+					       crtcs[i], gp.name, gp.prop_id,
+					       (uint64_t)prop_vals[p]);
+				}
 			}
 		}
 
-		if (mode_prop && rpu_prop) {
+		if ((mode_prop && rpu_prop) || hdr10plus_prop) {
 			info->crtc_id = crtcs[i];
 			info->mode_prop = mode_prop;
 			info->rpu_prop = rpu_prop;
+			info->hdr10plus_prop = hdr10plus_prop;
 			info->mode_enum_count = saved_enum_count;
 			memcpy(info->mode_enums, saved_enums,
 			       saved_enum_count * sizeof(saved_enums[0]));
@@ -131,7 +143,7 @@ static int find_crtc_and_dovi_props(int fd, struct dovi_crtc_info *info,
 		}
 	}
 
-	fprintf(stderr, "No CRTC exposing DOVI_OUTPUT_MODE + DOVI_RPU_METADATA found.\n");
+	fprintf(stderr, "No CRTC exposing DOVI_* or HDR10PLUS_METADATA found.\n");
 	return -1;
 }
 
@@ -199,6 +211,7 @@ int main(int argc, char **argv)
 	const char *dev_path = "/dev/dri/card0";
 	const char *mode_name = NULL;
 	const char *rpu_path = NULL;
+	const char *hdr10plus_arg = NULL;
 	bool list_only = false;
 	bool test_only = false;
 	bool want_event = false;
@@ -210,6 +223,8 @@ int main(int argc, char **argv)
 			mode_name = argv[++i];
 		} else if (strcmp(argv[i], "--rpu") == 0 && i + 1 < argc) {
 			rpu_path = argv[++i];
+		} else if (strcmp(argv[i], "--hdr10plus") == 0 && i + 1 < argc) {
+			hdr10plus_arg = argv[++i];
 		} else if (strcmp(argv[i], "--list") == 0) {
 			list_only = true;
 		} else if (strcmp(argv[i], "--test-only") == 0) {
@@ -219,8 +234,9 @@ int main(int argc, char **argv)
 		} else {
 			fprintf(stderr,
 				"Usage: %s [--device /dev/dri/card0] --list | "
-				"--mode off|tv-led|lldv-yuv422|lldv-rgb444|hdr10 "
-				"[--rpu file.bin] [--test-only] [--event]\n",
+				"[--mode off|tv-led|lldv-yuv422|lldv-rgb444|hdr10] "
+				"[--rpu file.bin] [--hdr10plus sample|off|file.bin] "
+				"[--test-only] [--event]\n",
 				argv[0]);
 			return 2;
 		}
@@ -239,25 +255,34 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	bool do_list = list_only || (!mode_name && !hdr10plus_arg);
 	struct dovi_crtc_info info;
-	if (find_crtc_and_dovi_props(fd, &info, list_only || !mode_name) < 0) {
+	if (find_crtc_and_dovi_props(fd, &info, do_list) < 0) {
 		close(fd);
 		return 1;
 	}
 
-	if (list_only || !mode_name) {
+	if (do_list) {
 		close(fd);
 		return 0;
 	}
 
 	uint64_t mode_val = 0;
-	if (resolve_mode_name(&info, mode_name, &mode_val) < 0) {
-		fprintf(stderr, "Unknown mode '%s' (available:", mode_name);
-		for (uint32_t e = 0; e < info.mode_enum_count; e++)
-			fprintf(stderr, " %s", info.mode_enums[e].name);
-		fprintf(stderr, ")\n");
-		close(fd);
-		return 2;
+	if (mode_name) {
+		if (!info.mode_prop || !info.rpu_prop) {
+			fprintf(stderr, "CRTC %u does not expose DOVI_* properties\n",
+				info.crtc_id);
+			close(fd);
+			return 1;
+		}
+		if (resolve_mode_name(&info, mode_name, &mode_val) < 0) {
+			fprintf(stderr, "Unknown mode '%s' (available:", mode_name);
+			for (uint32_t e = 0; e < info.mode_enum_count; e++)
+				fprintf(stderr, " %s", info.mode_enums[e].name);
+			fprintf(stderr, ")\n");
+			close(fd);
+			return 2;
+		}
 	}
 
 	uint32_t blob_id = 0;
@@ -303,14 +328,92 @@ int main(int argc, char **argv)
 		blob_id = cb.blob_id;
 	}
 
-	uint32_t objs[1] = { info.crtc_id };
-	uint32_t count_props[1] = { 2 };
-	uint32_t props[2] = { info.mode_prop, info.rpu_prop };
-	uint64_t vals[2] = { mode_val, blob_id };
+	uint32_t hdr10plus_blob_id = 0;
+	if (hdr10plus_arg) {
+		if (!info.hdr10plus_prop) {
+			fprintf(stderr, "CRTC %u does not expose HDR10PLUS_METADATA\n",
+				info.crtc_id);
+			if (blob_id) {
+				struct drm_mode_destroy_blob db = { .blob_id = blob_id };
+				xioctl(fd, DRM_IOCTL_MODE_DESTROYPROPBLOB, &db);
+			}
+			close(fd);
+			return 1;
+		}
+		if (strcmp(hdr10plus_arg, "off") != 0) {
+			/* Valid 27-byte ST 2094-40 App Ver 1 VSIF payload (PB1..PB27) */
+			uint8_t hp[HDR10PLUS_BLOB_BYTES] = {
+				0x8b, 0x84, 0x90, /* IEEE OUI 0x90848b (HDR10+) */
+				0x58,             /* app_ver=1, target_max_lum=12 (384 nits) */
+				0x14,             /* average_maxrgb = 320 nits */
+				0x04, 0x08, 0x10, 0x18, 0x24, 0x32, 0x44, 0x58, 0x70,
+				0x52, 0x40, 0x80, /* 5 Bezier anchors, knee_x/knee_y */
+				0x20, 0x40, 0x60, 0x80, 0xa0, 0x00, 0x00, 0x00, 0x00,
+				0x00              /* flags */
+			};
+			if (strcmp(hdr10plus_arg, "sample") != 0) {
+				FILE *fp = fopen(hdr10plus_arg, "rb");
+				if (!fp) {
+					perror(hdr10plus_arg);
+					if (blob_id) {
+						struct drm_mode_destroy_blob db = { .blob_id = blob_id };
+						xioctl(fd, DRM_IOCTL_MODE_DESTROYPROPBLOB, &db);
+					}
+					close(fd);
+					return 1;
+				}
+				size_t n = fread(hp, 1, sizeof(hp), fp);
+				bool err = ferror(fp) != 0 || n != sizeof(hp) || fgetc(fp) != EOF;
+				fclose(fp);
+				if (err) {
+					fprintf(stderr, "HDR10+ file %s must be exactly %u bytes\n",
+						hdr10plus_arg, HDR10PLUS_BLOB_BYTES);
+					if (blob_id) {
+						struct drm_mode_destroy_blob db = { .blob_id = blob_id };
+						xioctl(fd, DRM_IOCTL_MODE_DESTROYPROPBLOB, &db);
+					}
+					close(fd);
+					return 1;
+				}
+			}
 
+			struct drm_mode_create_blob cb;
+			memset(&cb, 0, sizeof(cb));
+			cb.data = (uintptr_t)hp;
+			cb.length = sizeof(hp);
+			if (xioctl(fd, DRM_IOCTL_MODE_CREATEPROPBLOB, &cb) < 0) {
+				perror("DRM_IOCTL_MODE_CREATEPROPBLOB(hdr10plus)");
+				if (blob_id) {
+					struct drm_mode_destroy_blob db = { .blob_id = blob_id };
+					xioctl(fd, DRM_IOCTL_MODE_DESTROYPROPBLOB, &db);
+				}
+				close(fd);
+				return 1;
+			}
+			hdr10plus_blob_id = cb.blob_id;
+		}
+	}
+
+	uint32_t objs[1] = { info.crtc_id };
+	uint32_t props[3];
+	uint64_t vals[3];
+	uint32_t nprops = 0;
+
+	if (mode_name) {
+		props[nprops] = info.mode_prop;
+		vals[nprops++] = mode_val;
+		props[nprops] = info.rpu_prop;
+		vals[nprops++] = blob_id;
+	}
+	if (hdr10plus_arg) {
+		props[nprops] = info.hdr10plus_prop;
+		vals[nprops++] = hdr10plus_blob_id;
+	}
+
+	uint32_t count_props[1] = { nprops };
 	struct drm_mode_atomic atomic;
 	memset(&atomic, 0, sizeof(atomic));
-	atomic.flags = DRM_MODE_ATOMIC_ALLOW_MODESET |
+	atomic.flags = (mode_name ? DRM_MODE_ATOMIC_ALLOW_MODESET : 0) |
 		       (test_only ? DRM_MODE_ATOMIC_TEST_ONLY : 0) |
 		       ((want_event && !test_only) ? DRM_MODE_PAGE_FLIP_EVENT : 0);
 	atomic.count_objs = 1;
@@ -323,8 +426,14 @@ int main(int argc, char **argv)
 	if (rc < 0) {
 		perror("DRM_IOCTL_MODE_ATOMIC");
 	} else {
-		printf("OK: CRTC %u DOVI_OUTPUT_MODE=%s (%" PRIu64 ") blob=%u%s%s\n",
-		       info.crtc_id, mode_name, mode_val, blob_id,
+		printf("OK: CRTC %u", info.crtc_id);
+		if (mode_name)
+			printf(" DOVI_OUTPUT_MODE=%s (%" PRIu64 ") rpu_blob=%u",
+			       mode_name, mode_val, blob_id);
+		if (hdr10plus_arg)
+			printf(" HDR10PLUS_METADATA=%s (blob=%u)",
+			       hdr10plus_arg, hdr10plus_blob_id);
+		printf("%s%s\n",
 		       test_only ? " [TEST_ONLY]" : "",
 		       (want_event && !test_only) ? " [EVENT]" : "");
 		if (want_event && !test_only && wait_for_flip_event(fd) < 0)
@@ -333,6 +442,10 @@ int main(int argc, char **argv)
 
 	if (blob_id) {
 		struct drm_mode_destroy_blob db = { .blob_id = blob_id };
+		xioctl(fd, DRM_IOCTL_MODE_DESTROYPROPBLOB, &db);
+	}
+	if (hdr10plus_blob_id) {
+		struct drm_mode_destroy_blob db = { .blob_id = hdr10plus_blob_id };
 		xioctl(fd, DRM_IOCTL_MODE_DESTROYPROPBLOB, &db);
 	}
 

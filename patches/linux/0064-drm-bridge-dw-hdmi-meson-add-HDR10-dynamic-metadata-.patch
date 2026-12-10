@@ -1,0 +1,517 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Thu, 10 Dec 2026 14:58:35 -0500
+Subject: [PATCH] drm/bridge: dw-hdmi, meson: add HDR10+ dynamic metadata VSIF
+ support
+
+Add SMPTE ST 2094-40 Application Version 1 HDR10+ dynamic metadata
+support (CTA-861 VSIF, IEEE OUI 0x90848b) across dw-hdmi and drm/meson
+independently of CONFIG_DRM_MESON_DOVI:
+
+- In dw-hdmi, restore AVI and HDR DRM InfoFrames on direct Dolby Vision
+  to non-Dolby VSI transitions without an intervening clear, and configure
+  HDMI_FC_DATAUTO1=0, HDMI_FC_DATAUTO2=0x10, and HDMI_FC_PACKET_TX_EN[4]
+  when custom VSI is active so dynamic metadata transmits every frame.
+- In meson_encoder_hdmi, parse the CTA-861 Extended Tag 0x01 VSVDB for
+  IEEE OUI 0x90848b on HPD and clear cached HDR10+ capabilities on
+  disconnect.
+- In meson_crtc, attach the atomic HDR10PLUS_METADATA blob property,
+  validate exact 27-byte App Version 1 payloads and mutual exclusion with
+  DOVI_OUTPUT_MODE in atomic_check without forcing a modeset, pack and
+  emit the 31-byte VSIF on atomic_flush, and clear it on CRTC disable.
+
+Signed-off-by: Steve Hay <github@stevenhay.com>
+---
+ drivers/gpu/drm/bridge/synopsys/dw-hdmi.c  |  30 +++--
+ drivers/gpu/drm/bridge/synopsys/dw-hdmi.h  |   2 +
+ drivers/gpu/drm/meson/meson_crtc.c         | 138 ++++++++++++++++++++-
+ drivers/gpu/drm/meson/meson_drv.h          |   1 +
+ drivers/gpu/drm/meson/meson_encoder_hdmi.c |  80 ++++++++++--
+ 5 files changed, 234 insertions(+), 17 deletions(-)
+
+diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
+index 5cde996bf5b4..b7088c12a31b 100644
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
+@@ -1991,11 +1991,19 @@ static void hdmi_write_vsi_infoframe(struct dw_hdmi *hdmi,
+ 	for (; i < 24; i++)
+ 		hdmi_writeb(hdmi, 0, HDMI_FC_VSDPAYLOAD0 + i);
+ 
+-	/* Packet frame interpolation */
+-	hdmi_writeb(hdmi, 1, HDMI_FC_DATAUTO1);
++	if (hdmi->custom_vsi_active) {
++		/* Transmit dynamic vendor metadata on every frame */
++		hdmi_writeb(hdmi, 0, HDMI_FC_DATAUTO1);
++		hdmi_writeb(hdmi, 0x10, HDMI_FC_DATAUTO2);
++		hdmi_modb(hdmi, HDMI_FC_PACKET_TX_EN_VSD_ENABLE,
++			  HDMI_FC_PACKET_TX_EN_VSD_MASK, HDMI_FC_PACKET_TX_EN);
++	} else {
++		/* Packet frame interpolation */
++		hdmi_writeb(hdmi, 1, HDMI_FC_DATAUTO1);
+ 
+-	/* Auto packets per frame and line spacing */
+-	hdmi_writeb(hdmi, 0x11, HDMI_FC_DATAUTO2);
++		/* Auto packets per frame and line spacing */
++		hdmi_writeb(hdmi, 0x11, HDMI_FC_DATAUTO2);
++	}
+ 
+ 	/* Configures the Frame Composer On RDRB mode */
+ 	hdmi_mask_writeb(hdmi, 1, HDMI_FC_DATAUTO0, HDMI_FC_DATAUTO0_VSD_OFFSET,
+@@ -3187,6 +3195,7 @@ int dw_hdmi_bridge_write_vsi_infoframe(struct drm_bridge *bridge,
+ 				       const u8 *buffer, size_t len)
+ {
+ 	struct dw_hdmi *hdmi;
++	bool was_dolby;
+ 
+ 	if (!bridge || bridge->funcs != &dw_hdmi_bridge_funcs)
+ 		return -ENODEV;
+@@ -3195,6 +3204,8 @@ int dw_hdmi_bridge_write_vsi_infoframe(struct drm_bridge *bridge,
+ 
+ 	hdmi = bridge->driver_private;
+ 	mutex_lock(&hdmi->mutex);
++	was_dolby = hdmi->custom_vsi_active &&
++		dw_hdmi_is_dolby_vsi(hdmi->custom_vsi, hdmi->custom_vsi_len);
+ 	memcpy(hdmi->custom_vsi, buffer, len);
+ 	hdmi->custom_vsi_len = len;
+ 	hdmi->custom_vsi_active = true;
+@@ -3212,9 +3223,14 @@ int dw_hdmi_bridge_write_vsi_infoframe(struct drm_bridge *bridge,
+ 		if (is_dolby)
+ 			hdmi_clear_drm_infoframe(hdmi);
+ 		hdmi_write_vsi_infoframe(hdmi, buffer, len);
+-		if (is_dolby && hdmi->curr_conn)
+-			hdmi_config_AVI(hdmi, hdmi->curr_conn,
+-					&hdmi->previous_mode);
++		if (hdmi->curr_conn) {
++			if (is_dolby || was_dolby)
++				hdmi_config_AVI(hdmi, hdmi->curr_conn,
++						&hdmi->previous_mode);
++			if (was_dolby && !is_dolby)
++				hdmi_config_drm_infoframe(hdmi,
++							  hdmi->curr_conn);
++		}
+ 	}
+ 	mutex_unlock(&hdmi->mutex);
+ 
+diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h
+index 33e326a2a009..b1ba442860bc 100644
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h
+@@ -792,6 +792,8 @@ enum {
+ 	HDMI_FC_PACKET_TX_EN_DRM_MASK = 0x80,
+ 	HDMI_FC_PACKET_TX_EN_DRM_ENABLE = 0x80,
+ 	HDMI_FC_PACKET_TX_EN_DRM_DISABLE = 0x00,
++	HDMI_FC_PACKET_TX_EN_VSD_MASK = 0x10,
++	HDMI_FC_PACKET_TX_EN_VSD_ENABLE = 0x10,
+ 
+ /* FC_AVICONF0-FC_AVICONF3 field values */
+ 	HDMI_FC_AVICONF0_PIX_FMT_MASK = 0x03,
+diff --git a/drivers/gpu/drm/meson/meson_crtc.c b/drivers/gpu/drm/meson/meson_crtc.c
+index 9a6958b6e569..25eda21439bf 100644
+--- a/drivers/gpu/drm/meson/meson_crtc.c
++++ b/drivers/gpu/drm/meson/meson_crtc.c
+@@ -10,6 +10,7 @@
+  */
+ 
+ #include <linux/bitfield.h>
++#include <linux/hdmi.h>
+ #include <linux/soc/amlogic/meson-canvas.h>
+ 
+ #include <drm/drm_atomic.h>
+@@ -30,7 +31,9 @@
+ #include "meson_vpp.h"
+ #include "meson_osd_afbcd.h"
+ 
+-#define MESON_G12A_VIU_OFFSET	0x5ec0
++#define MESON_G12A_VIU_OFFSET		0x5ec0
++#define MESON_HDR10PLUS_PAYLOAD_LEN	27
++#define MESON_HDR10PLUS_VSIF_LEN	31
+ 
+ /* CRTC definition */
+ 
+@@ -38,6 +41,7 @@ struct meson_crtc_state {
+ 	struct drm_crtc_state base;
+ 	enum meson_dovi_output_mode dovi_mode;
+ 	struct drm_property_blob *dovi_rpu;
++	struct drm_property_blob *hdr10plus_meta;
+ };
+ 
+ #define to_meson_crtc_state(x) container_of(x, struct meson_crtc_state, base)
+@@ -57,6 +61,7 @@ struct meson_crtc {
+ 	struct meson_drm *priv;
+ 	struct drm_property *dovi_mode_prop;
+ 	struct drm_property *dovi_rpu_prop;
++	struct drm_property *hdr10plus_meta_prop;
+ 	void (*enable_osd1)(struct meson_drm *priv);
+ 	void (*enable_vd1)(struct meson_drm *priv);
+ 	void (*enable_osd1_afbc)(struct meson_drm *priv);
+@@ -107,6 +112,7 @@ static void meson_crtc_reset(struct drm_crtc *crtc)
+ 	if (crtc->state) {
+ 		state = to_meson_crtc_state(crtc->state);
+ 		drm_property_blob_put(state->dovi_rpu);
++		drm_property_blob_put(state->hdr10plus_meta);
+ 		__drm_atomic_helper_crtc_destroy_state(crtc->state);
+ 		kfree(state);
+ 		crtc->state = NULL;
+@@ -134,6 +140,8 @@ static struct drm_crtc_state *meson_crtc_duplicate_state(struct drm_crtc *crtc)
+ 	__drm_atomic_helper_crtc_duplicate_state(crtc, &copy->base);
+ 	copy->dovi_mode = old->dovi_mode;
+ 	copy->dovi_rpu = old->dovi_rpu ? drm_property_blob_get(old->dovi_rpu) : NULL;
++	copy->hdr10plus_meta = old->hdr10plus_meta ?
++			       drm_property_blob_get(old->hdr10plus_meta) : NULL;
+ 	return &copy->base;
+ }
+ 
+@@ -143,6 +151,7 @@ static void meson_crtc_destroy_state(struct drm_crtc *crtc,
+ 	struct meson_crtc_state *state = to_meson_crtc_state(s);
+ 
+ 	drm_property_blob_put(state->dovi_rpu);
++	drm_property_blob_put(state->hdr10plus_meta);
+ 	__drm_atomic_helper_crtc_destroy_state(s);
+ 	kfree(state);
+ }
+@@ -166,6 +175,13 @@ static int meson_crtc_atomic_set_property(struct drm_crtc *crtc,
+ 							 val,
+ 							 MESON_DOVI_WORK_BUF_SIZE,
+ 							 -1, 1, &replaced);
++	if (property == meson_crtc->hdr10plus_meta_prop)
++		return drm_property_replace_blob_from_id(crtc->dev,
++							 &state->hdr10plus_meta,
++							 val,
++							 MESON_HDR10PLUS_PAYLOAD_LEN,
++							 MESON_HDR10PLUS_PAYLOAD_LEN,
++							 1, &replaced);
+ 	return -EINVAL;
+ }
+ 
+@@ -185,6 +201,10 @@ static int meson_crtc_atomic_get_property(struct drm_crtc *crtc,
+ 		*val = state->dovi_rpu ? state->dovi_rpu->base.id : 0;
+ 		return 0;
+ 	}
++	if (property == meson_crtc->hdr10plus_meta_prop) {
++		*val = state->hdr10plus_meta ? state->hdr10plus_meta->base.id : 0;
++		return 0;
++	}
+ 	return -EINVAL;
+ }
+ 
+@@ -310,6 +330,11 @@ static void meson_g12a_crtc_atomic_disable(struct drm_crtc *crtc,
+ 		}
+ 	}
+ 
++	if (priv->hdr10plus_vsi_sent) {
++		meson_encoder_hdmi_update_vsi(priv, NULL, 0);
++		priv->hdr10plus_vsi_sent = false;
++	}
++
+ 	if (crtc->state->event && !crtc->state->active) {
+ 		spin_lock_irq(&crtc->dev->event_lock);
+ 		drm_crtc_send_vblank_event(crtc, crtc->state->event);
+@@ -344,6 +369,11 @@ static void meson_crtc_atomic_disable(struct drm_crtc *crtc,
+ 			    VPP_VD1_PREBLEND | VPP_POSTBLEND_ENABLE, 0,
+ 			    priv->io_base + _REG(VPP_MISC));
+ 
++	if (priv->hdr10plus_vsi_sent) {
++		meson_encoder_hdmi_update_vsi(priv, NULL, 0);
++		priv->hdr10plus_vsi_sent = false;
++	}
++
+ 	if (crtc->state->event && !crtc->state->active) {
+ 		spin_lock_irq(&crtc->dev->event_lock);
+ 		drm_crtc_send_vblank_event(crtc, crtc->state->event);
+@@ -369,6 +399,23 @@ static void meson_crtc_atomic_begin(struct drm_crtc *crtc,
+ 	}
+ }
+ 
++static void meson_crtc_pack_hdr10plus_vsif(const u8 *payload,
++					   u8 vsif[MESON_HDR10PLUS_VSIF_LEN])
++{
++	u8 sum = 0;
++	size_t i;
++
++	vsif[0] = HDMI_INFOFRAME_TYPE_VENDOR;
++	vsif[1] = 0x01;
++	vsif[2] = MESON_HDR10PLUS_PAYLOAD_LEN;
++	vsif[3] = 0;
++	memcpy(&vsif[4], payload, MESON_HDR10PLUS_PAYLOAD_LEN);
++
++	for (i = 0; i < MESON_HDR10PLUS_VSIF_LEN; i++)
++		sum += vsif[i];
++	vsif[3] = (u8)(-sum);
++}
++
+ static void meson_crtc_atomic_flush(struct drm_crtc *crtc,
+ 				    struct drm_atomic_commit *state)
+ {
+@@ -405,8 +452,10 @@ static void meson_crtc_atomic_flush(struct drm_crtc *crtc,
+ 			if (vsif_len > 0) {
+ 				meson_encoder_hdmi_update_vsi(priv, vsif, vsif_len);
+ 				priv->dovi->vsi_sent = true;
++				priv->hdr10plus_vsi_sent = false;
+ 			} else if (priv->dovi->vsi_sent) {
+-				meson_encoder_hdmi_update_vsi(priv, NULL, 0);
++				if (!mstate->hdr10plus_meta)
++					meson_encoder_hdmi_update_vsi(priv, NULL, 0);
+ 				priv->dovi->vsi_sent = false;
+ 			}
+ 
+@@ -424,9 +473,79 @@ static void meson_crtc_atomic_flush(struct drm_crtc *crtc,
+ 		}
+ 	}
+ 
++	if (crtc->state) {
++		struct drm_crtc_state *old_crtc_state =
++			drm_atomic_get_old_crtc_state(state, crtc);
++		const struct drm_property_blob *old_blob = old_crtc_state ?
++			to_meson_crtc_state(old_crtc_state)->hdr10plus_meta :
++			NULL;
++		const struct drm_property_blob *new_blob =
++			to_meson_crtc_state(crtc->state)->hdr10plus_meta;
++
++		if (new_blob &&
++		    meson_crtc_get_dovi_mode(crtc->state) == MESON_DOVI_MODE_OFF) {
++			if (!priv->hdr10plus_vsi_sent || old_blob != new_blob) {
++				u8 vsif[MESON_HDR10PLUS_VSIF_LEN];
++
++				meson_crtc_pack_hdr10plus_vsif(new_blob->data,
++							       vsif);
++				meson_encoder_hdmi_update_vsi(priv, vsif,
++							      sizeof(vsif));
++				priv->hdr10plus_vsi_sent = true;
++			}
++		} else if (priv->hdr10plus_vsi_sent) {
++			meson_encoder_hdmi_update_vsi(priv, NULL, 0);
++			priv->hdr10plus_vsi_sent = false;
++		}
++	}
++
+ 	meson_encoder_hdmi_update_hdr(priv, state);
+ }
+ 
++static int meson_crtc_validate_hdr10plus(const struct drm_crtc_state *crtc_state)
++{
++	const struct meson_crtc_state *mstate;
++	const u8 *data;
++
++	if (!crtc_state)
++		return 0;
++
++	mstate = to_meson_crtc_state(crtc_state);
++	if (!mstate->hdr10plus_meta)
++		return 0;
++
++	if (IS_ENABLED(CONFIG_DRM_MESON_DOVI) &&
++	    mstate->dovi_mode != MESON_DOVI_MODE_OFF)
++		return -EINVAL;
++
++	if (mstate->hdr10plus_meta->length != MESON_HDR10PLUS_PAYLOAD_LEN)
++		return -EINVAL;
++
++	data = mstate->hdr10plus_meta->data;
++	/* IEEE OUI 0x90848b (HDR10+ Technologies LLC), LSB first */
++	if (data[0] != 0x8b || data[1] != 0x84 || data[2] != 0x90)
++		return -EINVAL;
++
++	/* SMPTE ST 2094-40 Application Version 1 */
++	if ((data[3] >> 6) != 1)
++		return -EINVAL;
++
++	/* num_bezier_curve_anchors (bits [7:4] of payload byte 14) <= 9 */
++	if ((data[14] >> 4) > 9)
++		return -EINVAL;
++
++	return 0;
++}
++
++static int meson_crtc_atomic_check(struct drm_crtc *crtc,
++				   struct drm_atomic_commit *state)
++{
++	struct drm_crtc_state *new_crtc_state =
++		drm_atomic_get_new_crtc_state(state, crtc);
++
++	return meson_crtc_validate_hdr10plus(new_crtc_state);
++}
++
+ static int meson_g12a_crtc_atomic_check(struct drm_crtc *crtc,
+ 					struct drm_atomic_commit *state)
+ {
+@@ -435,6 +554,11 @@ static int meson_g12a_crtc_atomic_check(struct drm_crtc *crtc,
+ 		drm_atomic_get_old_crtc_state(state, crtc);
+ 	struct drm_crtc_state *new_crtc_state =
+ 		drm_atomic_get_new_crtc_state(state, crtc);
++	int ret;
++
++	ret = meson_crtc_validate_hdr10plus(new_crtc_state);
++	if (ret)
++		return ret;
+ 
+ 	if (IS_ENABLED(CONFIG_DRM_MESON_DOVI) && meson_crtc->priv->dovi &&
+ 	    new_crtc_state) {
+@@ -442,7 +566,6 @@ static int meson_g12a_crtc_atomic_check(struct drm_crtc *crtc,
+ 			to_meson_crtc_state(new_crtc_state);
+ 		const u8 *rpu = mstate->dovi_rpu ? mstate->dovi_rpu->data : NULL;
+ 		size_t rpu_len = mstate->dovi_rpu ? mstate->dovi_rpu->length : 0;
+-		int ret;
+ 
+ 		ret = meson_dovi_validate_state(meson_crtc->priv,
+ 						mstate->dovi_mode,
+@@ -477,6 +600,7 @@ static int meson_g12a_crtc_atomic_check(struct drm_crtc *crtc,
+ }
+ 
+ static const struct drm_crtc_helper_funcs meson_crtc_helper_funcs = {
++	.atomic_check	= meson_crtc_atomic_check,
+ 	.atomic_begin	= meson_crtc_atomic_begin,
+ 	.atomic_flush	= meson_crtc_atomic_flush,
+ 	.atomic_enable	= meson_crtc_atomic_enable,
+@@ -1163,6 +1287,14 @@ int meson_crtc_create(struct meson_drm *priv)
+ 		drm_crtc_helper_add(crtc, &meson_crtc_helper_funcs);
+ 	}
+ 
++	meson_crtc->hdr10plus_meta_prop =
++		drm_property_create(priv->drm,
++				    DRM_MODE_PROP_BLOB | DRM_MODE_PROP_ATOMIC,
++				    "HDR10PLUS_METADATA", 0);
++	if (meson_crtc->hdr10plus_meta_prop)
++		drm_object_attach_property(&crtc->base,
++					   meson_crtc->hdr10plus_meta_prop, 0);
++
+ 	priv->crtc = crtc;
+ 
+ 	return 0;
+diff --git a/drivers/gpu/drm/meson/meson_drv.h b/drivers/gpu/drm/meson/meson_drv.h
+index 95b5d64ead77..083fa33851b1 100644
+--- a/drivers/gpu/drm/meson/meson_drv.h
++++ b/drivers/gpu/drm/meson/meson_drv.h
+@@ -222,6 +222,7 @@ struct meson_drm {
+ 	} afbcd;
+ 
+ 	struct meson_dovi_ctx *dovi;
++	bool hdr10plus_vsi_sent;
+ };
+ 
+ static inline int meson_vpu_is_compatible(struct meson_drm *priv,
+diff --git a/drivers/gpu/drm/meson/meson_encoder_hdmi.c b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
+index e43c3ac79bbf..297bf1b82f58 100644
+--- a/drivers/gpu/drm/meson/meson_encoder_hdmi.c
++++ b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
+@@ -56,6 +56,8 @@ struct meson_encoder_hdmi {
+ 	struct meson_drm *priv;
+ 	unsigned long output_bus_fmt;
+ 	struct cec_notifier *cec_notifier;
++	bool hdr10plus_supported;
++	u8 hdr10plus_app_version;
+ };
+ 
+ #define bridge_to_meson_encoder_hdmi(x) \
+@@ -525,23 +527,77 @@ static int meson_encoder_hdmi_atomic_check(struct drm_bridge *bridge,
+ 	return 0;
+ }
+ 
++static void
++meson_encoder_hdmi_parse_hdr10plus_edid(struct meson_encoder_hdmi *encoder_hdmi,
++					const u8 *edid, size_t edid_len)
++{
++	size_t blk;
++
++	encoder_hdmi->hdr10plus_supported = false;
++	encoder_hdmi->hdr10plus_app_version = 0;
++
++	if (!edid || edid_len < 256)
++		return;
++
++	for (blk = 128; blk + 128 <= edid_len; blk += 128) {
++		const u8 *ext = edid + blk;
++		u8 dtd_off;
++		size_t pos = 4;
++
++		if (ext[0] != 0x02) /* CTA-861 extension */
++			continue;
++		dtd_off = ext[2];
++		if (dtd_off < 4 || dtd_off > 127)
++			continue;
++
++		while (pos < dtd_off) {
++			u8 hdr = ext[pos];
++			u8 tag = (hdr >> 5) & 0x07u;
++			u8 dlen = hdr & 0x1fu;
++			size_t total = (size_t)dlen + 1;
++
++			if (pos + total > dtd_off)
++				break;
++
++			/*
++			 * CTA-861 Extended Tag 0x01 (VSVDB) with HDR10+ IEEE
++			 * OUI 0x90848b (LSB first: 0x8b, 0x84, 0x90).
++			 */
++			if (tag == 7 && dlen >= 5 &&
++			    ext[pos + 1] == 0x01 &&
++			    ext[pos + 2] == 0x8b &&
++			    ext[pos + 3] == 0x84 &&
++			    ext[pos + 4] == 0x90) {
++				encoder_hdmi->hdr10plus_supported = true;
++				encoder_hdmi->hdr10plus_app_version =
++					ext[pos + 5] & 0x03;
++				dev_dbg(encoder_hdmi->priv->dev,
++					"HDMI sink supports HDR10+ app_ver=%u\n",
++					encoder_hdmi->hdr10plus_app_version);
++				return;
++			}
++			pos += total;
++		}
++	}
++}
++
+ static void meson_encoder_hdmi_hpd_notify(struct drm_bridge *bridge,
+ 					  struct drm_connector *connector,
+ 					  enum drm_connector_status status)
+ {
+ 	struct meson_encoder_hdmi *encoder_hdmi = bridge_to_meson_encoder_hdmi(bridge);
+ 
+-	if (!encoder_hdmi->cec_notifier && !encoder_hdmi->priv->dovi)
+-		return;
+-
+ 	if (status == connector_status_connected) {
+ 		const struct drm_edid *drm_edid;
+ 		const struct edid *edid;
+ 
+ 		drm_edid = drm_bridge_edid_read(encoder_hdmi->bridge.next_bridge,
+ 						encoder_hdmi->connector);
+-		if (!drm_edid)
++		if (!drm_edid) {
++			encoder_hdmi->hdr10plus_supported = false;
++			encoder_hdmi->hdr10plus_app_version = 0;
+ 			return;
++		}
+ 
+ 		/*
+ 		 * FIXME: The CEC physical address should be set using
+@@ -551,10 +607,18 @@ static void meson_encoder_hdmi_hpd_notify(struct drm_bridge *bridge,
+ 		 * drm_edid_connector_update().
+ 		 */
+ 		edid = drm_edid_raw(drm_edid);
+-		if (edid && drm_edid_valid(drm_edid))
++		if (edid && drm_edid_valid(drm_edid)) {
++			size_t edid_len = (size_t)(1 + edid->extensions) * 128;
++
+ 			meson_dovi_update_edid(encoder_hdmi->priv,
+-					       (const u8 *)edid,
+-					       (size_t)(1 + edid->extensions) * 128);
++					       (const u8 *)edid, edid_len);
++			meson_encoder_hdmi_parse_hdr10plus_edid(encoder_hdmi,
++								(const u8 *)edid,
++								edid_len);
++		} else {
++			encoder_hdmi->hdr10plus_supported = false;
++			encoder_hdmi->hdr10plus_app_version = 0;
++		}
+ 
+ 		if (encoder_hdmi->cec_notifier)
+ 			cec_notifier_set_phys_addr_from_edid(encoder_hdmi->cec_notifier,
+@@ -562,6 +626,8 @@ static void meson_encoder_hdmi_hpd_notify(struct drm_bridge *bridge,
+ 
+ 		drm_edid_free(drm_edid);
+ 	} else {
++		encoder_hdmi->hdr10plus_supported = false;
++		encoder_hdmi->hdr10plus_app_version = 0;
+ 		meson_dovi_update_edid(encoder_hdmi->priv, NULL, 0);
+ 		if (encoder_hdmi->cec_notifier)
+ 			cec_notifier_phys_addr_invalidate(encoder_hdmi->cec_notifier);

@@ -988,13 +988,13 @@
     <div class="hero" id="overview">
       <h1>Mainline Linux Status, Feature Parity &amp; Blob Verification Matrix</h1>
       <p class="hero-sub">
-        Factual engineering snapshot comparing vendor CoreELEC (21.x Amlogic-ng <code>4.9.269</code> / 22.0-Piers Amlogic-no <code>5.15.196</code>) against the mainline Linux <code>v7.2.11</code> port (61-patch series <code>0001</code>–<code>0061</code>) and clean-room Dolby Vision engine (<code>dovi-ko-reverse-eng</code>) for the <strong>Ugoos AM6B+</strong> (Amlogic S922X-J / G12B). Directly observed offline facts are strictly separated from live-hardware verification gates.
+        Factual engineering snapshot comparing vendor CoreELEC (21.x Amlogic-ng <code>4.9.269</code> / 22.0-Piers Amlogic-no <code>5.15.196</code>) against the mainline Linux <code>v7.2.11</code> port (64-patch series <code>0001</code>–<code>0064</code>) and clean-room Dolby Vision engine (<code>dovi-ko-reverse-eng</code>) for the <strong>Ugoos AM6B+</strong> (Amlogic S922X-J / G12B). Directly observed offline facts are strictly separated from live-hardware verification gates.
       </p>
       <div class="meta-strip">
-        <span class="meta-chip"><strong>Kernel Baseline:</strong> Linux v7.2.11 (61 patches)</span>
+        <span class="meta-chip"><strong>Kernel Baseline:</strong> Linux v7.2.11 (64 patches)</span>
         <span class="meta-chip"><strong>Build Target:</strong> ARM64 Colima VM + <code>CHECK_DTBS=y</code></span>
         <span class="meta-chip"><strong>Live Hardware State:</strong> SSH-only to CoreELEC 22 (0 mainline boots yet)</span>
-        <span class="meta-chip"><strong>Audit Status:</strong> 61-patch review <code>#13</code> verified clean (<code>#46</code>, <code>#47</code>)</span>
+        <span class="meta-chip"><strong>Audit Status:</strong> 64-patch series verified clean (<code>#13</code> fix wave + <code>0062</code>–<code>0064</code> review CLEAN)</span>
       </div>
     </div>
 
@@ -1002,9 +1002,9 @@
     <div class="kpi-grid" aria-label="Key status indicators">
       <div class="kpi-card kpi-accent-green">
         <div class="kpi-label">Subsystems at Code Parity</div>
-        <div class="kpi-value">13 <span class="kpi-denom">/ 20</span></div>
+        <div class="kpi-value">15 <span class="kpi-denom">/ 20</span></div>
         <div class="kpi-detail">
-          13 at offline code parity (12 awaiting live HW validation + 1 offline reference/CI suite), 3 partial, 4 missing/out-of-scope.
+          15 at offline code parity (14 awaiting live HW validation + 1 offline reference/CI suite), 2 partial, 3 missing/out-of-scope.
         </div>
       </div>
 
@@ -1026,72 +1026,79 @@
 
       <div class="kpi-card kpi-accent-violet">
         <div class="kpi-label">Offline vs. Hardware Gate</div>
-        <div class="kpi-value">4 <span class="kpi-denom">offline</span> / 16 <span class="kpi-denom">HW</span></div>
+        <div class="kpi-value">3 <span class="kpi-denom">offline</span> / 17 <span class="kpi-denom">HW</span></div>
         <div class="kpi-detail">
-          Full ARM64 build, <code>CHECK_DTBS=y</code>, 286 DV tests, boot kit &amp; FEL tools verified offline; 16 subsystems require live AM6B+ hardware.
+          Full ARM64 build, <code>CHECK_DTBS=y</code>, 286 DV tests, <code>0062</code>–<code>0064</code> review, boot kit &amp; FEL/HDR10+ tools verified offline; 17 subsystems require live AM6B+ hardware.
         </div>
       </div>
 
       <div class="kpi-card kpi-accent-green">
-        <div class="kpi-label">Review Fix-Wave Status</div>
-        <div class="kpi-value">Verified <span class="kpi-denom">12/12C · 26/26H</span></div>
+        <div class="kpi-label">Review &amp; Build Verification</div>
+        <div class="kpi-value">Verified <span class="kpi-denom">64/64 · CLEAN</span></div>
         <div class="kpi-detail">
-          All <code>#13</code> findings resolved (<code>#46</code>, <code>#47</code>): ARM64 build, <code>CHECK_DTBS=y</code> 0w, <code>W=1</code> 0w, <code>checkpatch</code> 0e, UBSAN &amp; 286 tests PASS.
+          <code>#13</code> (12/12C · 26/26H) + <code>0062</code>–<code>0064</code> review CLEAN: 64/64 apply, <code>checkpatch --strict</code> 0/0/0 (<code>0062</code>–<code>0064</code>), <code>W=1</code> 0w (<code>=y</code>/<code>=n</code>), ARM64 link &amp; 286 tests PASS.
         </div>
       </div>
     </div>
 
     <!-- Verified Fix-Wave Status Detail -->
-    <div class="wave-banner" role="region" aria-label="Review fix wave verification status">
+    <div class="wave-banner" role="region" aria-label="64-patch series verification status">
       <div class="wave-header">
         <div class="wave-title">
           <span class="badge b-green"><span class="badge-dot"></span>Verified Complete</span>
-          <span>61-Patch Consolidated Review (<code>#13</code>) Fix Wave Resolved (<code>#46</code>, <code>#47</code>)</span>
+          <span>64-Patch Series (<code>0001</code>–<code>0064</code>) Verified Clean — <code>#13</code> Fix Wave + <code>0062</code>–<code>0064</code> Wave</span>
         </div>
-        <span style="font-size:12px;color:var(--text-muted);">12/12 CRITICAL &amp; 26/26 HIGH verified on disk • Zero regressions • Full ARM64 Colima build &amp; W=1 green</span>
+        <span style="font-size:12px;color:var(--text-muted);">64/64 zero-fuzz apply • checkpatch --strict 0e/0w/0c (0062–0064) • W=1 0w (DOVI=y &amp; =n) • ARM64 Image + modules + DTBs PASS • Independent review CLEAN</span>
       </div>
       <div class="wave-tracks">
         <div class="wave-track">
           <div class="wave-track-top">
-            <span>Clean-Room DV Reference (<code>dovi-ko-reverse-eng</code>)</span>
-            <span class="badge b-green">Verified (#21)</span>
+            <span>Clean-Room DV &amp; Offline Tools (<code>dovi-ko-reverse-eng</code> + <code>tools/</code>)</span>
+            <span class="badge b-green">Verified (#21, 0064)</span>
           </div>
-          <p>Fixed VSIF PB4 bits, <code>signal_bit_depth</code> <code>[8,16]</code> clamp, VSVDB v1 12B fallback, chroma pivot cap, signed EL shift. 286/286 tests + UBSan PASS.</p>
+          <p>Fixed VSIF PB4 bits, <code>signal_bit_depth</code> <code>[8,16]</code> clamp, VSVDB v1 12B fallback, chroma pivot cap, signed EL shift. 286/286 tests + UBSan PASS; ARM64 <code>dovi-drm-test.c</code> (<code>--hdr10plus</code>) &amp; <code>dovi-fel-play.c</code> <code>-Wall -Wextra -Werror</code> PASS.</p>
         </div>
         <div class="wave-track">
           <div class="wave-track-top">
             <span>Board DTS, Config &amp; Audio (<code>0001</code>–<code>0004</code>, <code>0027</code>–<code>0041</code>)</span>
             <span class="badge b-green">Verified (#46, #47)</span>
           </div>
-          <p>Removed Wi-Fi <code>host-wake</code> unbind, added <code>ramoops@7400000</code> (0 DT warnings), fixed <code>hdmi-codec</code> UAF, PCM-bound <code>axg-spdifout</code>, O(1) <code>hifi_pll</code>, DCO &amp; <code>0040→0041</code> bisect.</p>
+          <p>Removed Wi-Fi <code>host-wake</code> unbind, added <code>ramoops@7400000</code> (<code>CHECK_DTBS=y</code> 0w), fixed <code>hdmi-codec</code> UAF, PCM-bound <code>axg-spdifout</code>, O(1) <code>hifi_pll</code>, DCO &amp; <code>0040→0041</code> bisect.</p>
         </div>
         <div class="wave-track">
           <div class="wave-track-top">
-            <span>Video Decode (<code>0042</code>–<code>0054</code>, <code>0060</code>)</span>
-            <span class="badge b-green">Verified (#46, #47)</span>
+            <span>Video Decode &amp; 10-Bit FBC (<code>0042</code>–<code>0054</code>, <code>0060</code>, <code>0062</code>)</span>
+            <span class="badge b-green">Review CLEAN</span>
           </div>
-          <p>Fixed HEVC <code>hevc-&gt;lock</code> deadlock, multi-slice IDR guard, <code>codec_hevc_ack_discard</code>, OOB bounds, MPEG1/2 DMA pause/canvas free, <code>amvdec_src_change</code> fast path.</p>
+          <p><code>#13</code> HEVC/MPEG fixes + <code>0062</code> zero-copy <code>V4L2_PIX_FMT_AM21C10</code>/<code>AM21C</code> scatter FBC (<code>[MMU header 0x48000 | body]</code> <code>vb2_dma_contig</code>), <code>HEVC_DBLK_CFGB[9]</code> bypass, bitdepth <code>enum_fmt</code>, <code>vidioc_g_selection</code>.</p>
         </div>
         <div class="wave-track">
           <div class="wave-track-top">
-            <span>Display, HDMI &amp; DV Kernel (<code>0005</code>–<code>0026</code>, <code>0055</code>–<code>0061</code>)</span>
-            <span class="badge b-green">Verified (#46, #47)</span>
+            <span>Display, DV, VD2 AFBC &amp; HDR10+ (<code>0005</code>–<code>0026</code>, <code>0055</code>–<code>0059</code>, <code>0061</code>, <code>0063</code>–<code>0064</code>)</span>
+            <span class="badge b-green">Review CLEAN</span>
           </div>
-          <p>Fixed <code>dw-hdmi</code> 12-bit slab-OOB, TV-LED RGB CSC bypass, VSIF PB4, triple-buffered <code>slots[3]</code> VSYNC lock, 720p/1080i VCLK, <code>VIU_SW_RESET</code> <code>BIT(1)</code>, VD2 guard.</p>
+          <p><code>#13</code> HDMI/DV fixes + <code>0063</code> G12B VD2 <code>AFBCD1</code> (<code>0x3180</code>–<code>0x3191</code> + <code>0x1a0b</code>) 10-bit/8-bit FBC + 3 VD1 AFBC fixes + <code>0064</code> HDR10+ ST 2094-40 VSIF, CTA-861 VSVDB, zero-modeset <code>HDR10PLUS_METADATA</code> &amp; <code>dw-hdmi</code> every-frame VSD.</p>
         </div>
       </div>
     </div>
 
     <!-- Newly Completed Offline Deliverables -->
-    <div class="deliverables-banner" role="region" aria-label="Newly completed offline deliverables">
+    <div class="deliverables-banner" role="region" aria-label="Newly implemented patches and offline deliverables">
       <div class="wave-header">
         <div class="wave-title">
-          <span class="badge b-sky"><span class="badge-dot"></span>New Offline Deliverables</span>
-          <span>Boot Staging Kit, Userspace FEL Prototype &amp; 10-Bit AFBC / HDR10+ Architecture Spec</span>
+          <span class="badge b-sky"><span class="badge-dot"></span>Implemented &amp; Ready for HW</span>
+          <span>Patches <code>0062</code>–<code>0064</code>, Boot Staging Kit &amp; Userspace DV / FEL / HDR10+ Tools</span>
         </div>
-        <span style="font-size:12px;color:var(--text-muted);">Ready for approved live AM6B+ testing &amp; next patch wave (<code>0062</code>–<code>0064</code>)</span>
+        <span style="font-size:12px;color:var(--text-muted);">64/64 patches verified offline • Dual-HEVC BL+EL decode (<code>0065</code>) &amp; live AM6B+ testing next</span>
       </div>
       <div class="wave-tracks">
+        <div class="wave-track">
+          <div class="wave-track-top">
+            <span>Patches <code>0062</code>–<code>0064</code>: 10-Bit FBC, VD2 <code>AFBCD1</code> &amp; HDR10+</span>
+            <span class="badge b-green">Code Verified</span>
+          </div>
+          <p>Implemented from <code>docs/design-10bit-afbc-hdr10plus.md</code>: <code>0062</code> zero-copy 10-bit/8-bit scatter FBC VDEC, <code>0063</code> G12B VD2 <code>AFBCD1</code> + 3 VD1 AFBC bug fixes, <code>0064</code> HDR10+ dynamic VSIF + <code>--hdr10plus</code>. <code>checkpatch --strict</code> 0/0/0, <code>W=1</code> 0w, independent review CLEAN.</p>
+        </div>
         <div class="wave-track">
           <div class="wave-track-top">
             <span>Non-Destructive microSD/USB Boot Kit</span>
@@ -1101,17 +1108,10 @@
         </div>
         <div class="wave-track">
           <div class="wave-track-top">
-            <span>Userspace DV + Profile 7 FEL Atomic Prototype</span>
-            <span class="badge b-green">Complete (#32, #43)</span>
+            <span>Userspace DV, Profile 7 FEL &amp; HDR10+ Tools</span>
+            <span class="badge b-green">Complete (#32, #43, 0064)</span>
           </div>
-          <p><code>tools/dovi-fel-play.c</code> + <code>tools/dovi-drm-test.c</code> + <code>tools/README.md</code> — zero-dependency C11 atomic DRM tools verified under ARM64 GCC <code>-std=c11 -Wall -Wextra -Werror</code>.</p>
-        </div>
-        <div class="wave-track">
-          <div class="wave-track-top">
-            <span>10-Bit AFBC + VD2 <code>AFBCD1</code> + HDR10+ Spec</span>
-            <span class="badge b-green">Complete (#35)</span>
-          </div>
-          <p><code>docs/design-10bit-afbc-hdr10plus.md</code> — confirmed G12B DOS has no linear P010 (scatter AFBC is the zero-copy 10-bit path) and G12B has dedicated VD2 <code>AFBCD1</code> with SRAM already powered on.</p>
+          <p><code>tools/dovi-fel-play.c</code> + <code>tools/dovi-drm-test.c</code> (with <code>--hdr10plus</code>) + <code>tools/README.md</code> — zero-dependency C11 atomic DRM tools verified under ARM64 GCC <code>-std=c11 -Wall -Wextra -Werror</code>.</p>
         </div>
       </div>
     </div>
@@ -1132,11 +1132,11 @@
           <span class="filter-group-label">Status</span>
           <div class="pill-group" id="statusFilters" role="group" aria-label="Filter by status">
             <button type="button" class="filter-pill active" data-filter-status="all">All <span class="pill-count" data-count-status="all">20</span></button>
-            <button type="button" class="filter-pill" data-filter-status="complete">Complete <span class="pill-count" data-count-status="complete">13</span></button>
-            <button type="button" class="filter-pill" data-filter-status="partial">Partial <span class="pill-count" data-count-status="partial">3</span></button>
-            <button type="button" class="filter-pill" data-filter-status="missing">Missing <span class="pill-count" data-count-status="missing">4</span></button>
+            <button type="button" class="filter-pill" data-filter-status="complete">Complete <span class="pill-count" data-count-status="complete">15</span></button>
+            <button type="button" class="filter-pill" data-filter-status="partial">Partial <span class="pill-count" data-count-status="partial">2</span></button>
+            <button type="button" class="filter-pill" data-filter-status="missing">Missing <span class="pill-count" data-count-status="missing">3</span></button>
             <span class="pill-divider" aria-hidden="true"></span>
-            <button type="button" class="filter-pill" data-filter-status="hw-gated" title="Cross-filter all rows that require live AM6B+ hardware testing">Hardware-Gated <span class="pill-count" data-count-status="hw-gated">16</span></button>
+            <button type="button" class="filter-pill" data-filter-status="hw-gated" title="Cross-filter all rows that require live AM6B+ hardware testing">Hardware-Gated <span class="pill-count" data-count-status="hw-gated">17</span></button>
           </div>
         </div>
 
@@ -1495,22 +1495,22 @@
                 </td>
               </tr>
 
-              <!-- 11. Video Decode (H.264, VP9, MPEG-1/2, HEVC) -->
-              <tr data-status="partial" data-hw-gated="true" data-blob="linux-firmware" data-gate="hw">
+              <!-- 11. Video Decode (H.264, VP9, MPEG-1/2, HEVC & 10-Bit FBC) -->
+              <tr data-status="complete" data-hw-gated="true" data-blob="linux-firmware" data-gate="hw">
                 <td class="col-feature">
-                  <div class="feature-name">Video Decode: H.264, VP9, MPEG-1/2 &amp; HEVC</div>
-                  <div class="feature-sub">Stateful V4L2 M2M hardware decode up to 4K60</div>
+                  <div class="feature-name">Video Decode: H.264, VP9, MPEG-1/2, HEVC &amp; 10-Bit FBC</div>
+                  <div class="feature-sub">Stateful V4L2 M2M hardware decode up to 4K60 (8-bit NV12M &amp; 10-bit/8-bit scatter FBC)</div>
                 </td>
                 <td class="col-status">
                   <div class="badge-stack">
-                    <span class="badge b-amber"><span class="badge-dot"></span>Partial</span>
-                    <span class="badge b-violet">HW-Gated</span>
+                    <span class="badge b-green"><span class="badge-dot"></span>Ported / Code Verified</span>
+                    <span class="badge b-violet">HW Pending</span>
                   </div>
                 </td>
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> Proprietary <code>libamcodec</code> + external <code>media_modules-aml</code> (private AMSTREAM ABI, native 10-bit AFBC).</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patches <code>0042</code>–<code>0054</code>, <code>0060</code> extending <code>meson-vdec</code> with 10-bit bitstream handling, HEVC on G12A/G12B (<code>g12a_hevc_mmu.bin</code>), MMU workspace resume, and <code>HEVC_SEI_DAT</code> / <code>AUX_DATA_SIZE</code> handling.</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patches <code>0042</code>–<code>0054</code>, <code>0060</code>, <code>0062</code> extending <code>meson-vdec</code> with 10-bit bitstream handling, HEVC on G12A/G12B (<code>g12a_hevc_mmu.bin</code>), MMU workspace resume, <code>HEVC_SEI_DAT</code> / <code>AUX_DATA_SIZE</code> handling, and zero-copy <code>V4L2_PIX_FMT_AM21C10</code> (10-bit scatter FBC) &amp; <code>V4L2_PIX_FMT_AM21C</code> (8-bit scatter FBC) single-plane self-contained <code>[MMU header 0x48000 | body]</code> <code>vb2_dma_contig</code> DMA-BUF output.</div>
                   </div>
                 </td>
                 <td class="col-blob">
@@ -1519,18 +1519,18 @@
                 </td>
                 <td class="col-gate">
                   <span class="badge b-violet">Requires Live AM6B+ Hardware</span>
-                  <div class="sub-note">AMRISC <code>HEVC_SEI_DAT_DONE</code> handshake &amp; decode soak untested.</div>
+                  <div class="sub-note"><code>0062</code> code-reviewed CLEAN &amp; <code>W=1</code>/<code>checkpatch</code> 0/0/0 offline; live AMRISC FBC &amp; SEI soak untested.</div>
                 </td>
                 <td class="col-notes">
-                  All <code>#13</code> VDEC bugs verified resolved (<code>#46</code>, <code>#47</code>): <code>hevc-&gt;lock</code> deadlock, multi-slice IDR guard, <code>codec_hevc_ack_discard</code>, OOB bounds, MPEG1/2 DMA pause &amp; canvas free, <code>amvdec_src_change</code> fast path. <strong>Honest 10-bit gap:</strong> <code>meson-vdec</code> currently outputs 8-bit <code>NV12M</code>; design spec <code>docs/design-10bit-afbc-hdr10plus.md</code> (<code>#35</code>) confirmed G12B DOS has <strong>no linear P010</strong> — scatter AFBC is the zero-copy 10-bit path for future patches.
+                  All <code>#13</code> VDEC bugs resolved (<code>#46</code>, <code>#47</code>) and 10-bit zero-copy HEVC/VP9 VDEC output landed &amp; verified CLEAN in <code>0062</code>: <code>HEVC_DBLK_CFGB[9]</code> double-write bypass, bitdepth-filtered <code>enum_fmt</code>, and <code>vidioc_g_selection</code> conformance crop. <strong>Remaining FEL decode gap:</strong> concurrent dual-HEVC hardware BL+EL decode for Profile 7 FEL remains future patch <code>0065</code>.
                 </td>
               </tr>
 
               <!-- 12. Dolby Vision — Kernel Engine -->
               <tr data-status="complete" data-hw-gated="true" data-blob="reversed" data-gate="hw">
                 <td class="col-feature">
-                  <div class="feature-name">Dolby Vision — Kernel Engine (Core 1A/2A/3 + VD2 FEL)</div>
-                  <div class="feature-sub">Clean-room RPU CMv2.9/4.0, LUTs, VSVDB, TV-LED &amp; LLDV</div>
+                  <div class="feature-name">Dolby Vision — Kernel Engine (Core 1A/2A/3 + VD2 AFBC FEL)</div>
+                  <div class="feature-sub">Clean-room RPU CMv2.9/4.0, LUTs, VSVDB, TV-LED, LLDV &amp; G12B VD2 10-bit AFBC</div>
                 </td>
                 <td class="col-status">
                   <div class="badge-stack">
@@ -1541,7 +1541,7 @@
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> Proprietary binary <code>dovi.ko</code> / <code>dovi_vs10.ko</code> + vendor <code>amdolby_vision.c</code> glue.</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patches <code>0055</code>–<code>0059</code>, <code>0061</code> (<code>CONFIG_DRM_MESON_DOVI=y</code>): GPL RPU parser, integer ST 2084/BT.1886/HLG LUT &amp; Core 1A/2A/3 synthesizer, raw VSI/AVI/DRM coordination, CRTC properties, and G12B <code>meson_vd2_el_plane</code> FEL overlay.</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patches <code>0055</code>–<code>0059</code>, <code>0061</code>, <code>0063</code> (<code>CONFIG_DRM_MESON_DOVI=y</code>): GPL RPU parser, integer ST 2084/BT.1886/HLG LUT &amp; Core 1A/2A/3 synthesizer, raw VSI/AVI/DRM coordination, CRTC properties, G12B <code>meson_vd2_el_plane</code> FEL overlay, and full VD2 <code>AFBCD1</code> (<code>0x3180</code>–<code>0x3191</code> + <code>0x1a0b</code>) 10-bit/8-bit scatter &amp; basic FBC support.</div>
                   </div>
                 </td>
                 <td class="col-blob">
@@ -1553,10 +1553,10 @@
                     <span class="badge b-green">Math Verified Offline</span>
                     <span class="badge b-violet">HW Pipeline Requires Live AM6B+</span>
                   </div>
-                  <div class="sub-note">19 studio/LG VSVDB vectors bit-exact offline; MMIO/TV-LED/FEL untested on silicon.</div>
+                  <div class="sub-note">19 studio/LG VSVDB vectors bit-exact &amp; <code>0063</code> review CLEAN offline; MMIO/AFBCD1/TV-LED/FEL untested on silicon.</div>
                 </td>
                 <td class="col-notes">
-                  All <code>#13</code> DV CRITICALs/HIGHs verified resolved (<code>#46</code>, <code>#47</code>): DW-HDMI RGB full→limited CSC bypass, VSIF PB4 bits, <code>signal_bit_depth</code> <code>[8,16]</code> clamp, triple-buffered <code>slots[3]</code> + <code>synchronize_irq</code>, <code>VIU_SW_RESET</code> <code>BIT(1)</code>, VD1→VD2 guard, <code>dovi_vblank_ref</code>, <code>vsi_sent</code>. Design spec (<code>#35</code>) confirmed G12B has dedicated VD2 <code>AFBCD1</code> with SRAM already powered on. Pending: live CoreELEC register diff, <code>HHI_VPU_MEM_PD</code> check, generic DRM uAPI.
+                  All <code>#13</code> DV CRITICALs/HIGHs resolved (<code>#46</code>, <code>#47</code>): DW-HDMI RGB full→limited CSC bypass, VSIF PB4 bits, <code>signal_bit_depth</code> <code>[8,16]</code> clamp, triple-buffered <code>slots[3]</code> + <code>synchronize_irq</code>, <code>VIU_SW_RESET</code> <code>BIT(1)</code>, VD1→VD2 guard, <code>dovi_vblank_ref</code>, <code>vsi_sent</code>. Patch <code>0063</code> (review CLEAN) adds full G12B VD2 <code>AFBCD1</code> (<code>0x3180</code>–<code>0x3191</code> + <code>0x1a0b</code>) 10-bit/8-bit scatter &amp; basic FBC support plus 3 mainline VD1 AFBC bug fixes (<code>AFBC_MIF_BLK_END_V</code>, crop swap, <code>AFBC_ENABLE</code> teardown). Pending: live CoreELEC register diff, <code>HHI_VPU_MEM_PD</code> check, generic DRM uAPI.
                 </td>
               </tr>
 
@@ -1575,7 +1575,7 @@
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> CoreELEC Kodi fork feeds HEVC BL+EL+UNSPEC62 directly to vendor AMSTREAM/<code>amdolby_vision</code>.</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Zero-dependency ARM64 atomic DRM prototypes <code>tools/dovi-fel-play.c</code> + <code>tools/dovi-drm-test.c</code> + <code>tools/README.md</code> (<code>#32</code>, <code>#43</code>); no Kodi GBM / mpv bridge yet.</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Zero-dependency ARM64 atomic DRM prototypes <code>tools/dovi-fel-play.c</code> + <code>tools/dovi-drm-test.c</code> (with <code>--hdr10plus</code> from <code>0064</code>) + <code>tools/README.md</code> (<code>#32</code>, <code>#43</code>); no Kodi GBM / mpv bridge yet.</div>
                   </div>
                 </td>
                 <td class="col-blob">
@@ -1584,10 +1584,10 @@
                 </td>
                 <td class="col-gate">
                   <span class="badge b-violet">Requires Live AM6B+ Hardware</span>
-                  <div class="sub-note">Both C11 tools ARM64 <code>-Werror</code> verified offline; live playback &amp; player bridge pending.</div>
+                  <div class="sub-note">Both C11 tools (incl. <code>--hdr10plus</code>) ARM64 <code>-Wall -Wextra -Werror</code> verified offline; live playback &amp; player bridge pending.</div>
                 </td>
                 <td class="col-notes">
-                  Standalone <code>dovi-fel-play.c</code> + <code>dovi-drm-test.c</code> (<code>#32</code>, <code>#43</code>) validate dual-plane VD1+VD2 Profile 7 FEL &amp; per-frame RPU submission via atomic DRM. Full media-center playback still requires patching Kodi GBM or mpv (plus 10-bit scatter AFBC from <code>docs/design-10bit-afbc-hdr10plus.md</code> for native 10-bit FEL precision).
+                  Standalone <code>dovi-fel-play.c</code> + <code>dovi-drm-test.c</code> (<code>#32</code>, <code>#43</code>, <code>0064</code>) validate dual-plane VD1+VD2 Profile 7 FEL, per-frame RPU submission, and HDR10+ dynamic VSIF via atomic DRM. Kernel 10-bit scatter FBC is now landed (<code>0062</code>/<code>0063</code>); full media-center playback still requires concurrent dual-HEVC hardware BL+EL decode (future patch <code>0065</code>) and patching Kodi GBM or mpv.
                 </td>
               </tr>
 
@@ -1654,30 +1654,33 @@
               </tr>
 
               <!-- 16. HDR10+ -->
-              <tr data-status="missing" data-hw-gated="false" data-blob="blob-free" data-gate="offline">
+              <tr data-status="complete" data-hw-gated="true" data-blob="blob-free" data-gate="hw">
                 <td class="col-feature">
                   <div class="feature-name">HDR10+ Dynamic Metadata (VSIF)</div>
-                  <div class="feature-sub">SMPTE ST 2094-40 per-frame dynamic tone-mapping packet</div>
+                  <div class="feature-sub">SMPTE ST 2094-40 App Version 1 per-frame dynamic tone-mapping packet</div>
                 </td>
                 <td class="col-status">
-                  <span class="badge b-red"><span class="badge-dot"></span>Missing</span>
+                  <div class="badge-stack">
+                    <span class="badge b-green"><span class="badge-dot"></span>Ported / Code Verified</span>
+                    <span class="badge b-violet">HW Pending</span>
+                  </div>
                 </td>
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> Vendor <code>hdmi_tx_main.c</code> HDR10+ VSIF packet callbacks + decoder SEI extraction.</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Raw 24-byte VSI InfoFrame helper exists (<code>0055</code>), but no HDR10+ SEI parser, DRM property, or userspace plumbing.</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patch <code>0064</code> (on top of <code>0055</code>): ST 2094-40 App Version 1 VSIF (OUI <code>0x90848b</code>), CTA-861 VSVDB EDID parsing, zero-modeset <code>HDR10PLUS_METADATA</code> CRTC blob property, <code>dw-hdmi</code> every-frame VSD cadence (<code>DATAUTO1=0</code>, <code>DATAUTO2=0x10</code>, <code>PACKET_TX_EN[4]</code>) + direct DV→HDR10+ restore, and <code>--hdr10plus</code> support in <code>tools/dovi-drm-test.c</code>.</div>
                   </div>
                 </td>
                 <td class="col-blob">
                   <span class="badge b-green">Blob-Free</span>
-                  <div class="sub-note">No proprietary blob needed; pure open-source gap.</div>
+                  <div class="sub-note">Pure GPL-2.0 DRM/DW-HDMI + C11 test tool.</div>
                 </td>
                 <td class="col-gate">
-                  <span class="badge b-green">Verified Offline (No HW Needed)</span>
-                  <div class="sub-note">Code absence confirmed offline (HDR10 static fallback works).</div>
+                  <span class="badge b-violet">Requires Live AM6B+ Hardware</span>
+                  <div class="sub-note"><code>0064</code> code-reviewed CLEAN, <code>W=1</code>/<code>checkpatch</code> 0/0/0 &amp; ARM64 <code>--hdr10plus</code> build verified offline; TV sink VSIF lock untested.</div>
                 </td>
                 <td class="col-notes">
-                  HDR10+ streams play back cleanly as static HDR10 base layer today. Implementation-ready design spec landed in <code>docs/design-10bit-afbc-hdr10plus.md</code> (<code>#35</code>) detailing HDR10+ VSIF emission on top of <code>0055</code> for future patch wave (<code>0062</code>–<code>0064</code>).
+                  Promoted from design spec (<code>#35</code>) to verified mainline patch <code>0064</code>: delivers zero-modeset per-frame ST 2094-40 VSIF emission and clean direct DV→HDR10+ restoration without breaking static HDR10 fallback. Live HDR10+ sink verification (and Kodi/mpv SEI→CRTC blob plumbing) remains pending on physical AM6B+ hardware.
                 </td>
               </tr>
 
@@ -1780,7 +1783,7 @@
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> No clean-room reference; relies on opaque binary <code>dovi.ko</code>.</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> <code>dovi-ko-reverse-eng</code> (286/286 tests + UBSan), <code>test-patch-series.py</code> (61/61 zero-fuzz), <code>test-meson-dovi.py</code> (bit-exact + UBSan), Colima ARM64 + <code>CHECK_DTBS=y</code> (0w) + <code>W=1</code> (0w) + <code>checkpatch --strict</code> (0e), boot kit (<code>#31</code>), FEL tools (<code>#32</code>, <code>#43</code>), AFBC/HDR10+ spec (<code>#35</code>).</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> <code>dovi-ko-reverse-eng</code> (286/286 tests + UBSan), <code>test-patch-series.py</code> (64/64 zero-fuzz), <code>test-meson-dovi.py</code> (bit-exact + UBSan), Colima ARM64 <code>Image</code> + modules + DTBs + <code>CHECK_DTBS=y</code> (0w) + <code>W=1</code> (0w for <code>DOVI=y</code> &amp; <code>=n</code>) + <code>checkpatch --strict</code> (0e/0w/0c on <code>0062</code>–<code>0064</code>), independent kernel review CLEAN, boot kit (<code>#31</code>), FEL &amp; HDR10+ tools (<code>#32</code>, <code>#43</code>, <code>0064</code>).</div>
                   </div>
                 </td>
                 <td class="col-blob">
@@ -1789,10 +1792,10 @@
                 </td>
                 <td class="col-gate">
                   <span class="badge b-green">Verified Offline (No HW Needed)</span>
-                  <div class="sub-note">All offline checks 100% green after <code>#46</code> &amp; <code>#47</code>.</div>
+                  <div class="sub-note">All offline checks 100% green through <code>0064</code> (<code>#46</code>, <code>#47</code>, <code>0062</code>–<code>0064</code> review CLEAN).</div>
                 </td>
                 <td class="col-notes">
-                  Verified field-for-field against <code>libdovi 3.4.0</code> across 7 real studio streams (Profile 5, 7 MEL/FEL, 8.1) and live LG OLED VSVDB (<code>eb0146d000480a7e86607694</code>); both <code>dovi-fel-play.c</code> and <code>dovi-drm-test.c</code> verified with ARM64 GCC <code>-std=c11 -Wall -Wextra -Werror</code>.
+                  Verified field-for-field against <code>libdovi 3.4.0</code> across 7 real studio streams (Profile 5, 7 MEL/FEL, 8.1) and live LG OLED VSVDB (<code>eb0146d000480a7e86607694</code>); both <code>dovi-fel-play.c</code> and <code>dovi-drm-test.c</code> (incl. <code>--hdr10plus</code>) verified with ARM64 GCC <code>-std=c11 -Wall -Wextra -Werror</code>.
                 </td>
               </tr>
 
@@ -1843,14 +1846,14 @@
                   <div class="feature-sub">Proprietary Dolby Vision kernel module</div>
                 </td>
                 <td>
-                  Clean-room GPL C engine: <code>dovi-ko-reverse-eng</code> + <code>CONFIG_DRM_MESON_DOVI</code> (<code>0055</code>–<code>0059</code>, <code>0061</code>)
+                  Clean-room GPL C engine: <code>dovi-ko-reverse-eng</code> + <code>CONFIG_DRM_MESON_DOVI</code> (<code>0055</code>–<code>0059</code>, <code>0061</code>, <code>0063</code>)
                 </td>
                 <td>
                   <span class="badge b-sky">Reversed &amp; Replaced</span>
                   <div class="sub-note">Clean-room GPL-2.0 C</div>
                 </td>
                 <td>
-                  Full RPU CMv2.9/4.0 parser, integer ST 2084/BT.1886/HLG LUTs, Core 1A/2A/3 VCBUS programming, TV-LED/LLDV HDMI signaling, and VD2 FEL overlay kernel path (all <code>#13</code> review fixes verified complete in <code>#46</code>/<code>#47</code>; standalone <code>dovi-fel-play.c</code> &amp; <code>dovi-drm-test.c</code> ready). <strong>Pending:</strong> live CoreELEC single-frame register diff, live silicon test, and Kodi/mpv player bridge.
+                  Full RPU CMv2.9/4.0 parser, integer ST 2084/BT.1886/HLG LUTs, Core 1A/2A/3 VCBUS programming, TV-LED/LLDV HDMI signaling, and VD2 FEL overlay with full G12B <code>AFBCD1</code> 10-bit/8-bit FBC (<code>0063</code>, review CLEAN; all <code>#13</code> review fixes verified in <code>#46</code>/<code>#47</code>; standalone <code>dovi-fel-play.c</code> &amp; <code>dovi-drm-test.c</code> ready). <strong>Pending:</strong> live CoreELEC single-frame register diff, live silicon test, and Kodi/mpv player bridge.
                 </td>
               </tr>
               <tr>
@@ -1859,14 +1862,14 @@
                   <div class="feature-sub">Proprietary AMSTREAM userspace &amp; decoder ABI</div>
                 </td>
                 <td>
-                  Mainline stateful V4L2 M2M <code>meson-vdec</code> (<code>0042</code>–<code>0054</code>, <code>0060</code>)
+                  Mainline stateful V4L2 M2M <code>meson-vdec</code> (<code>0042</code>–<code>0054</code>, <code>0060</code>, <code>0062</code>)
                 </td>
                 <td>
                   <span class="badge b-sky">Reversed &amp; Replaced</span>
                   <div class="sub-note">GPL-2.0+ kernel driver (uses AMRISC blobs in Group B)</div>
                 </td>
                 <td>
-                  Eliminates proprietary <code>libamcodec</code> userspace binary &amp; private AMSTREAM ioctls for H.264, VP9, MPEG-1/2, and HEVC (<code>#13</code> stability fixes verified in <code>#47</code>). <strong>Partial parity:</strong> 10-bit streams currently output 8-bit <code>NV12M</code> (scatter AFBC 10-bit path designed in <code>docs/design-10bit-afbc-hdr10plus.md</code>, <code>#35</code>) and legacy codecs are absent.
+                  Eliminates proprietary <code>libamcodec</code> userspace binary &amp; private AMSTREAM ioctls for H.264, VP9, MPEG-1/2, and HEVC (<code>#13</code> fixes verified in <code>#47</code>) and adds zero-copy 10-bit/8-bit scatter FBC output (<code>V4L2_PIX_FMT_AM21C10</code>/<code>AM21C</code>) in <code>0062</code> (code-verified CLEAN). <strong>Remaining gaps:</strong> concurrent dual-HEVC hardware BL+EL decode (future patch <code>0065</code>) and legacy codecs.
                 </td>
               </tr>
               <tr>
@@ -2064,16 +2067,16 @@
               <strong>Real Studio RPU &amp; Live LG OLED VSVDB Parity:</strong> Cross-checked field-for-field against <code>libdovi 3.4.0</code> across 7 studio streams (Profile 5, 7 MEL/FEL, 8.1) and live LG OLED VSVDB (<code>eb0146d000480a7e86607694</code>); kernel <code>meson_dovi_rpu.c</code> + <code>meson_dovi_ctrl.c</code> compiled on host via <code>tests/test-meson-dovi.py</code> with bit-exact <code>memcmp</code> parity across 19 vectors.
             </li>
             <li>
-              <strong>61-Patch Mainline Linux <code>v7.2.11</code> Series &amp; Review Fix Wave Verified Clean (<code>#46</code>, <code>#47</code>):</strong> All 12/12 CRITICAL and 26/26 HIGH findings from <code>#13</code> resolved with zero regressions. Verified 61/61 zero-fuzz apply (<code>test-patch-series.py</code>), full Colima ARM64 <code>Image</code> + modules + DTBs, <code>CHECK_DTBS=y</code> (0 warnings), <code>W=1</code> clean builds under both <code>CONFIG_DRM_MESON_DOVI=y</code> and <code>=n</code> (0 warnings), <code>checkpatch.pl --strict</code> (0 errors), and host <code>test-meson-dovi.py</code> bit-exact + UBSan PASS.
+              <strong>64-Patch Mainline Linux <code>v7.2.11</code> Series (<code>0001</code>–<code>0064</code>) Verified Clean:</strong> All 12/12 CRITICAL and 26/26 HIGH findings from <code>#13</code> resolved (<code>#46</code>, <code>#47</code>) plus patches <code>0062</code>–<code>0064</code> verified: <strong>64/64 zero-fuzz apply</strong> (<code>test-patch-series.py</code>), <code>checkpatch.pl --strict</code> (<strong>0 errors, 0 warnings, 0 checks</strong> on <code>0062</code>–<code>0064</code>), <code>W=1</code> clean builds (<strong>0 warnings</strong> for both <code>CONFIG_DRM_MESON_DOVI=y</code> and <code>=n</code>), full ARM64 <code>Image</code> + <code>modules</code> + DTBs link pass, <code>CHECK_DTBS=y</code> (0 warnings), <strong>independent kernel code review CLEAN</strong>, and host <code>test-meson-dovi.py</code> bit-exact + UBSan PASS.
+            </li>
+            <li>
+              <strong>10-Bit Zero-Copy FBC VDEC, VD2 <code>AFBCD1</code> &amp; HDR10+ Implemented (<code>0062</code>–<code>0064</code>):</strong> Patch <code>0062</code> adds <code>V4L2_PIX_FMT_AM21C10</code> (10-bit scatter FBC) &amp; <code>V4L2_PIX_FMT_AM21C</code> (8-bit scatter FBC), single-plane <code>[MMU header 0x48000 | body]</code> <code>vb2_dma_contig</code> DMA-BUF, <code>HEVC_DBLK_CFGB[9]</code> bypass, bitdepth-filtered <code>enum_fmt</code>, and <code>vidioc_g_selection</code> crop (concurrent dual-HEVC BL+EL decode remains future patch <code>0065</code>). Patch <code>0063</code> adds G12B VD2 <code>AFBCD1</code> (<code>0x3180</code>–<code>0x3191</code> + <code>0x1a0b</code>) 10-bit/8-bit scatter &amp; basic FBC plus 3 mainline VD1 AFBC bug fixes (<code>AFBC_MIF_BLK_END_V</code>, crop swap, <code>AFBC_ENABLE</code> teardown). Patch <code>0064</code> adds HDR10+ ST 2094-40 App Version 1 VSIF (OUI <code>0x90848b</code>), CTA-861 VSVDB EDID parsing, zero-modeset <code>HDR10PLUS_METADATA</code> CRTC blob, and <code>dw-hdmi</code> every-frame VSD cadence (<code>DATAUTO1=0</code>, <code>DATAUTO2=0x10</code>, <code>PACKET_TX_EN[4]</code>) + direct DV→HDR10+ restore.
             </li>
             <li>
               <strong>Non-Destructive microSD/USB Boot Kit (<code>#31</code>):</strong> <code>scripts/stage-boot-usb.sh</code> + <code>docs/boot-test-guide.md</code> prepared for safe removable-media first boot without modifying stock eMMC or CoreELEC boot partitions.
             </li>
             <li>
-              <strong>Zero-Dependency Userspace DV &amp; Profile 7 FEL Prototypes (<code>#32</code>, <code>#43</code>):</strong> <code>tools/dovi-fel-play.c</code>, <code>tools/dovi-drm-test.c</code>, and <code>tools/README.md</code> — atomic DRM dual-plane VD1+VD2 FEL + per-frame RPU submission utilities verified cleanly under ARM64 GCC <code>-std=c11 -O2 -Wall -Wextra -Werror</code>.
-            </li>
-            <li>
-              <strong>10-Bit AFBC + VD2 <code>AFBCD1</code> + HDR10+ Architecture Spec (<code>#35</code>):</strong> Implementation-ready <code>docs/design-10bit-afbc-hdr10plus.md</code> confirming G12B DOS has no linear P010 (scatter AFBC is the zero-copy 10-bit path) and G12B has a dedicated VD2 <code>AFBCD1</code> decoder whose SRAM is already powered on.
+              <strong>Zero-Dependency Userspace DV, Profile 7 FEL &amp; HDR10+ Tools (<code>#32</code>, <code>#43</code>, <code>0064</code>):</strong> <code>tools/dovi-fel-play.c</code>, <code>tools/dovi-drm-test.c</code> (with <code>--hdr10plus</code>), and <code>tools/README.md</code> — atomic DRM dual-plane VD1+VD2 FEL, per-frame RPU, and HDR10+ VSIF submission utilities verified cleanly under ARM64 GCC <code>-std=c11 -O2 -Wall -Wextra -Werror</code>.
             </li>
             <li>
               <strong>Passive Read-Only Hardware Inventory:</strong> SSH audit of live CoreELEC 22 (<code>5.15.196</code>) confirmed <code>g12b_AM6b_b4g</code>, HYM8563 at <code>3-0051</code>, ES8388 at <code>3-0010</code>, BCM43752 firmware names, and Mali DDK <code>r44p0</code>.
@@ -2103,10 +2106,10 @@
               <strong>HDMI Lossless HBR Audio AVR Lock:</strong> Verify 8-channel LPCM, Dolby TrueHD/Atmos, and DTS-HD MA/DTS:X passthrough lock on a physical AVR/soundbar with <code>axg-spdifout</code> C/V status bits and concurrent TOSLINK/HDMI routing.
             </li>
             <li>
-              <strong>VDEC Hardware Decode &amp; HEVC MMU:</strong> Verify <code>g12a_hevc_mmu.bin</code> <code>HEVC_SEI_DAT_DONE</code> vs. <code>AMRISC_MAIN_REQ</code> handshake, 8-bit non-MMU vs. 10-bit MMU streams, dynamic resolution changes, multi-slice IDR/BLA decode, and H.264/VP9/MPEG-1/2 soak tests.
+              <strong>VDEC Hardware Decode, HEVC MMU &amp; 10-Bit Zero-Copy FBC (<code>0062</code>):</strong> Verify <code>g12a_hevc_mmu.bin</code> <code>HEVC_SEI_DAT_DONE</code> vs. <code>AMRISC_MAIN_REQ</code> handshake, 8-bit non-MMU vs. 10-bit MMU streams, <code>V4L2_PIX_FMT_AM21C10</code>/<code>AM21C</code> single-plane scatter FBC DMA-BUF import to VD1/VD2, <code>HEVC_DBLK_CFGB[9]</code> bypass, <code>vidioc_g_selection</code> conformance crop, dynamic resolution changes, multi-slice IDR/BLA decode, and H.264/VP9/MPEG-1/2 soak tests.
             </li>
             <li>
-              <strong>Dolby Vision Silicon Pipeline &amp; Register Diff:</strong> Capture live CoreELEC single-frame Core 1A/Core 3 dump (<code>debug_dolby_frame=5</code>, <code>debug_dolby=0x50</code>) to diff word-for-word against <code>dovi_control_path()</code>; on mainline, verify <code>HHI_VPU_MEM_PD_REG1/2</code> power-on state, TV-LED RGB8 tunneling trigger on LG OLED, LLDV 12-bit 4:2:2, Core 2A OSD, and VD1+VD2 Profile 7 FEL via <code>dovi-drm-test</code> &amp; <code>dovi-fel-play</code>.
+              <strong>Dolby Vision Silicon Pipeline, VD2 <code>AFBCD1</code> (<code>0063</code>) &amp; HDR10+ VSIF (<code>0064</code>):</strong> Capture live CoreELEC single-frame Core 1A/Core 3 dump (<code>debug_dolby_frame=5</code>, <code>debug_dolby=0x50</code>) to diff word-for-word against <code>dovi_control_path()</code>; on mainline, verify <code>HHI_VPU_MEM_PD_REG1/2</code> power-on state, TV-LED RGB8 tunneling trigger on LG OLED, LLDV 12-bit 4:2:2, Core 2A OSD, VD1+VD2 <code>AFBCD1</code> 10-bit FBC Profile 7 FEL via <code>dovi-drm-test</code> &amp; <code>dovi-fel-play</code>, and every-frame HDR10+ ST 2094-40 VSIF + direct DV→HDR10+ restore via <code>dovi-drm-test --hdr10plus</code> on an HDR10+ sink.
             </li>
             <li>
               <strong>Panfrost + Mesa 4K HTPC &amp; PSCI Suspend:</strong> Benchmark 4K60 Kodi GBM/Wayland UI, AFBC scanout, zero-copy V4L2 DMA-BUF video presentation, shader deinterlacing, and PSCI suspend/resume + IR/CEC/RTC/BT wake.
@@ -2235,7 +2238,7 @@
     <footer>
       <div>
         <strong>Grounding Sources:</strong>
-        <code>linux-ugoos-am6b/README.md</code>, <code>patches/linux/series</code> (<code>0001</code>–<code>0061</code> on Linux <code>v7.2.11</code>), <code>configs/am6b-plus.fragment</code>, <code>docs/feature-matrix.md</code>, <code>docs/mainline-audit.md</code>, <code>docs/delivered-software-22.md</code>, <code>docs/boot-test-guide.md</code> (<code>#31</code>), <code>docs/design-10bit-afbc-hdr10plus.md</code> (<code>#35</code>), <code>tools/README.md</code> (<code>#32</code>, <code>#43</code>), <code>dovi-ko-reverse-eng/docs/mainline-integration-spec.md</code>, review <code>#13</code>, and verified fix-wave sign-offs <code>#21</code>, <code>#46</code>, <code>#47</code>.
+        <code>linux-ugoos-am6b/README.md</code>, <code>patches/linux/series</code> (<code>0001</code>–<code>0064</code> on Linux <code>v7.2.11</code>), <code>configs/am6b-plus.fragment</code>, <code>docs/feature-matrix.md</code>, <code>docs/mainline-audit.md</code>, <code>docs/delivered-software-22.md</code>, <code>docs/boot-test-guide.md</code> (<code>#31</code>), <code>docs/design-10bit-afbc-hdr10plus.md</code> (<code>#35</code>), <code>tools/README.md</code> (<code>#32</code>, <code>#43</code>, <code>0064</code>), <code>dovi-ko-reverse-eng/docs/mainline-integration-spec.md</code>, review <code>#13</code>, fix-wave sign-offs <code>#21</code>, <code>#46</code>, <code>#47</code>, and <code>0062</code>–<code>0064</code> independent kernel review CLEAN.
       </div>
       <div>
         <strong>Verification Policy:</strong> Offline compilation, DT-schema checks, and bit-exact Dolby Vision math tests do not substitute for live silicon execution. Hardware-gated rows remain unverified on physical AM6B+ hardware until an approved non-destructive boot test is performed.

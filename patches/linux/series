@@ -59,3 +59,6 @@
 0059-drm-meson-add-Core-2A-OSD-DV-HDMI-bus-formats-and-CR.patch
 0060-media-meson-vdec-handle-HEVC-SEI-status-and-reset-AU.patch
 0061-drm-meson-add-G12A-G12B-VD2-plane-for-Dolby-Vision-F.patch
+0062-media-meson-vdec-add-10-bit-and-8-bit-Amlogic-FBC-ou.patch
+0063-drm-meson-add-G12A-G12B-VD2-AFBC-support-and-fix-VD1.patch
+0064-drm-bridge-dw-hdmi-meson-add-HDR10-dynamic-metadata-.patch

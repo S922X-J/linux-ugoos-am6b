@@ -18,14 +18,17 @@ gcc -std=c11 -O2 -Wall -Wextra -Werror tools/dovi-fel-play.c -o dovi-fel-play
 
 ### `dovi-drm-test.c`
 
-Minimal CRTC-property probe and single-commit atomic utility for `DOVI_OUTPUT_MODE`
-and `DOVI_RPU_METADATA`.
+Minimal CRTC-property probe and single-commit atomic utility for `DOVI_OUTPUT_MODE`,
+`DOVI_RPU_METADATA`, and `HDR10PLUS_METADATA`.
 
-- Lists CRTC property IDs and `DOVI_OUTPUT_MODE` enum values (`off`, `tv-led`,
+- Lists CRTC property IDs (`DOVI_OUTPUT_MODE`, `DOVI_RPU_METADATA`,
+  `HDR10PLUS_METADATA`) and `DOVI_OUTPUT_MODE` enum values (`off`, `tv-led`,
   `lldv-yuv422`, `lldv-rgb444`, `hdr10`).
-- Uploads a single raw RPU blob (up to 4096 bytes; rejects larger files) and
-  submits one `DRM_IOCTL_MODE_ATOMIC` commit (optional `--test-only` and
-  `--event` VBLANK wait).
+- Uploads a single raw RPU blob (up to 4096 bytes; rejects larger files) and/or a
+  27-byte ST 2094-40 App Version 1 HDR10+ VSIF payload (`--hdr10plus sample|off|file.bin`)
+  and submits one `DRM_IOCTL_MODE_ATOMIC` commit (optional `--test-only` and
+  `--event` VBLANK wait; HDR10+-only commits omit `ALLOW_MODESET` to verify
+  zero-modeset per-frame updates).
 
 Examples:
 
@@ -35,6 +38,8 @@ Examples:
 ./dovi-drm-test --mode tv-led --rpu sample.rpu --event
 ./dovi-drm-test --mode lldv-yuv422 --rpu sample.rpu --event
 ./dovi-drm-test --mode off
+./dovi-drm-test --hdr10plus sample --event
+./dovi-drm-test --hdr10plus off
 ```
 
 ### `dovi-fel-play.c`

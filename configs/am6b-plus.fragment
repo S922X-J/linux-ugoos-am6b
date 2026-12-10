@@ -9,11 +9,17 @@ CONFIG_RTC_DRV_HYM8563=y
 CONFIG_KEYBOARD_GPIO_POLLED=y
 CONFIG_MESON_GXBB_WATCHDOG=y
 
-# Build Ethernet MAC, Amlogic glue, and G12A MDIO mux in for reliable early
-# networking / SSH / NFS rootfs bring-up without an initramfs.
+# Build Ethernet MAC, platform glue, Amlogic glue, and G12A MDIO mux in for
+# reliable early networking / SSH / NFS rootfs bring-up without an initramfs.
 CONFIG_STMMAC_ETH=y
+CONFIG_STMMAC_PLATFORM=y
 CONFIG_DWMAC_MESON=y
 CONFIG_MDIO_BUS_MUX_MESON_G12A=y
+
+# Capture early boot logs and panics in ramoops across warm reboots (U-Boot
+# passes ramoops.pstore_en=1); essential for headless/SSH-only bring-up.
+CONFIG_PSTORE_RAM=y
+CONFIG_PSTORE_CONSOLE=y
 
 # Support compressed firmware blobs (.xz / .zst) shipped by modern linux-firmware
 # for Wi-Fi (brcmfmac), Bluetooth, and meson-vdec microcode.
@@ -25,6 +31,10 @@ CONFIG_FW_LOADER_COMPRESS_ZSTD=y
 CONFIG_OVERLAY_FS=y
 CONFIG_FUSE_FS=y
 CONFIG_EXFAT_FS=m
+CONFIG_SQUASHFS_LZ4=y
+CONFIG_SQUASHFS_LZO=y
+CONFIG_SQUASHFS_XZ=y
+CONFIG_SQUASHFS_ZSTD=y
 CONFIG_USB_UAS=y
 CONFIG_ZRAM=m
 

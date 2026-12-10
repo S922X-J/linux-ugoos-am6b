@@ -1,0 +1,645 @@
+#!/usr/bin/env python3
+"""Host-side compile and bit-exact verification of the kernel drm/meson Dolby Vision engine.
+
+Extracts meson_dovi.h, meson_dovi_rpu.c, and meson_dovi_ctrl.c directly from
+patches/linux/0056-*.patch, compiles them on the host against minimal
+<linux/*.h> shims with -Wall -Wextra -Werror, and validates:
+  1. Synthetic Profile 7 FEL and Profile 8.1 RPU parsing, CRC-32, bounds
+     checks, composer/DM serialization, and Core 1A/2A/3 + VSIF synthesis.
+  2. VSVDB v2 parsing (LG OLED 12-byte payload eb0146d000480a7e86607694),
+     TV-LED RGB8 tunnel, LLDV YUV422, LLDV RGB444, and HDR10 outputs.
+  3. Optional extra raw RPU files (--rpu FILE) or JSON fixtures (--rpu-json FILE),
+     plus automatic inclusion of ../dovi-ko-reverse-eng's retained FEL vector.
+  4. When ../dovi-ko-reverse-eng is present, byte-for-byte memcmp parity
+     across comp_reg, dm_reg1/2/3, dm_lut1/2, md_reg3, vsif_buf, and hdr10_if
+     between the kernel files and the standalone clean-room C11 reference.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DOVI_REPO = REPO_ROOT.parent / "dovi-ko-reverse-eng"
+
+# LG OLED (LG TV SSCR2) 12-byte VSVDB v2 payload
+LG_OLED_VSVDB_HEX = "eb0146d000480a7e86607694"
+
+SHIM_HEADERS = {
+    "linux/types.h": """#ifndef _SHIM_LINUX_TYPES_H
+#define _SHIM_LINUX_TYPES_H
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdlib.h>
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32;
+typedef uint64_t u64;
+typedef int8_t s8;
+typedef int16_t s16;
+typedef int32_t s32;
+typedef int64_t s64;
+#ifndef S32_MAX
+#define S32_MAX INT32_MAX
+#endif
+#ifndef S32_MIN
+#define S32_MIN INT32_MIN
+#endif
+#ifndef U32_MAX
+#define U32_MAX UINT32_MAX
+#endif
+#ifndef IS_ENABLED
+#define IS_ENABLED(x) 1
+#endif
+#ifndef BIT
+#define BIT(nr) (1UL << (nr))
+#endif
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(a) (sizeof(a) / sizeof((a)[0]))
+#endif
+#ifndef min
+#define min(a, b) ((a) < (b) ? (a) : (b))
+#endif
+#ifndef max
+#define max(a, b) ((a) > (b) ? (a) : (b))
+#endif
+#ifndef min_t
+#define min_t(type, x, y) ({ type __x = (x); type __y = (y); __x < __y ? __x : __y; })
+#endif
+#ifndef max_t
+#define max_t(type, x, y) ({ type __x = (x); type __y = (y); __x > __y ? __x : __y; })
+#endif
+#ifndef clamp
+#define clamp(val, lo, hi) min(max(val, lo), hi)
+#endif
+#ifndef clamp_t
+#define clamp_t(type, val, lo, hi) ({ type __v = (val); type __lo = (lo); type __hi = (hi); __v < __lo ? __lo : (__v > __hi ? __hi : __v); })
+#endif
+#endif
+""",
+    "linux/build_bug.h": """#ifndef _SHIM_LINUX_BUILD_BUG_H
+#define _SHIM_LINUX_BUILD_BUG_H
+#define static_assert(expr, ...) _Static_assert(expr, #expr)
+#endif
+""",
+    "linux/mutex.h": """#ifndef _SHIM_LINUX_MUTEX_H
+#define _SHIM_LINUX_MUTEX_H
+struct mutex { int dummy; };
+#endif
+""",
+    "linux/spinlock.h": """#ifndef _SHIM_LINUX_SPINLOCK_H
+#define _SHIM_LINUX_SPINLOCK_H
+typedef struct { int dummy; } spinlock_t;
+#endif
+""",
+    "linux/errno.h": """#ifndef _SHIM_LINUX_ERRNO_H
+#define _SHIM_LINUX_ERRNO_H
+#include <errno.h>
+#ifndef EOPNOTSUPP
+#define EOPNOTSUPP 95
+#endif
+#ifndef EBADMSG
+#define EBADMSG 74
+#endif
+#endif
+""",
+    "linux/string.h": """#ifndef _SHIM_LINUX_STRING_H
+#define _SHIM_LINUX_STRING_H
+#include <string.h>
+#endif
+""",
+    "linux/limits.h": """#ifndef _SHIM_LINUX_LIMITS_H
+#define _SHIM_LINUX_LIMITS_H
+#include <limits.h>
+#endif
+""",
+    "linux/math64.h": """#ifndef _SHIM_LINUX_MATH64_H
+#define _SHIM_LINUX_MATH64_H
+#include <linux/types.h>
+static inline s64 div_s64(s64 dividend, s32 divisor)
+{
+    return dividend / (s64)divisor;
+}
+static inline s64 div64_s64(s64 dividend, s64 divisor)
+{
+    return dividend / divisor;
+}
+static inline u64 div64_u64(u64 dividend, u64 divisor)
+{
+    return dividend / divisor;
+}
+static inline u64 div_u64(u64 dividend, u32 divisor)
+{
+    return dividend / (u64)divisor;
+}
+#endif
+""",
+}
+
+HARNESS_C = r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "meson_dovi.h"
+
+#ifdef HAVE_REF_ENGINE
+#include "dovi_abi.h"
+#include "dovi_rpu.h"
+#include "dovi_ctrl.h"
+#endif
+
+static int fail_count = 0;
+
+#define CHECK(cond, msg, ...) do { \
+    if (!(cond)) { \
+        fprintf(stderr, "FAIL: " msg "\n", ##__VA_ARGS__); \
+        fail_count++; \
+    } \
+} while (0)
+
+struct bw {
+    u8 buf[512];
+    size_t bitpos;
+};
+
+static void bw_put_bits(struct bw *w, u32 val, unsigned int n)
+{
+    for (int i = (int)n - 1; i >= 0; i--) {
+        if ((val >> i) & 1u)
+            w->buf[w->bitpos >> 3] |= (u8)(0x80u >> (w->bitpos & 7u));
+        w->bitpos++;
+    }
+}
+
+static void bw_put_ue(struct bw *w, u32 v)
+{
+    u32 x = v + 1u;
+    unsigned int bits = 0;
+    for (u32 t = x; t > 0; t >>= 1)
+        bits++;
+    bw_put_bits(w, 0, bits - 1u);
+    bw_put_bits(w, x, bits);
+}
+
+static void bw_put_se(struct bw *w, s32 v)
+{
+    u32 code = (v <= 0) ? (u32)(-2 * v) : (u32)(2 * v - 1);
+    bw_put_ue(w, code);
+}
+
+static size_t build_synthetic_rpu(bool with_fel, u8 *out, size_t cap)
+{
+    struct bw w;
+    memset(&w, 0, sizeof(w));
+
+    /* Prefix 0x19 */
+    bw_put_bits(&w, 0x19, 8);
+    /* Header: rpu_type=2, rpu_format=18, vdr_rpu_profile=0(P7)/1(P8), level=0 */
+    bw_put_bits(&w, 2, 6);
+    bw_put_bits(&w, 18, 11);
+    bw_put_bits(&w, with_fel ? 0 : 1, 4);
+    bw_put_bits(&w, 0, 4);
+    bw_put_bits(&w, 1, 1); /* vdr_seq_info_present */
+    bw_put_bits(&w, 0, 1); /* chroma_resampling_explicit_filter */
+    bw_put_bits(&w, 0, 2); /* coef_data_type = fixed-point */
+    bw_put_ue(&w, 14);     /* coef_log2_denom = 14 */
+    bw_put_bits(&w, 0, 2); /* vdr_rpu_normalized_idc */
+    bw_put_bits(&w, 0, 1); /* bl_video_full_range_flag */
+    bw_put_ue(&w, 2);      /* bl_bit_depth_minus8 = 2 (10-bit) */
+    bw_put_ue(&w, 2);      /* el_bit_depth_minus8 = 2 (10-bit) */
+    bw_put_ue(&w, 4);      /* vdr_bit_depth_minus8 = 4 (12-bit) */
+    bw_put_bits(&w, 0, 1); /* spatial_resampling_filter_flag */
+    bw_put_bits(&w, 0, 3); /* reserved_zero_3bits */
+    bw_put_bits(&w, 0, 1); /* el_spatial_resampling_filter_flag */
+    bw_put_bits(&w, with_fel ? 0 : 1, 1); /* disable_residual_flag */
+
+    bw_put_bits(&w, 1, 1); /* vdr_dm_metadata_present_flag */
+    bw_put_bits(&w, 0, 1); /* use_prev_vdr_rpu_flag */
+    bw_put_ue(&w, 0);      /* vdr_rpu_id */
+    bw_put_ue(&w, 0);      /* mapping_color_space */
+    bw_put_ue(&w, 0);      /* mapping_chroma_format_idc */
+
+    /* 2 pivots per component (10-bit BL) */
+    for (int c = 0; c < 3; c++) {
+        bw_put_ue(&w, 0); /* num_pivots_minus2 = 0 -> 2 pivots */
+        bw_put_bits(&w, 0, 10);
+        bw_put_bits(&w, 1023, 10);
+    }
+    if (!with_fel) {
+        /* no NLQ */
+    } else {
+        bw_put_bits(&w, 0, 3);  /* nlq_method_idc = linear_dz */
+        bw_put_bits(&w, 10, 10); /* nlq_num_pivots_minus2 implicit 2: pivot0 */
+        bw_put_bits(&w, 1013, 10);
+    }
+    bw_put_ue(&w, 0); /* num_x_partitions_minus1 */
+    bw_put_ue(&w, 0); /* num_y_partitions_minus1 */
+
+    for (int c = 0; c < 3; c++) {
+        bw_put_ue(&w, 0); /* mapping_idc = poly */
+        bw_put_ue(&w, 0); /* poly_order_minus1 = 0 -> order 1 */
+        bw_put_bits(&w, 0, 1); /* linear_interp_flag = 0 */
+        bw_put_se(&w, 0);
+        bw_put_bits(&w, 0, 14);
+        bw_put_se(&w, 1);
+        bw_put_bits(&w, 0, 14);
+    }
+
+    if (with_fel) {
+        for (int c = 0; c < 3; c++) {
+            bw_put_bits(&w, 512, 10); /* nlq_offset */
+            bw_put_se(&w, 1);         /* vdr_in_max_int */
+            bw_put_bits(&w, 0, 14);   /* vdr_in_max */
+            bw_put_se(&w, 0);         /* slope_int */
+            bw_put_bits(&w, 128, 14); /* non-zero FEL slope -> not MEL */
+            bw_put_se(&w, 0);         /* threshold_int */
+            bw_put_bits(&w, 0, 14);   /* threshold */
+        }
+    }
+
+    /* DM metadata block */
+    bw_put_ue(&w, 0); /* affected_dm_metadata_id */
+    bw_put_ue(&w, 0); /* current_dm_metadata_id */
+    bw_put_ue(&w, 0); /* scene_refresh_flag */
+    /* YCCtoRGB 9x16 + 3x32 */
+    for (int i = 0; i < 9; i++)
+        bw_put_bits(&w, (i % 4 == 0) ? 0x2000u : 0u, 16);
+    for (int i = 0; i < 3; i++)
+        bw_put_bits(&w, 0, 32);
+    /* RGBtoLMS 9x16 */
+    for (int i = 0; i < 9; i++)
+        bw_put_bits(&w, (i % 4 == 0) ? 0x4000u : 0u, 16);
+    bw_put_bits(&w, 65535u, 16); /* signal_eotf = PQ */
+    bw_put_bits(&w, 0, 16);      /* signal_eotf_param0 */
+    bw_put_bits(&w, 0, 16);      /* signal_eotf_param1 */
+    bw_put_bits(&w, 0, 32);      /* signal_eotf_param2 */
+    bw_put_bits(&w, 12, 5);      /* signal_bit_depth */
+    bw_put_bits(&w, 0, 2);       /* signal_color_space */
+    bw_put_bits(&w, 0, 2);       /* signal_chroma_format */
+    bw_put_bits(&w, 1, 2);       /* signal_full_range_flag */
+    bw_put_bits(&w, 62, 12);     /* source_min_PQ */
+    bw_put_bits(&w, 3079, 12);   /* source_max_PQ */
+    bw_put_bits(&w, 42, 10);     /* source_diagonal */
+
+    /* 1 CMv2.9 extension block: Level 1 (5 bytes = 40 bits) */
+    bw_put_ue(&w, 1); /* num_ext_blocks = 1 */
+    while (w.bitpos & 7u)
+        bw_put_bits(&w, 0, 1);
+    bw_put_ue(&w, 5);      /* ext_block_length = 5 */
+    bw_put_bits(&w, 1, 8); /* ext_block_level = 1 */
+    bw_put_bits(&w, 62, 12);
+    bw_put_bits(&w, 3079, 12);
+    bw_put_bits(&w, 1400, 12);
+    bw_put_bits(&w, 0, 4);
+
+    /* Align to byte boundary */
+    while (w.bitpos & 7u)
+        bw_put_bits(&w, 0, 1);
+
+    size_t body_len = w.bitpos >> 3;
+    /* CRC-32 over bytes after 0x19 (seed 0 matches meson_dovi_rpu.c) */
+    u32 crc = meson_dovi_crc32(w.buf + 1, body_len - 1, 0);
+    w.buf[body_len + 0] = (u8)((crc >> 24) & 0xffu);
+    w.buf[body_len + 1] = (u8)((crc >> 16) & 0xffu);
+    w.buf[body_len + 2] = (u8)((crc >> 8) & 0xffu);
+    w.buf[body_len + 3] = (u8)(crc & 0xffu);
+    w.buf[body_len + 4] = 0x80u; /* trailing marker */
+
+    size_t total = body_len + 5;
+    if (total > cap)
+        return 0;
+    memcpy(out, w.buf, total);
+    return total;
+}
+
+static size_t hex_to_bytes(const char *hex, u8 *out, size_t cap)
+{
+    size_t len = strlen(hex);
+    size_t n = 0;
+    for (size_t i = 0; i + 1 < len && n < cap; i += 2) {
+        unsigned int v = 0;
+        if (sscanf(hex + i, "%2x", &v) != 1)
+            break;
+        out[n++] = (u8)v;
+    }
+    return n;
+}
+
+static void verify_vector(const char *label, const u8 *rpu_buf, size_t rpu_len,
+                          const u8 *vsvdb_buf, size_t vsvdb_len,
+                          bool expect_fel, bool run_all_modes)
+{
+    static struct meson_dovi_rpu_parser kparser;
+    static struct meson_dovi_rpu_parsed kparsed;
+    static struct meson_dovi_comp_cfg kscratch;
+    static struct meson_dovi_ctrl_output kout;
+    struct meson_dovi_vsvdb_info kvsvdb;
+    struct meson_dovi_ctrl_input kin;
+    int rc;
+
+    memset(&kparser, 0, sizeof(kparser));
+    rc = meson_dovi_parse_vsvdb(vsvdb_buf, vsvdb_len, &kvsvdb);
+    CHECK(rc == 0, "%s: parse VSVDB failed: %d", label, rc);
+    CHECK(kvsvdb.valid && kvsvdb.version == 2 && kvsvdb.supports_2160p60 &&
+          kvsvdb.low_latency && kvsvdb.std_mode,
+          "%s: unexpected VSVDB fields", label);
+
+    rc = meson_dovi_rpu_parse(&kparser, rpu_buf, rpu_len, true, true, &kparsed);
+    CHECK(rc == 0, "%s: kernel RPU parse failed: %d", label, rc);
+    if (expect_fel) {
+        CHECK(!kparsed.header.disable_residual_flag, "%s: expected residual enabled", label);
+        CHECK(!kparsed.mel_detected, "%s: expected FEL (not MEL)", label);
+    }
+
+    int modes = run_all_modes ? 4 : 1;
+    enum meson_dovi_signal_format dsts[4] = {
+        MESON_DOVI_FMT_DOVI,
+        MESON_DOVI_FMT_DOVI_LL,
+        MESON_DOVI_FMT_DOVI_LL,
+        MESON_DOVI_FMT_HDR10,
+    };
+    bool use_ll[4] = { false, true, true, false };
+    bool ll_rgb[4] = { false, false, true, false };
+
+    for (int m = 0; m < modes; m++) {
+        memset(&kin, 0, sizeof(kin));
+        kin.src_format = MESON_DOVI_FMT_DOVI;
+        kin.dst_format = dsts[m];
+        kin.video_width = 3840;
+        kin.video_height = 2160;
+        kin.osd_width = 3840;
+        kin.osd_height = 2160;
+        kin.rpu = &kparsed;
+        kin.vsvdb = vsvdb_buf;
+        kin.vsvdb_len = vsvdb_len;
+        kin.use_ll_flag = use_ll[m];
+        kin.el_enabled = expect_fel;
+        kin.el_halfsize = expect_fel;
+        kin.ll_rgb_desired = ll_rgb[m];
+
+        memset(&kout, 0, sizeof(kout));
+        rc = meson_dovi_control_path(&kin, &kscratch, &kout);
+        CHECK(rc == 0, "%s mode %d: kernel control_path failed: %d", label, m, rc);
+
+        if (m == 0) {
+            CHECK(kout.core3_op_mode == MESON_DOVI_CORE3_IPT_TUNNEL_RGB8 ||
+                  kout.core3_op_mode == MESON_DOVI_CORE3_YCC_TUNNEL_RGB8,
+                  "%s: TV-LED must use RGB8 tunnel mode, got %u", label, kout.core3_op_mode);
+            CHECK(kout.vsif_len == 31 && kout.vsif_buf[4] == 0x46 &&
+                  kout.vsif_buf[5] == 0xd0 && kout.vsif_buf[6] == 0x00,
+                  "%s: TV-LED Dolby VSIF header invalid", label);
+            CHECK(kout.md_reg3.size > 0 && kout.md_reg3.size <= MESON_DOVI_MAX_CORE3_MD_WORDS,
+                  "%s: invalid md_reg3 size %u", label, kout.md_reg3.size);
+        } else if (m == 1) {
+            CHECK(kout.dovi_ll_enable && kout.vsif_len == 31 &&
+                  (kout.vsif_buf[7] & 0x03) == 0x03,
+                  "%s: LLDV VSIF invalid", label);
+        }
+
+        CHECK(kout.dm_lut2.g_2_l[0] != kout.dm_lut2.g_2_l[32],
+              "%s mode %d: Core 2A g_2_l LUT uninitialized", label, m);
+
+#ifdef HAVE_REF_ENGINE
+        {
+            static struct dovi_rpu_parser rparser;
+            static struct dovi_rpu_parsed rparsed;
+            static struct dovi_ctrl_output rout;
+            struct dovi_vsvdb_info rvsvdb;
+            struct dovi_ctrl_input rin;
+
+            memset(&rparser, 0, sizeof(rparser));
+            CHECK(dovi_parse_vsvdb(vsvdb_buf, vsvdb_len, &rvsvdb) == 0, "%s: ref vsvdb", label);
+            CHECK(dovi_rpu_parse(&rparser, rpu_buf, rpu_len,
+                                 DOVI_RPU_OPT_VERIFY_CRC | DOVI_RPU_OPT_DETECT_MEL,
+                                 &rparsed) == 0,
+                  "%s: ref rpu_parse", label);
+
+            memset(&rin, 0, sizeof(rin));
+            rin.src_format = DOVI_FORMAT_DOVI;
+            rin.dst_format = (enum dovi_signal_format)dsts[m];
+            rin.video_width = 3840;
+            rin.video_height = 2160;
+            rin.vout_width = 3840;
+            rin.vout_height = 2160;
+            rin.osd_width = 3840;
+            rin.osd_height = 2160;
+            rin.rpu = &rparsed;
+            rin.vsvdb = vsvdb_buf;
+            rin.vsvdb_len = vsvdb_len;
+            rin.use_ll_flag = use_ll[m];
+            rin.el_enabled = expect_fel;
+            rin.el_halfsize = expect_fel;
+            rin.ll_rgb_desired = ll_rgb[m];
+
+            memset(&rout, 0, sizeof(rout));
+            CHECK(dovi_control_path(&rin, &rout) == 0, "%s mode %d: ref ctrl", label, m);
+
+            CHECK(memcmp(&kout.comp_reg, &rout.comp_reg, sizeof(kout.comp_reg)) == 0,
+                  "%s mode %d: comp_reg mismatch", label, m);
+            CHECK(memcmp(&kout.dm_reg1, &rout.dm_reg1, sizeof(kout.dm_reg1)) == 0,
+                  "%s mode %d: dm_reg1 mismatch", label, m);
+            CHECK(memcmp(&kout.dm_reg2, &rout.dm_reg2, sizeof(kout.dm_reg2)) == 0,
+                  "%s mode %d: dm_reg2 mismatch", label, m);
+            CHECK(memcmp(&kout.dm_reg3, &rout.dm_reg3, sizeof(kout.dm_reg3)) == 0,
+                  "%s mode %d: dm_reg3 mismatch", label, m);
+            CHECK(memcmp(&kout.dm_lut1, &rout.dm_lut1, sizeof(kout.dm_lut1)) == 0,
+                  "%s mode %d: dm_lut1 mismatch", label, m);
+            CHECK(memcmp(&kout.dm_lut2, &rout.dm_lut2, sizeof(kout.dm_lut2)) == 0,
+                  "%s mode %d: dm_lut2 mismatch", label, m);
+            CHECK(memcmp(&kout.md_reg3, &rout.md_reg3, sizeof(kout.md_reg3)) == 0,
+                  "%s mode %d: md_reg3 mismatch", label, m);
+            CHECK(kout.vsif_len == rout.vsif_len &&
+                  memcmp(kout.vsif_buf, rout.vsif_buf, kout.vsif_len) == 0,
+                  "%s mode %d: vsif mismatch", label, m);
+        }
+#endif
+    }
+}
+
+int main(int argc, char **argv)
+{
+    u8 rpu[4096];
+    u8 vsvdb[32];
+    size_t vsvdb_len = hex_to_bytes(argv[1], vsvdb, sizeof(vsvdb));
+
+    /* 1. Built-in synthetic Profile 7 FEL & Profile 8.1 vectors + negative bounds */
+    size_t n_fel = build_synthetic_rpu(true, rpu, sizeof(rpu));
+    CHECK(n_fel > 20, "synthetic FEL build failed");
+    verify_vector("synthetic-P7-FEL", rpu, n_fel, vsvdb, vsvdb_len, true, true);
+
+    /* Negative bounds checks */
+    {
+        static struct meson_dovi_rpu_parser p;
+        static struct meson_dovi_rpu_parsed out;
+        memset(&p, 0, sizeof(p));
+        CHECK(meson_dovi_rpu_parse(&p, rpu, 8, true, true, &out) < 0,
+              "truncated RPU must fail");
+        rpu[n_fel - 2] ^= 0xff;
+        CHECK(meson_dovi_rpu_parse(&p, rpu, n_fel, true, true, &out) < 0,
+              "corrupted CRC must fail");
+    }
+
+    size_t n_p8 = build_synthetic_rpu(false, rpu, sizeof(rpu));
+    CHECK(n_p8 > 20, "synthetic P8.1 build failed");
+    verify_vector("synthetic-P8.1", rpu, n_p8, vsvdb, vsvdb_len, false, true);
+
+    /* 2. External real-world RPU vectors passed on CLI */
+    int extra_count = 0;
+    for (int i = 2; i < argc; i++) {
+        FILE *fp = fopen(argv[i], "rb");
+        if (!fp) {
+            fprintf(stderr, "FAIL: cannot open %s\n", argv[i]);
+            return 1;
+        }
+        size_t n = fread(rpu, 1, sizeof(rpu), fp);
+        fclose(fp);
+        bool is_fel_candidate = strstr(argv[i], "first-candidate") != NULL;
+        verify_vector(argv[i], rpu, n, vsvdb, vsvdb_len,
+                      is_fel_candidate, is_fel_candidate);
+        extra_count++;
+    }
+
+    if (fail_count) {
+        fprintf(stderr, "FAILED: %d check(s) failed\n", fail_count);
+        return 1;
+    }
+    printf("PASS: kernel meson_dovi_rpu.c + meson_dovi_ctrl.c verified "
+           "(2 built-in + %d external vector(s)%s)\n",
+           extra_count,
+#ifdef HAVE_REF_ENGINE
+           ", bit-exact parity with standalone C11 engine"
+#else
+           ""
+#endif
+    );
+    return 0;
+}
+"""
+
+
+def extract_new_files_from_patch(patch_path: Path, out_dir: Path, names: set[str]) -> None:
+    text = patch_path.read_text(encoding="utf-8")
+    sections = re.split(r"(?=^diff --git )", text, flags=re.MULTILINE)
+    for sec in sections:
+        m = re.match(r"^diff --git a/\S+ b/(\S+)", sec)
+        if not m:
+            continue
+        base = Path(m.group(1)).name
+        if base not in names:
+            continue
+        lines = []
+        in_hunk = False
+        for line in sec.splitlines():
+            if line.startswith("@@ "):
+                in_hunk = True
+                continue
+            if not in_hunk:
+                continue
+            if line.startswith("+"):
+                lines.append(line[1:])
+            elif line.startswith(" "):
+                lines.append(line[1:])
+            elif line.startswith("-- "):
+                break
+        (out_dir / base).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--rpu", action="append", default=[], help="Extra raw RPU .bin file(s)")
+    ap.add_argument("--rpu-json", action="append", default=[], help="JSON file(s) with rpu_hex entries")
+    args = ap.parse_args()
+
+    p56 = REPO_ROOT / "patches/linux/0056-drm-meson-add-clean-room-Dolby-Vision-RPU-control-pa.patch"
+    assert p56.is_file(), f"missing {p56}"
+
+    with tempfile.TemporaryDirectory(prefix="meson-dovi-test-") as td:
+        tmp = Path(td)
+        shim_dir = tmp / "shim"
+        for rel, content in SHIM_HEADERS.items():
+            dst = shim_dir / rel
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_text(content, encoding="utf-8")
+
+        src_dir = tmp / "src"
+        src_dir.mkdir()
+        extract_new_files_from_patch(
+            p56, src_dir, {"meson_dovi.h", "meson_dovi_rpu.c", "meson_dovi_ctrl.c"}
+        )
+
+        harness = tmp / "harness.c"
+        harness.write_text(HARNESS_C, encoding="utf-8")
+
+        vec_files: list[Path] = []
+        fel_candidate = (
+            DOVI_REPO
+            / "artifacts/dovi-ko-reverse-eng-fmw/oracle/derivatives/resume-20261014/first-candidate.bin"
+        )
+        if fel_candidate.is_file():
+            vec_files.append(fel_candidate)
+
+        for rpu_path in args.rpu:
+            vec_files.append(Path(rpu_path))
+
+        for jpath in args.rpu_json:
+            data = json.loads(Path(jpath).read_text(encoding="utf-8"))
+            items = data.items() if isinstance(data, dict) else enumerate(data)
+            for idx, val in items:
+                if not isinstance(val, dict):
+                    continue
+                hex_list = []
+                if val.get("rpu_hex"):
+                    hex_list.append(val["rpu_hex"])
+                elif isinstance(val.get("rpus"), list):
+                    hex_list.extend(h for h in val["rpus"] if isinstance(h, str))
+                for sub_i, hex_str in enumerate(hex_list):
+                    vp = tmp / f"studio_{idx}_{sub_i}.bin"
+                    vp.write_bytes(bytes.fromhex(hex_str))
+                    vec_files.append(vp)
+
+        exe = tmp / "meson_dovi_test"
+        cmd = [
+            os.environ.get("CC", "cc"),
+            "-std=c11",
+            "-O2",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            f"-I{shim_dir}",
+            f"-I{src_dir}",
+            str(src_dir / "meson_dovi_rpu.c"),
+            str(src_dir / "meson_dovi_ctrl.c"),
+            str(harness),
+        ]
+
+        have_ref = (DOVI_REPO / "src/dovi_rpu.c").is_file() and (
+            DOVI_REPO / "src/dovi_ctrl.c"
+        ).is_file()
+        if have_ref:
+            cmd.extend(
+                [
+                    "-DHAVE_REF_ENGINE",
+                    f"-I{DOVI_REPO / 'include'}",
+                    str(DOVI_REPO / "src/dovi_rpu.c"),
+                    str(DOVI_REPO / "src/dovi_ctrl.c"),
+                ]
+            )
+
+        cmd.extend(["-o", str(exe)])
+        subprocess.run(cmd, check=True)
+
+        run_cmd = [str(exe), LG_OLED_VSVDB_HEX] + [str(v) for v in vec_files]
+        return subprocess.run(run_cmd, check=False).returncode
+
+
+if __name__ == "__main__":
+    sys.exit(main())

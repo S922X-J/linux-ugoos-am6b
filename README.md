@@ -15,7 +15,7 @@ sibling repository `../dovi-ko-reverse-eng`.
   `am6b-baseline` container. Clean builds of `Image`, DTBs, and 1,655 modules
   reproduce deterministically and pass DT-schema checks
   ([docs/work-packages/B-STABLE.md](docs/work-packages/B-STABLE.md)).
-- **Current patch series** (`patches/linux/series`, 57 mainline-formatted patches on `v7.2.11`):
+- **Current patch series** (`patches/linux/series`, 60 mainline-formatted patches on `v7.2.11`):
   - **Board & platform (`0001`–`0004`):** upstream W400 USB3 GPIO bank fix,
     `ugoos,am6b-plus` DT binding + full AM6B+ DTS (S922X-J/A311D OPPs, 1500 ns
     PWM CPU regulators, 4 GiB memory window, BCM43752 SDIO Wi-Fi + UART-A BT,
@@ -32,21 +32,32 @@ sibling repository `../dovi-ko-reverse-eng`.
     support, `g12a-tohdmitx` streaming/8ch fixes, VDEC/audio PLL isolation,
     `amlogic,meson-dw-hdmi` indexed `#sound-dai-cells`, and AM6B+ HDMI S/PDIF
     DAI wiring (`<&hdmi_tx 0>` I2S + `<&hdmi_tx 1>` S/PDIF).
-  - **Video Decode (`0042`–`0054`):** `meson-vdec` 10-bit bitstream handling,
-    HEVC codec + DVB/CRA/POC robustness fixes, G12A/G12B HEVC MMU workspace
-    resume fix, and `V4L2_PIX_FMT_HEVC` enablement on G12A/G12B (`g12a_hevc_mmu.bin`).
-  - **Dolby Vision (`0055`–`0057`):** `dw-hdmi` raw 24-byte VSI InfoFrame
-    helpers (`dw_hdmi_bridge_write_vsi_infoframe` / `clear_vsi_infoframe`),
-    opt-in clean-room G12A/G12B Dolby Vision engine (`CONFIG_DRM_MESON_DOVI`:
-    RPU bitstream parser, integer-only ST 2084/BT.1886/HLG LUT & Core 1A/2A/3
-    register synthesizer, and VCBUS Core 1A/3 programming with safe bypass),
-    and `drm/meson` CRTC `DOVI_OUTPUT_MODE`/`DOVI_RPU_METADATA` properties,
-    EDID VSVDB parsing, VSYNC commit, and HDMI Dolby VSIF wiring.
+  - **Video Decode (`0042`–`0054`, `0060`):** `meson-vdec` 10-bit bitstream
+    handling, HEVC codec + DVB/CRA/POC robustness fixes, G12A/G12B HEVC MMU
+    workspace resume fix, `V4L2_PIX_FMT_HEVC` enablement on G12A/G12B
+    (`g12a_hevc_mmu.bin`), and HEVC `HEVC_SEI_DAT` acknowledgment + per-frame
+    `HEVC_AUX_DATA_SIZE` reset for Dolby Vision UNSPEC62 streams.
+  - **Dolby Vision (`0055`–`0059`):** `dw-hdmi` raw 24-byte VSI InfoFrame
+    helpers + Dolby Vision AVI (BT.2020 / full range) and HDR DRM InfoFrame
+    coordination (`0055`, `0058`), opt-in clean-room G12A/G12B Dolby Vision
+    engine (`CONFIG_DRM_MESON_DOVI`: RPU bitstream parser, integer-only
+    ST 2084/BT.1886/HLG LUT & Core 1A/2A/3 register synthesizer, Core 1A/2A/3
+    VCBUS programming with Core 1A reset and safe bypass), `drm/meson` CRTC
+    `DOVI_OUTPUT_MODE`/`DOVI_RPU_METADATA` properties, EDID VSVDB parsing,
+    VSYNC commit, zero-CSC/zero-dither TV-LED `RGB888_1X24` and LLDV
+    `UYVY12_1X24` HDMI bus-format negotiation, and synchronous CRTC teardown.
 - **Kernel config & build:** `configs/am6b-plus.fragment` + `scripts/build-am6b.sh`
-  layer boot essentials (built-in PWM, RTC, watchdog, Ethernet/DWMAC/MDIO mux,
-  compressed `.xz`/`.zst` firmware loader, `overlayfs`, `fuse`, `uas`, `exfat`,
-  `zram`, 200 ms thermal emergency poweroff delay, and `CONFIG_DRM_MESON_DOVI=y`)
+  layer boot essentials (built-in PWM, RTC, watchdog, `STMMAC_ETH` /
+  `STMMAC_PLATFORM` / `DWMAC_MESON` / G12A MDIO mux, `PSTORE_RAM` +
+  `PSTORE_CONSOLE` ramoops capture, compressed `.xz`/`.zst` firmware loader,
+  `squashfs` LZ4/LZO/XZ/ZSTD, `overlayfs`, `fuse`, `uas`, `exfat`, `zram`,
+  200 ms thermal emergency poweroff delay, and `CONFIG_DRM_MESON_DOVI=y`)
   onto ARM64 `defconfig`.
+- **Host & target test tools:** `tests/test-patch-series.py` (60-patch zero-fuzz
+  apply), `tests/test-meson-dovi.py` (compiles kernel `meson_dovi_rpu.c` +
+  `meson_dovi_ctrl.c` directly on host and verifies bit-exact parity across
+  synthetic + real studio RPUs and live LG OLED VSVDB), and
+  `tools/dovi-drm-test.c` (zero-dependency ARM64 atomic DRM DV smoke-test utility).
 - **Hardware status:** Live AM6B+ is currently accessed via SSH to running
   CoreELEC 22 (kernel 5.15.196); no mainline hardware boot has occurred yet.
 

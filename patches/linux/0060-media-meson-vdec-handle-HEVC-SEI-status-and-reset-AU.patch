@@ -1,0 +1,64 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Thu, 10 Dec 2026 15:21:21 +0000
+Subject: [PATCH] media: meson: vdec: handle HEVC SEI status and reset AUX
+ buffer per frame
+
+HEVC streams carrying per-frame SEI or Dolby Vision UNSPEC62 RPU NAL
+units cause the Amlogic HEVC firmware to write auxiliary metadata into
+HEVC_AUX_ADR and update HEVC_AUX_DATA_SIZE, and may raise HEVC_SEI_DAT
+(0xc) interrupts.
+
+Acknowledge HEVC_SEI_DAT with HEVC_SEI_DAT_DONE instead of aborting the
+session, and reset HEVC_AUX_DATA_SIZE after each slice/resync so the
+16 KiB AUX buffer cannot overflow during long playback.
+
+Signed-off-by: Steve Hay <github@stevenhay.com>
+---
+ drivers/staging/media/meson/vdec/codec_hevc.c | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/drivers/staging/media/meson/vdec/codec_hevc.c b/drivers/staging/media/meson/vdec/codec_hevc.c
+index 8b7544c..3f9d64b 100644
+--- a/drivers/staging/media/meson/vdec/codec_hevc.c
++++ b/drivers/staging/media/meson/vdec/codec_hevc.c
+@@ -890,6 +890,8 @@ static void codec_hevc_reset_stream_state(struct amvdec_session *sess)
+ 	hevc->consecutive_ref_errors = 0;
+ 	hevc->needs_resync            = false;
+ 	hevc->stream_synced           = false;
++	amvdec_write_dos(sess->core, HEVC_AUX_DATA_SIZE,
++			 (((SIZE_AUX) >> 4) << 16) | 0);
+ }
+ 
+ static void
+@@ -1694,6 +1696,18 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+ 		goto unlock;
+ 	}
+ 
++	if (dec_status == HEVC_SEI_DAT) {
++		/*
++		 * Acknowledge firmware SEI / auxiliary metadata interrupts
++		 * (including Dolby Vision UNSPEC62 RPU payloads) and reset the
++		 * AUX buffer counter so the session does not abort or overflow.
++		 */
++		amvdec_write_dos(core, HEVC_AUX_DATA_SIZE,
++				 (((SIZE_AUX) >> 4) << 16) | 0);
++		amvdec_write_dos(core, HEVC_DEC_STATUS_REG, HEVC_SEI_DAT_DONE);
++		goto unlock;
++	}
++
+ 	if (dec_status != HEVC_SLICE_SEGMENT_DONE) {
+ 		dev_err(core->dev_dec, "Unrecognized dec_status: %08X\n",
+ 			dec_status);
+@@ -1703,6 +1717,8 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+ 
+ 	sess->keyframe_found = 1;
+ 	codec_hevc_fetch_rpm(sess);
++	amvdec_write_dos(core, HEVC_AUX_DATA_SIZE,
++			 (((SIZE_AUX) >> 4) << 16) | 0);
+ 
+ 	/*
+ 	 * Deferred resync: codec_hevc_set_ref_list() set needs_resync after
+-- 
+2.55.0
+

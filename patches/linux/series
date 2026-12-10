@@ -55,3 +55,6 @@
 0055-drm-bridge-dw-hdmi-add-raw-VSI-InfoFrame-helpers.patch
 0056-drm-meson-add-clean-room-Dolby-Vision-RPU-control-pa.patch
 0057-drm-meson-wire-Dolby-Vision-CRTC-properties-VSYNC-co.patch
+0058-drm-bridge-dw-hdmi-coordinate-AVI-and-DRM-InfoFrames.patch
+0059-drm-meson-add-Core-2A-OSD-DV-HDMI-bus-formats-and-CR.patch
+0060-media-meson-vdec-handle-HEVC-SEI-status-and-reset-AU.patch

@@ -1,0 +1,130 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Thu, 10 Dec 2026 15:17:19 +0000
+Subject: [PATCH] drm/bridge: dw-hdmi: coordinate AVI and DRM InfoFrames for
+ Dolby VSI
+
+Dolby Vision sinks require BT.2020 colorimetry and full quantization range
+in the AVI InfoFrame and must not receive a concurrent HDR10 DRM InfoFrame
+while a Dolby Vision VSIF (OUI 0x00d046 or 24-byte HDMI 1.4b DV payload)
+is active.
+
+Suppress the HDR DRM InfoFrame and update AVI colorimetry/range when a
+Dolby Vision VSI InfoFrame is written, and restore normal AVI, mode VSI,
+and DRM InfoFrames when cleared.
+
+Signed-off-by: Steve Hay <github@stevenhay.com>
+---
+ drivers/gpu/drm/bridge/synopsys/dw-hdmi.c | 62 ++++++++++++++++++++++-
+ 1 file changed, 60 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
+index 297c37f..b47aed3 100644
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
+@@ -1815,6 +1815,23 @@ static void hdmi_tx_hdcp_config(struct dw_hdmi *hdmi)
+ 		  HDMI_A_HDCPCFG1_ENCRYPTIONDISABLE_MASK, HDMI_A_HDCPCFG1);
+ }
+ 
++static bool dw_hdmi_is_dolby_vsi(const u8 *buffer, size_t len)
++{
++	if (len < 10)
++		return false;
++
++	/* Dolby IEEE OUI 0x00d046 (LSB first: 0x46, 0xd0, 0x00) */
++	if (buffer[4] == 0x46 && buffer[5] == 0xd0 && buffer[6] == 0x00)
++		return true;
++
++	/* HDMI 1.4b IEEE OUI 0x000c03 carrying 24-byte Dolby Vision payload */
++	if (buffer[4] == 0x03 && buffer[5] == 0x0c && buffer[6] == 0x00 &&
++	    buffer[2] == 0x18)
++		return true;
++
++	return false;
++}
++
+ static void hdmi_config_AVI(struct dw_hdmi *hdmi,
+ 			    const struct drm_connector *connector,
+ 			    const struct drm_display_mode *mode)
+@@ -1880,6 +1897,17 @@ static void hdmi_config_AVI(struct dw_hdmi *hdmi,
+ 	    connector->state->colorspace != DRM_MODE_COLORIMETRY_DEFAULT)
+ 		drm_hdmi_avi_infoframe_colorimetry(&frame, connector->state);
+ 
++	if (hdmi->custom_vsi_active &&
++	    dw_hdmi_is_dolby_vsi(hdmi->custom_vsi, hdmi->custom_vsi_len)) {
++		frame.colorimetry = HDMI_COLORIMETRY_EXTENDED;
++		frame.extended_colorimetry = HDMI_EXTENDED_COLORIMETRY_BT2020;
++		if (hdmi_bus_fmt_is_rgb(hdmi->hdmi_data.enc_out_bus_format))
++			frame.quantization_range = HDMI_QUANTIZATION_RANGE_FULL;
++		else
++			frame.ycc_quantization_range =
++				HDMI_YCC_QUANTIZATION_RANGE_FULL;
++	}
++
+ 	/*
+ 	 * The Designware IP uses a different byte format from standard
+ 	 * AVI info frames, though generally the bits are in the correct
+@@ -2053,6 +2081,12 @@ static void hdmi_config_drm_infoframe(struct dw_hdmi *hdmi,
+ 	if (!hdmi->plat_data->use_drm_infoframe)
+ 		return;
+ 
++	if (hdmi->custom_vsi_active &&
++	    dw_hdmi_is_dolby_vsi(hdmi->custom_vsi, hdmi->custom_vsi_len)) {
++		hdmi_clear_drm_infoframe(hdmi);
++		return;
++	}
++
+ 	hdmi_clear_drm_infoframe(hdmi);
+ 
+ 	err = drm_hdmi_infoframe_set_hdr_metadata(&frame, conn_state);
+@@ -3156,8 +3190,16 @@ int dw_hdmi_bridge_write_vsi_infoframe(struct drm_bridge *bridge,
+ 	memcpy(hdmi->custom_vsi, buffer, len);
+ 	hdmi->custom_vsi_len = len;
+ 	hdmi->custom_vsi_active = true;
+-	if (hdmi->bridge_is_on)
++	if (hdmi->bridge_is_on) {
++		bool is_dolby = dw_hdmi_is_dolby_vsi(buffer, len);
++
++		if (is_dolby)
++			hdmi_clear_drm_infoframe(hdmi);
+ 		hdmi_write_vsi_infoframe(hdmi, buffer, len);
++		if (is_dolby && hdmi->curr_conn)
++			hdmi_config_AVI(hdmi, hdmi->curr_conn,
++					&hdmi->previous_mode);
++	}
+ 	mutex_unlock(&hdmi->mutex);
+ 
+ 	return 0;
+@@ -3171,12 +3213,28 @@ void dw_hdmi_bridge_clear_vsi_infoframe(struct drm_bridge *bridge)
+ 	if (!bridge || bridge->funcs != &dw_hdmi_bridge_funcs)
+ 		return;
+ 
++	bool was_dolby;
++
+ 	hdmi = bridge->driver_private;
+ 	mutex_lock(&hdmi->mutex);
++	was_dolby = hdmi->custom_vsi_active &&
++		dw_hdmi_is_dolby_vsi(hdmi->custom_vsi, hdmi->custom_vsi_len);
+ 	hdmi->custom_vsi_active = false;
+ 	hdmi->custom_vsi_len = 0;
+-	if (hdmi->bridge_is_on)
++	if (hdmi->bridge_is_on) {
+ 		hdmi_clear_vsi_infoframe(hdmi);
++		if (hdmi->curr_conn) {
++			if (was_dolby)
++				hdmi_config_AVI(hdmi, hdmi->curr_conn,
++						&hdmi->previous_mode);
++			hdmi_config_vendor_specific_infoframe(hdmi,
++							      hdmi->curr_conn,
++							      &hdmi->previous_mode);
++			if (was_dolby)
++				hdmi_config_drm_infoframe(hdmi,
++							  hdmi->curr_conn);
++		}
++	}
+ 	mutex_unlock(&hdmi->mutex);
+ }
+ EXPORT_SYMBOL_GPL(dw_hdmi_bridge_clear_vsi_infoframe);
+-- 
+2.55.0
+

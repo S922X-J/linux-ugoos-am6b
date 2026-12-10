@@ -12,7 +12,7 @@ Read-only inspection of the live AM6B+ (`fw_printenv`, `/flash`, `/proc/cmdline`
 `/proc/iomem`, and `/sys/module/ramoops/parameters/*` on CoreELEC 22 / Linux 5.15.196)
 established the following exact bootloader behavior:
 
-- **Bootloader:** `U-Boot 2015.01` (`aml_dt=g12b_AM6b_b4g`, `ethaddr=90:0e:b3:fd:9e:e9`).
+- **Bootloader:** `U-Boot 2015.01` (`aml_dt=g12b_AM6b_b4g`, `ethaddr=<device-mac>`).
 - **Saved `bootcmd` (already configured by CoreELEC's earlier `aml_autoscript`):**
   ```text
   if test ${bootfromnand} = 1; then setenv bootfromnand 0; saveenv; else run bootfromsd; run bootfromusb; run bootfromemmc; fi; run storeboot
@@ -165,7 +165,7 @@ Wired Ethernet, HDMI display/DRM, Dolby Vision, audio, thermal/OPP, RTC, and USB
 2. Wait for the power LED to turn off, then unplug DC power.
 3. Insert the test microSD card (or remove the CoreELEC USB and insert the test USB).
 4. Connect Ethernet and HDMI, then apply DC power.
-5. Watch your DHCP server / router leases for the AM6B+ MAC (`90:0e:b3:fd:9e:e9`) and
+5. Watch your DHCP server / router leases for the AM6B+ MAC (`<device-mac>`) and
    watch HDMI for the Linux framebuffer console (`console=tty0`).
 
 ### Switching back to CoreELEC

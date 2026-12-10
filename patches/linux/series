@@ -62,3 +62,5 @@
 0062-media-meson-vdec-add-10-bit-and-8-bit-Amlogic-FBC-ou.patch
 0063-drm-meson-add-G12A-G12B-VD2-AFBC-support-and-fix-VD1.patch
 0064-drm-bridge-dw-hdmi-meson-add-HDR10-dynamic-metadata-.patch
+0065-media-meson-vdec-add-time-sliced-multi-instance-HEVC.patch
+0066-clk-meson-g12a-expose-VPU_CLKB_TMP-and-VPU_CLKB-cloc.patch

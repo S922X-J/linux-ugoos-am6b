@@ -43,10 +43,13 @@ eventually supporting related G12B boards and Dolby Vision integration with
   --init` on `linux/`. Linux has case-colliding filenames; keep the host
   checkout sparse (`docs/linux-inspection.sparse`) and run full builds inside
   the case-sensitive ARM64 Colima VM (`am6b-build`).
-- **Hardware access:** Currently **SSH-only to running CoreELEC** (no UART or
-  physical SD card swap). Read-only SSH inspection of the running AM6B+ is fine.
-  Never flash, overwrite boot partitions, or reboot the device into an untested
-  kernel without explicit user confirmation and a verified recovery path.
+- **Hardware access:** AM6B+ (`root@10.11.0.22`) boots from a backed-up CoreELEC
+  USB stick with one-shot auto-reverting `/flash/cfgload` + 90s SSH watchdog for
+  mainline `uInitrd` testing. Direct SSH inspection and non-destructive tests on
+  the AM6B+ do not require prompting; prefer plain single `ssh` / `scp` commands
+  (without `&&` chains or `$(...)`) so CLI prefix auto-approval works cleanly.
+  Still ask before touching eMMC, flashing partitions, or modifying CoreELEC's
+  core files (`kernel.img`, `dtb.img`, `SYSTEM`, `sda2`).
 - Never commit build products, VM disks, credentials, or proprietary firmware
   blobs.
 - Never push to remotes or rewrite shared history without asking.

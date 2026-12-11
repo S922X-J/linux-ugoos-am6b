@@ -25,9 +25,12 @@ CONFIG_PSTORE_CONSOLE=y
 # paired over the onboard BCM43752 uart_A Bluetooth controller.
 CONFIG_BT_LE=y
 
-# Default CMA pool to 256 MiB (matching meson-g12-common.dtsi) for 4K 10-bit
-# HEVC and Dolby Vision FEL video decode buffers.
-CONFIG_CMA_SIZE_MBYTES=256
+# Set CMA pool to 512 MiB (out of 4 GiB RAM) for dual-instance 10-bit HEVC
+# AM10 scatter-FBC decode (4K10 BL + 1080p10 EL Profile 7 FEL). Verified on
+# live AM6B+ silicon that 256 MiB CMA exhausts under concurrent 1080p10+1080p10
+# AM10 allocations (each 4.52 MiB buffer consumes a 5 MiB CMA stride plus per-
+# instance HEVC workspaces and the 33 MiB 4K fb0 framebuffer).
+CONFIG_CMA_SIZE_MBYTES=512
 
 # Support compressed firmware blobs (.xz / .zst) shipped by modern linux-firmware
 # for Wi-Fi (brcmfmac), Bluetooth, and meson-vdec microcode.

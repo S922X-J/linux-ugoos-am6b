@@ -12,7 +12,10 @@ Key board specifics compared to the earlier Ugoos AM6:
 - Reserved ramoops region at 0x07400000 (1 MiB) for pstore panic and
   console logs across warm reboots.
 - USB3 power enable on &gpio_ao GPIOAO_7 and USB2 power on GPIOA_8,
-  with regulator-boot-on on vcc_5v and usb1_pow to avoid boot VBUS drops.
+  with regulator-always-on on vcc_5v and usb1_pow (and regulator-boot-on
+  on usb_pwr_en) to prevent regulator_init_complete VBUS drops.
+- Realtek RTL8211F Gigabit Ethernet PHY on ext_mdio@0 (polled link state;
+  MAC_INTR is not wired on AM6B+).
 - Broadcom BCM43752 (AP6275S) SDIO Wi-Fi (in-band SDIO IRQ, power-on on
   GPIOAO_10) plus UART-A Bluetooth with GPIOX_19 device-wake.
 - I2C3 peripherals: Haoyu HYM8563 RTC at 0x51 and Everest ES8388 analog
@@ -24,8 +27,8 @@ Key board specifics compared to the earlier Ugoos AM6:
 Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
  arch/arm64/boot/dts/amlogic/Makefile          |   1 +
- .../amlogic/meson-g12b-ugoos-am6b-plus.dts    | 652 ++++++++++++++++++
- 2 files changed, 653 insertions(+)
+ .../amlogic/meson-g12b-ugoos-am6b-plus.dts    | 648 ++++++++++++++++++
+ 2 files changed, 649 insertions(+)
  create mode 100644 arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
 
 diff --git a/arch/arm64/boot/dts/amlogic/Makefile b/arch/arm64/boot/dts/amlogic/Makefile
@@ -45,7 +48,7 @@ new file mode 100644
 index 0000000..bf31f62
 --- /dev/null
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
-@@ -0,0 +1,652 @@
+@@ -0,0 +1,648 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Copyright (c) 2019 BayLibre, SAS
@@ -157,10 +160,8 @@ index 0000000..bf31f62
 +		regulator-min-microvolt = <5000000>;
 +		regulator-max-microvolt = <5000000>;
 +		vin-supply = <&main_12v>;
-+
-+		gpio = <&gpio GPIOH_8 GPIO_OPEN_DRAIN>;
-+		enable-active-high;
 +		regulator-boot-on;
++		regulator-always-on;
 +	};
 +
 +	vcc_1v8: regulator-vcc-1v8 {
@@ -224,6 +225,7 @@ index 0000000..bf31f62
 +		gpio = <&gpio GPIOA_8 GPIO_ACTIVE_HIGH>;
 +		enable-active-high;
 +		regulator-boot-on;
++		regulator-always-on;
 +	};
 +
 +	usb_pwr_en: regulator-usb-pwr-en {
@@ -236,6 +238,7 @@ index 0000000..bf31f62
 +		/* Connected to USB3 Type-A port power enable */
 +		gpio = <&gpio_ao GPIOAO_7 GPIO_ACTIVE_HIGH>;
 +		enable-active-high;
++		regulator-boot-on;
 +	};
 +
 +	vddao_1v8: regulator-vddao-1v8 {
@@ -451,17 +454,13 @@ index 0000000..bf31f62
 +
 +&ext_mdio {
 +	external_phy: ethernet-phy@0 {
-+		/* Realtek RTL8211F (0x001cc916) */
++		/* Realtek RTL8211F (0x001cc916); polled link state (no INTB) */
 +		reg = <0>;
 +		max-speed = <1000>;
 +
 +		reset-assert-us = <10000>;
 +		reset-deassert-us = <80000>;
 +		reset-gpios = <&gpio GPIOZ_15 (GPIO_ACTIVE_LOW | GPIO_OPEN_DRAIN)>;
-+
-+		interrupt-parent = <&gpio_intc>;
-+		/* MAC_INTR on GPIOZ_14 */
-+		interrupts = <IRQID_GPIOZ_14 IRQ_TYPE_LEVEL_LOW>;
 +	};
 +};
 +

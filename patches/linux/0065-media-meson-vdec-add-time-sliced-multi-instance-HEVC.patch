@@ -548,7 +548,7 @@ index 4184647..62a1c64 100644
  	} else {
  		/*
  		 * Subsequent slice of the current picture.  cur_frame can be
-@@ -1814,16 +1993,256 @@ static void codec_hevc_fetch_rpm(struct amvdec_session *sess)
+@@ -1814,16 +1993,263 @@ static void codec_hevc_fetch_rpm(struct amvdec_session *sess)
  	}
  }
  
@@ -658,7 +658,7 @@ index 4184647..62a1c64 100644
 +	}
 +
 +	padded_size = ALIGN(payload_size + HEVC_AU_PAD_SIZE, 8);
-+	ret = codec_hevc_ensure_au_buf(sess, padded_size);
++	ret = codec_hevc_ensure_au_buf(sess, padded_size + 64);
 +	if (ret) {
 +		v4l2_m2m_buf_done(src_buf, VB2_BUF_STATE_ERROR);
 +		mutex_unlock(&hevc->lock);
@@ -693,18 +693,25 @@ index 4184647..62a1c64 100644
 +	amvdec_write_dos(core, HEVC_DECODE_MODE2, hevc->rps_set_id);
 +	amvdec_write_dos(core, HEVC_DEC_STATUS_REG, 0);
 +
-+	/* Direct DMA stream feeder bypassing ESPARSER */
++	/*
++	 * Direct DMA stream feeder bypassing ESPARSER.  Preserve upper
++	 * HEVC_STREAM_CONTROL hardware defaults (0x00b14000) via RMW,
++	 * keep WR_PTR strictly below END_ADDR, and latch endian + FIFO
++	 * pointers before asserting stream_fetch_enable (BIT(0)).
++	 */
++	amvdec_clear_dos_bits(core, HEVC_STREAM_CONTROL, BIT(0) | BIT(3));
 +	amvdec_write_dos(core, HEVC_STREAM_START_ADDR, hevc->au_paddr);
 +	amvdec_write_dos(core, HEVC_STREAM_END_ADDR,
-+			 hevc->au_paddr + padded_size);
++			 hevc->au_paddr + hevc->au_size);
 +	amvdec_write_dos(core, HEVC_STREAM_RD_PTR, hevc->au_paddr);
 +	amvdec_write_dos(core, HEVC_STREAM_WR_PTR,
 +			 hevc->au_paddr + padded_size);
-+	amvdec_write_dos_bits(core, HEVC_STREAM_FIFO_CTL, BIT(29));
-+	val = (7 << 4) | BIT(0);
++	val = (7 << 4);
 +	if (core->platform->revision >= VDEC_REVISION_G12A)
 +		val |= (0xf << 25);
-+	amvdec_write_dos(core, HEVC_STREAM_CONTROL, val);
++	amvdec_write_dos_bits(core, HEVC_STREAM_CONTROL, val);
++	amvdec_write_dos_bits(core, HEVC_STREAM_FIFO_CTL, BIT(29));
++	amvdec_write_dos_bits(core, HEVC_STREAM_CONTROL, BIT(0));
 +	amvdec_write_dos(core, HEVC_SHIFT_BYTE_COUNT, 0);
 +	amvdec_write_dos(core, HEVC_DECODE_SIZE,
 +			 payload_size + (hevc->au_paddr & 7));
@@ -806,7 +813,7 @@ index 4184647..62a1c64 100644
  	codec_hevc_setup_decode_head(sess, hevc->is_10bit);
  	codec_hevc_process_segment_header(sess);
  	return codec_hevc_process_segment(sess);
-@@ -1898,6 +2317,13 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+@@ -1898,6 +2324,13 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
  				 "HEVC: persistent decode errors — forcing stream resync\n");
  			hevc->needs_resync = true;
  		}
@@ -820,7 +827,7 @@ index 4184647..62a1c64 100644
  		codec_hevc_ack_discard(sess, false);
  		goto unlock;
  	}
-@@ -1914,13 +2340,54 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+@@ -1914,13 +2347,54 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
  		goto unlock;
  	}
  
@@ -875,7 +882,7 @@ index 4184647..62a1c64 100644
  	sess->keyframe_found = 1;
  	codec_hevc_fetch_rpm(sess);
  	amvdec_write_dos(core, HEVC_AUX_DATA_SIZE,
-@@ -1984,6 +2451,14 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+@@ -1984,6 +2458,14 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
  	 */
  	ret = codec_hevc_process_rpm(sess);
  	if (ret < 0) {
@@ -890,7 +897,7 @@ index 4184647..62a1c64 100644
  		amvdec_abort(sess);
  		goto unlock;
  	}
-@@ -1998,6 +2473,8 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+@@ -1998,6 +2480,8 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
  		u32 height = hevc->height;
  		u32 bitdepth = hevc->is_10bit ? 10 : 8;
  
@@ -953,7 +960,7 @@ index 4184647..62a1c64 100644
  
  unlock:
  	mutex_unlock(&hevc->lock);
-@@ -2020,6 +2537,9 @@ unlock:
+@@ -2020,6 +2544,9 @@ unlock:
  
  static irqreturn_t codec_hevc_isr(struct amvdec_session *sess)
  {
@@ -963,7 +970,7 @@ index 4184647..62a1c64 100644
  	return IRQ_WAKE_THREAD;
  }
  
-@@ -2031,4 +2551,6 @@ struct amvdec_codec_ops codec_hevc_ops = {
+@@ -2031,4 +2558,6 @@ struct amvdec_codec_ops codec_hevc_ops = {
  	.num_pending_bufs = codec_hevc_num_pending_bufs,
  	.drain = codec_hevc_flush_output,
  	.resume = codec_hevc_resume,
@@ -2315,7 +2322,7 @@ index 1939c47..ae2510c 100644
  {
 -	struct amvdec_core *core = sess->core;
 -	struct amvdec_codec_ops *codec_ops = sess->fmt_out->codec_ops;
-+	amvdec_write_dos(core, HEVC_STREAM_CONTROL, 0);
++	amvdec_clear_dos_bits(core, HEVC_STREAM_CONTROL, BIT(0));
 +	amvdec_write_dos(core, DOS_SW_RESET3, DOS_SW_RESET3_HEVC_CORE);
 +	amvdec_write_dos(core, DOS_SW_RESET3, 0);
 +	amvdec_read_dos(core, DOS_SW_RESET3);
@@ -2360,7 +2367,7 @@ index 1939c47..ae2510c 100644
 -	else
 -		regmap_update_bits(core->regmap_ao, AO_RTI_GEN_PWR_SLEEP0,
 -				   GEN_PWR_VDEC_HEVC, GEN_PWR_VDEC_HEVC);
-+	amvdec_write_dos(core, HEVC_STREAM_CONTROL, 0);
++	amvdec_clear_dos_bits(core, HEVC_STREAM_CONTROL, BIT(0));
  }
  
 -static int vdec_hevc_stop(struct amvdec_session *sess)

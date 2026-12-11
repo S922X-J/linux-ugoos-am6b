@@ -12,6 +12,8 @@ No `libdrm`, `ffmpeg`, or other external libraries are required:
 ```sh
 gcc -std=c11 -O2 -Wall -Wextra -Werror tools/dovi-drm-test.c -o dovi-drm-test
 gcc -std=c11 -O2 -Wall -Wextra -Werror tools/dovi-fel-play.c -o dovi-fel-play
+gcc -std=c11 -O2 -Wall -Wextra -Werror tools/am6b-hw-probe.c -o am6b-hw-probe
+gcc -std=c11 -O2 -Wall -Wextra -Werror -pthread tools/vdec-test.c -o vdec-test
 ```
 
 ## Tools
@@ -105,3 +107,28 @@ Examples:
 - `DOVI_RPU_METADATA` blobs must be `<= 4096` bytes (`MESON_DOVI_WORK_BUF_SIZE`)
   and contain a valid CRC32-checked Dolby Vision RPU (`0x19...`, with optional
   Annex-B start code and `0x7c 0x01` HEVC UNSPEC62 header).
+
+### `am6b-hw-probe.c`
+
+Non-visual UAPI hardware probe inspecting `meson-drm` connectors, active mode,
+`OSD1`/`VD1`/`VD2` planes and Amlogic FBC modifiers, `panfrost` BO allocate +
+mmap R/W, `meson-vdec` V4L2 formats (`AM10`, `AM21`, `NM12`), and `/dev/cec0`
+logical/physical address state.
+
+### `vdec-test.c`
+
+Stateful V4L2 M2M HEVC hardware decode test supporting single-instance (`NM12`,
+`AM21`, `AM10` 10-bit scatter FBC) and concurrent dual-instance (`--dual`)
+decoding to verify Patch 0062 (`AM10`) and Patch 0065 (`meson_vdec.hevc_multi=1`).
+
+### `scripts/hw-verify.sh`
+
+Repeatable SSH hardware verification harness that exercises all non-visual
+subsystems (SMP, deferred devices, Gigabit Ethernet, RTC, thermals, CPUfreq,
+SARADC, eMMC/USB, ALSA/HDMI ELD, CEC, `vpu_clkb`, Wi-Fi/BT, DRM/Panfrost/VDEC
+UAPI, Dolby Vision / HDR10+ atomic validation, single/dual HEVC hardware decode,
+and non-destructive storage/thermal checks):
+
+```sh
+scripts/hw-verify.sh root@10.11.0.22
+```

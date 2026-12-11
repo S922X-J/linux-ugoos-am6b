@@ -1164,7 +1164,7 @@
       </div>
       <p class="license-answer">
         <strong>Are any commits in either repository NOT redistributable?</strong>
-        <strong>No — 100% of git commits in both <code>linux-ugoos-am6b</code> (all 78+ commits) and <code>dovi-ko-reverse-eng</code> (all clean-room C11 commits) are open-source and redistributable.</strong>
+        <strong>No — 100% of git commits in both <code>linux-ugoos-am6b</code> (all 80 commits through <code>6aa6f00</code>) and <code>dovi-ko-reverse-eng</code> (through <code>f85bddb</code>) are open-source and redistributable.</strong>
         Zero vendor binaries, zero proprietary firmware, and zero copied proprietary code are committed; all vendor reference artifacts remain strictly inside gitignored <code>artifacts/</code>. Runtime dependencies separate into three explicit tiers:
       </p>
       <div class="license-tiers">
@@ -1211,7 +1211,7 @@
           <span class="badge b-green"><span class="badge-dot"></span>64/66 Verified Clean</span>
           <span>66-Patch Series (<code>0001</code>–<code>0066</code>) — All 66 Verified CLEAN Offline</span>
         </div>
-        <span style="font-size:12px;color:var(--text-muted);">0001–0064 zero-fuzz apply • checkpatch --strict 0e/0w/0c (0062–0064) • W=1 0w (DOVI=y &amp; =n) • ARM64 Image + modules + DTBs PASS • 0065–0066 queued for Colima build</span>
+        <span style="font-size:12px;color:var(--text-muted);">66/66 zero-fuzz apply • checkpatch --strict 0 errors • W=1 0w (DOVI=y, DOVI=n &amp; DRM_MESON=y/DW_HDMI=m) • ARM64 Image + modules + DTBs + CHECK_DTBS=y PASS</span>
       </div>
       <div class="wave-tracks">
         <div class="wave-track">
@@ -1219,7 +1219,7 @@
             <span>Clean-Room DV &amp; Offline Tools (<code>dovi-ko-reverse-eng</code> + <code>tools/</code>)</span>
             <span class="badge b-green">Verified (#21, 0064)</span>
           </div>
-          <p>Fixed VSIF PB4 bits, <code>signal_bit_depth</code> <code>[8,16]</code> clamp, VSVDB v1 12B fallback, chroma pivot cap, signed EL shift. 286/286 tests + UBSan PASS; ARM64 <code>dovi-drm-test.c</code> (<code>--hdr10plus</code>) &amp; <code>dovi-fel-play.c</code> <code>-Wall -Wextra -Werror</code> PASS.</p>
+          <p>Fixed VSIF PB4 bits, <code>signal_bit_depth</code> <code>[8,16]</code> clamp, VSVDB v1 12B fallback, chroma pivot cap, signed EL shift, and two-stage TM-LUT trim/edge-case parity (<code>f85bddb</code>). 287/287 tests + 10k diff sweep + UBSan PASS; ARM64 <code>dovi-drm-test.c</code> (<code>--hdr10plus</code>) &amp; <code>dovi-fel-play.c</code> <code>-Wall -Wextra -Werror</code> PASS.</p>
         </div>
         <div class="wave-track">
           <div class="wave-track-top">
@@ -1233,7 +1233,7 @@
             <span>Video Decode, 10-Bit FBC &amp; Multi-HEVC (<code>0042</code>–<code>0054</code>, <code>0060</code>, <code>0062</code>, <code>0065</code>)</span>
             <span class="badge b-green">0062 &amp; 0065 CLEAN</span>
           </div>
-          <p><code>#13</code> HEVC/MPEG fixes + <code>0062</code> zero-copy <code>V4L2_PIX_FMT_AM21C10</code>/<code>AM21C</code> scatter FBC + pending <code>0065</code> opt-in <code>meson_vdec.hevc_multi=1</code> (unified <code>g12a_hevc_mmu.bin</code>, <code>DOS_SW_RESET3</code>, <code>DECODE_MODE_MULTI_FRAMEBASE=1</code>).</p>
+          <p><code>#13</code> + Claude audit fixes (H-3/VP9 lock, H-4 busy check, H-5 UAF, M-9 async STOP, M-10) + <code>0062</code> zero-copy <code>V4L2_PIX_FMT_AM21C10</code>/<code>AM21C</code> scatter FBC + <code>0065</code> opt-in <code>meson_vdec.hevc_multi=1</code> (unified <code>g12a_hevc_mmu.bin</code>, <code>DOS_SW_RESET3</code>, <code>DECODE_MODE_MULTI_FRAMEBASE=1</code>).</p>
         </div>
         <div class="wave-track">
           <div class="wave-track-top">
@@ -1788,14 +1788,14 @@
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> Proprietary <code>libamcodec</code> + external <code>media_modules-aml</code> (private AMSTREAM ABI, native 10-bit AFBC, <code>vh265_multi</code>).</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patches <code>0042</code>–<code>0054</code>, <code>0060</code>, <code>0062</code> + pending <code>0065</code>: HEVC on G12A/G12B (unified single+multi <code>g12a_hevc_mmu.bin</code>), MMU workspace resume, <code>HEVC_SEI_DAT</code>, zero-copy <code>V4L2_PIX_FMT_AM21C10</code>/<code>AM21C</code> scatter FBC, and opt-in <code>meson_vdec.hevc_multi=1</code> time-sliced multi-HEVC (<code>DOS_SW_RESET3</code> IMEM-preserving switch, <code>DECODE_MODE_MULTI_FRAMEBASE=1</code> bypassing <code>esparser</code>, 2-byte context save).</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patches <code>0042</code>–<code>0054</code>, <code>0060</code>, <code>0062</code>, <code>0065</code>: HEVC on G12A/G12B (unified single+multi <code>g12a_hevc_mmu.bin</code>), MMU workspace resume, <code>HEVC_SEI_DAT</code>, zero-copy <code>V4L2_PIX_FMT_AM21C10</code>/<code>AM21C</code> scatter FBC, and opt-in <code>meson_vdec.hevc_multi=1</code> time-sliced multi-HEVC (<code>DOS_SW_RESET3</code> IMEM-preserving switch, <code>DECODE_MODE_MULTI_FRAMEBASE=1</code> bypassing <code>esparser</code>, 2-byte context save, async STOP).</div>
                   </div>
                 </td>
                 <td class="col-commits">
                   <div class="commit-list">
-                    <code>aacd040</code> <code>a6dacdf</code> <code>7fcaa55</code> <code>a899a21</code>
+                    <code>aacd040</code> <code>a6dacdf</code> <code>7fcaa55</code> <code>a899a21</code> <code>e8be2d0</code> <code>6aa6f00</code>
                   </div>
-                  <div class="sub-note">Patches: <code>0042</code>–<code>0054</code>, <code>0060</code>, <code>0062</code> + pending <code>0065</code></div>
+                  <div class="sub-note">Patches: <code>0042</code>–<code>0054</code>, <code>0060</code>, <code>0062</code>, <code>0065</code></div>
                 </td>
                 <td class="col-license">
                   <div class="badge-stack">
@@ -1813,7 +1813,7 @@
                   <div class="sub-note"><code>0062</code> &amp; <code>0065</code> verified CLEAN offline; Gate 0 dual-HEVC HW test next.</div>
                 </td>
                 <td class="col-notes">
-                  All <code>#13</code> VDEC bugs resolved (<code>#46</code>, <code>#47</code>) and 10-bit zero-copy FBC landed &amp; verified CLEAN in <code>0062</code>. Audited <code>g12a_hevc_mmu.bin</code> as unified single+multi firmware: pending <code>0065</code> adds opt-in <code>meson_vdec.hevc_multi=1</code> (<code>DOS_SW_RESET3</code>, <code>start_decoding_flag</code>+<code>rps_set_id</code>, <code>MBOX1</code> <code>BIT(31)=0</code>) for concurrent BL+EL FEL (see <code>docs/design-multi-hevc-di-vpp-legacy.md</code>).
+                  All <code>#13</code> + Claude audit VDEC bugs resolved (<code>#46</code>, <code>#47</code>, <code>6aa6f00</code>); 10-bit zero-copy FBC (<code>0062</code>) and opt-in <code>meson_vdec.hevc_multi=1</code> (<code>0065</code>: unified <code>g12a_hevc_mmu.bin</code>, <code>DOS_SW_RESET3</code>, <code>start_decoding_flag</code>+<code>rps_set_id</code>, <code>MBOX1</code> <code>BIT(31)=0</code>) are landed &amp; verified CLEAN offline (see <code>docs/design-multi-hevc-di-vpp-legacy.md</code>).
                 </td>
               </tr>
 
@@ -1837,11 +1837,11 @@
                 </td>
                 <td class="col-commits">
                   <div class="commit-list">
-                    <code>bb9f694</code> <code>a6dacdf</code> <code>ab53e59</code> <code>7fcaa55</code> <code>a899a21</code>
+                    <code>bb9f694</code> <code>a6dacdf</code> <code>ab53e59</code> <code>7fcaa55</code> <code>a899a21</code> <code>6aa6f00</code>
                   </div>
                   <div class="commit-repo-tag">dovi-ko-reverse-eng:</div>
                   <div class="commit-list">
-                    <code>251d154</code> <code>fd27d61</code> <code>3fb9a27</code> <code>c462804</code>
+                    <code>251d154</code> <code>fd27d61</code> <code>3fb9a27</code> <code>c462804</code> <code>f85bddb</code>
                   </div>
                   <div class="sub-note">Patches: <code>0055</code>–<code>0059</code>, <code>0061</code>, <code>0063</code></div>
                 </td>
@@ -1902,7 +1902,7 @@
                   <div class="sub-note">Both C11 tools (incl. <code>--hdr10plus</code>) ARM64 <code>-Wall -Wextra -Werror</code> verified offline; live playback &amp; player bridge pending.</div>
                 </td>
                 <td class="col-notes">
-                  Standalone <code>dovi-fel-play.c</code> + <code>dovi-drm-test.c</code> (<code>#32</code>, <code>#43</code>, <code>0064</code>) validate dual-plane VD1+VD2 Profile 7 FEL, per-frame RPU submission, and HDR10+ dynamic VSIF via atomic DRM. Kernel 10-bit scatter FBC is landed (<code>0062</code>/<code>0063</code>) and opt-in dual-HEVC BL+EL decode is staged in pending <code>0065</code>; full media-center playback still requires patching Kodi GBM or mpv.
+                  Standalone <code>dovi-fel-play.c</code> + <code>dovi-drm-test.c</code> (<code>#32</code>, <code>#43</code>, <code>0064</code>) validate dual-plane VD1+VD2 Profile 7 FEL, per-frame RPU submission, and HDR10+ dynamic VSIF via atomic DRM. Kernel 10-bit scatter FBC (<code>0062</code>/<code>0063</code>) and opt-in dual-HEVC BL+EL decode (<code>0065</code>) are landed &amp; verified CLEAN; full media-center playback still requires patching Kodi GBM or mpv.
                 </td>
               </tr>
 
@@ -2129,14 +2129,14 @@
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> Vendor <code>amlogic/media/di_multi</code> hardware motion-adaptive deinterlacer + <code>amvecm</code> (<code>pq.db</code> SR0/SR1/DNLP).</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Pending <code>0066</code> wires DI clock prereq (<code>CLKID_VPU_CLKB_TMP</code>/<code>CLKID_VPU_CLKB</code>; <code>VPU_DI_PRE</code>/<code>POST</code> SRAM already on); no full DI M2M driver yet (use Panfrost GLES shaders). Audited VPP: <code>L_GAMMA</code> <code>0x1400</code> is <code>ENCL</code>/LCD-only; HDMI <code>ENCP</code> uses <code>VPP_POST2_MATRIX</code>/<code>VPP_POST_MATRIX</code> (strictly bypassed during DV).</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patch <code>0066</code> wires DI clock prereq (<code>CLKID_VPU_CLKB_TMP</code>/<code>CLKID_VPU_CLKB</code>; <code>VPU_DI_PRE</code>/<code>POST</code> SRAM already on); no full DI M2M driver yet (use Panfrost GLES shaders). Audited VPP: <code>L_GAMMA</code> <code>0x1400</code> is <code>ENCL</code>/LCD-only; HDMI <code>ENCP</code> uses <code>VPP_POST2_MATRIX</code>/<code>VPP_POST_MATRIX</code> (strictly bypassed during DV).</div>
                   </div>
                 </td>
                 <td class="col-commits">
                   <div class="commit-list">
-                    <code>c5e795f</code> <code>da05d8c</code> <code>0ca727c</code>
+                    <code>c5e795f</code> <code>da05d8c</code> <code>0ca727c</code> <code>e8be2d0</code>
                   </div>
-                  <div class="sub-note">Pending <code>0066</code> (<code>CLKID_VPU_CLKB</code> DI clock prereq)</div>
+                  <div class="sub-note">Patch <code>0066</code> (<code>CLKID_VPU_CLKB</code> DI clock prereq)</div>
                 </td>
                 <td class="col-license">
                   <span class="badge b-green">Redistributable (Blob-Free)</span>
@@ -2167,16 +2167,16 @@
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> No clean-room reference; relies on opaque binary <code>dovi.ko</code>.</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> <code>dovi-ko-reverse-eng</code> (286/286 tests + UBSan), <code>test-patch-series.py</code> (<code>0001</code>–<code>0064</code> zero-fuzz; <code>0065</code>–<code>0066</code> queued), <code>test-meson-dovi.py</code> (bit-exact + UBSan), Colima ARM64 <code>Image</code> + modules + DTBs + <code>CHECK_DTBS=y</code> (0w) + <code>W=1</code> (0w for <code>DOVI=y</code> &amp; <code>=n</code>) + <code>checkpatch --strict</code> (0e/0w/0c on <code>0062</code>–<code>0064</code>), independent kernel review CLEAN, boot kit (<code>#31</code>), FEL &amp; HDR10+ tools (<code>#32</code>, <code>#43</code>, <code>0064</code>).</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> <code>dovi-ko-reverse-eng</code> (287/287 tests + UBSan), <code>test-patch-series.py</code> (<code>0001</code>–<code>0066</code> zero-fuzz), <code>test-meson-dovi.py</code> (bit-exact + 10k TM-LUT diff sweep + UBSan), Colima ARM64 <code>Image</code> + modules + DTBs + <code>CHECK_DTBS=y</code> (0w) + <code>W=1</code> (0w for <code>DOVI=y</code>, <code>=n</code> &amp; built-in <code>DRM_MESON=y/DW_HDMI=m</code>) + <code>checkpatch --strict</code> (0 errors), dual-model audits CLEAN, boot kit (<code>6/6</code> self-tests), FEL &amp; HDR10+ tools.</div>
                   </div>
                 </td>
                 <td class="col-commits">
                   <div class="commit-list">
-                    <code>ae7f2ca</code> <code>a6dacdf</code> <code>7fcaa55</code> <code>0ca727c</code> <code>a899a21</code>
+                    <code>ae7f2ca</code> <code>a6dacdf</code> <code>7fcaa55</code> <code>0ca727c</code> <code>a899a21</code> <code>e8be2d0</code> <code>6aa6f00</code>
                   </div>
                   <div class="commit-repo-tag">dovi-ko-reverse-eng:</div>
                   <div class="commit-list">
-                    <code>251d154</code> <code>fd27d61</code> <code>3fb9a27</code> <code>c462804</code>
+                    <code>251d154</code> <code>fd27d61</code> <code>3fb9a27</code> <code>c462804</code> <code>f85bddb</code>
                   </div>
                 </td>
                 <td class="col-license">
@@ -2248,11 +2248,11 @@
                 </td>
                 <td class="col-commits">
                   <div class="commit-list">
-                    <code>bb9f694</code> <code>a6dacdf</code> <code>ab53e59</code> <code>7fcaa55</code> <code>a899a21</code>
+                    <code>bb9f694</code> <code>a6dacdf</code> <code>ab53e59</code> <code>7fcaa55</code> <code>a899a21</code> <code>6aa6f00</code>
                   </div>
                   <div class="commit-repo-tag">dovi-ko-reverse-eng:</div>
                   <div class="commit-list">
-                    <code>251d154</code> <code>fd27d61</code> <code>3fb9a27</code> <code>c462804</code>
+                    <code>251d154</code> <code>fd27d61</code> <code>3fb9a27</code> <code>c462804</code> <code>f85bddb</code>
                   </div>
                   <div class="sub-note">Patches: <code>0055</code>–<code>0059</code>, <code>0061</code>, <code>0063</code></div>
                 </td>
@@ -2273,13 +2273,13 @@
                   <div class="feature-sub">Proprietary AMSTREAM userspace &amp; decoder ABI</div>
                 </td>
                 <td>
-                  Mainline stateful V4L2 M2M <code>meson-vdec</code> (<code>0042</code>–<code>0054</code>, <code>0060</code>, <code>0062</code> + pending <code>0065</code>)
+                  Mainline stateful V4L2 M2M <code>meson-vdec</code> (<code>0042</code>–<code>0054</code>, <code>0060</code>, <code>0062</code>, <code>0065</code>)
                 </td>
                 <td class="col-commits">
                   <div class="commit-list">
-                    <code>aacd040</code> <code>a6dacdf</code> <code>7fcaa55</code> <code>a899a21</code>
+                    <code>aacd040</code> <code>a6dacdf</code> <code>7fcaa55</code> <code>a899a21</code> <code>e8be2d0</code> <code>6aa6f00</code>
                   </div>
-                  <div class="sub-note">Patches: <code>0042</code>–<code>0054</code>, <code>0060</code>, <code>0062</code> + pending <code>0065</code></div>
+                  <div class="sub-note">Patches: <code>0042</code>–<code>0054</code>, <code>0060</code>, <code>0062</code>, <code>0065</code></div>
                 </td>
                 <td class="col-license">
                   <div class="badge-stack">
@@ -2289,7 +2289,7 @@
                   <div class="spdx-line"><code>GPL-2.0+</code> / UAPI <code>(GPL-2.0+ WITH Linux-syscall-note) OR BSD-3-Clause</code> (uses Group B <code>linux-firmware</code>)</div>
                 </td>
                 <td>
-                  Eliminates proprietary <code>libamcodec</code> userspace binary &amp; private AMSTREAM ioctls for H.264, VP9, MPEG-1/2, and HEVC (<code>#13</code> fixes verified in <code>#47</code>), adds zero-copy 10-bit/8-bit scatter FBC output (<code>V4L2_PIX_FMT_AM21C10</code>/<code>AM21C</code>) in <code>0062</code> (review CLEAN), and stages opt-in <code>meson_vdec.hevc_multi=1</code> dual-HEVC BL+EL decode in pending <code>0065</code> using unified <code>g12a_hevc_mmu.bin</code>.
+                  Eliminates proprietary <code>libamcodec</code> userspace binary &amp; private AMSTREAM ioctls for H.264, VP9, MPEG-1/2, and HEVC (<code>#13</code> + Claude audit fixes verified in <code>6aa6f00</code>), adds zero-copy 10-bit/8-bit scatter FBC output (<code>V4L2_PIX_FMT_AM21C10</code>/<code>AM21C</code>) in <code>0062</code>, and lands opt-in <code>meson_vdec.hevc_multi=1</code> dual-HEVC BL+EL decode in <code>0065</code> using unified <code>g12a_hevc_mmu.bin</code>.
                 </td>
               </tr>
               <tr>
@@ -2398,7 +2398,7 @@
                   <div class="spdx-line"><code>LICENCE.amlogic_vdec</code> (upstream <code>linux-firmware</code>; <code>.xz</code>/<code>.zst</code> supported)</div>
                 </td>
                 <td>
-                  Required by Amlogic's DOS/AMRISC video decode hardware engines. Loaded directly by mainline <code>meson-vdec</code> via standard kernel firmware loader (<code>CONFIG_FW_LOADER_COMPRESS=y</code>). <code>g12a_hevc_mmu.bin</code> is unified single+multi-instance firmware (enabling pending <code>0065</code> without vendor blobs).
+                  Required by Amlogic's DOS/AMRISC video decode hardware engines. Loaded directly by mainline <code>meson-vdec</code> via standard kernel firmware loader (<code>CONFIG_FW_LOADER_COMPRESS=y</code>). <code>g12a_hevc_mmu.bin</code> is unified single+multi-instance firmware (powering <code>0065</code> without vendor blobs).
                 </td>
               </tr>
               <tr>
@@ -2557,7 +2557,7 @@
           </div>
           <ul class="checklist offline-list">
             <li>
-              <strong>Clean-Room Dolby Vision Engine (<code>dovi-ko-reverse-eng</code>):</strong> Full RPU framing, H.265 emulation-prevention strip, MPEG-2 CRC-32, CMv2.9 &amp; CMv4.0 ext blocks, <code>detect_MEL</code>, ST 2084/BT.1886/HLG LUTs, Core 1A/2A/3 register packing, VSVDB v0/v1/v2, and VSEM EMP. <strong>286 Python unit tests + C11 <code>-Werror -fsanitize=undefined</code> selftest passing</strong> after <code>#21</code> fixes.
+              <strong>Clean-Room Dolby Vision Engine (<code>dovi-ko-reverse-eng</code>):</strong> Full RPU framing, H.265 emulation-prevention strip, MPEG-2 CRC-32, CMv2.9 &amp; CMv4.0 ext blocks, <code>detect_MEL</code>, ST 2084/BT.1886/HLG LUTs, Core 1A/2A/3 register packing, VSVDB v0/v1/v2, and VSEM EMP. <strong>287 Python unit tests + C11 <code>-Werror -fsanitize=undefined</code> selftest + 10k TM-LUT differential sweep passing</strong> (<code>f85bddb</code> / <code>6aa6f00</code>).
             </li>
             <li>
               <strong>Real Studio RPU &amp; Live LG OLED VSVDB Parity:</strong> Cross-checked field-for-field against <code>libdovi 3.4.0</code> across 7 studio streams (Profile 5, 7 MEL/FEL, 8.1) and live LG OLED VSVDB (<code>eb0146d000480a7e86607694</code>); kernel <code>meson_dovi_rpu.c</code> + <code>meson_dovi_ctrl.c</code> compiled on host via <code>tests/test-meson-dovi.py</code> with bit-exact <code>memcmp</code> parity across 19 vectors.

@@ -18,9 +18,21 @@ eventually supporting related G12B boards and Dolby Vision integration with
      only with an explicit safe boot/recovery plan).
   3. Port missing vendor media/display/codec capabilities (HEVC 10-bit, deep
      color/HDR, audio, hardware video pipeline) cleanly on top.
-- Maintain Linux mainline patch hygiene: atomic commits, clean C/DTS style,
-  accurate provenance and license headers, and `Signed-off-by` only where
-  appropriate.
+- Load the installed **`linux-kernel-dev`** skill
+  (`~/.gemini/config/skills/linux-kernel-dev/SKILL.md`) whenever writing,
+  fixing, reviewing, or preparing kernel patches, DT bindings, or upstream
+  submissions.
+- Maintain Linux mainline patch hygiene per the full in-tree process docs
+  (`Documentation/process/coding-assistants.rst`, `generated-content.rst`,
+  `submitting-patches.rst`, `submit-checklist.rst`, and subsystem handbooks):
+  atomic commits, clean C/DTS style, accurate SPDX headers and provenance,
+  `Assisted-by:` attribution, explicit disclosure of anything not built or
+  hardware-tested, and **human-only `Signed-off-by:`** (never forge DCO
+  certification as an AI agent; leave `Signed-off-by:` for explicit human
+  review and sign-off).
+- Run pre-submission checks before handing off patches: `checkpatch.pl --strict`,
+  `W=1` builds, `CHECK_DTBS=y`, plus `masoncl/review-prompts` (`/kreview`) and
+  `sashiko-cli local --force-local` when installed.
 - Bias toward writing, compiling, and verifying real patches over writing
   meta-plans or tracking tickets. Keep docs concise and factual.
 - Stop at major milestones or hardware-risk boundaries for user input.

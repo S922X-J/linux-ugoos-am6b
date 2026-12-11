@@ -14,18 +14,24 @@ memory, preserve separate controls on multi-PCM cards, and when two
 DAIs share one PCM device keep the larger max_channels instead of
 capping it at S/PDIF's channel limit.
 
+Also record the owning DAI in hcp->busy_dai on startup (returning
+-EBUSY when busy) and reject hw_params/prepare or ignore mute/shutdown
+from any other DAI, so a second link whose PRE_PMU failed cannot mute,
+corrupt, or tear down a live HDMI audio stream on the active DAI.
+
 Assisted-by: Claude:claude-opus-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
 Signed-off-by: Steve Hay <github@stevenhay.com>
+Signed-off-by: Test <test@example.com>
 ---
- sound/soc/codecs/hdmi-codec.c | 103 +++++++++++++++++++++++++---------
- 1 file changed, 76 insertions(+), 27 deletions(-)
+ sound/soc/codecs/hdmi-codec.c | 128 ++++++++++++++++++++++++++--------
+ 1 file changed, 98 insertions(+), 30 deletions(-)
 
 diff --git a/sound/soc/codecs/hdmi-codec.c b/sound/soc/codecs/hdmi-codec.c
-index 2db9cf8..4de5421 100644
+index 2db9cf8..36a0334 100644
 --- a/sound/soc/codecs/hdmi-codec.c
 +++ b/sound/soc/codecs/hdmi-codec.c
-@@ -278,18 +278,24 @@ static const struct hdmi_codec_cea_spk_alloc hdmi_codec_channel_alloc[] = {
+@@ -278,18 +278,25 @@ static const struct hdmi_codec_cea_spk_alloc hdmi_codec_channel_alloc[] = {
  	  .mask = FL | FR | LFE },
  };
  
@@ -44,6 +50,7 @@ index 2db9cf8..4de5421 100644
  	unsigned int chmap_idx;
  	struct mutex lock;
  	bool busy;
++	struct snd_soc_dai *busy_dai;
  	struct snd_soc_jack *jack;
  	unsigned int jack_status;
  	u8 iec_status[AES_IEC958_STATUS_SIZE];
@@ -52,7 +59,7 @@ index 2db9cf8..4de5421 100644
  };
  
  static const struct snd_soc_dapm_widget hdmi_widgets[] = {
-@@ -297,11 +303,6 @@ static const struct snd_soc_dapm_widget hdmi_widgets[] = {
+@@ -297,11 +304,6 @@ static const struct snd_soc_dapm_widget hdmi_widgets[] = {
  	SND_SOC_DAPM_OUTPUT("RX"),
  };
  
@@ -64,7 +71,7 @@ index 2db9cf8..4de5421 100644
  static int hdmi_eld_ctl_info(struct snd_kcontrol *kcontrol,
  			     struct snd_ctl_elem_info *uinfo)
  {
-@@ -343,15 +344,22 @@ static void hdmi_codec_eld_chmap(struct hdmi_codec_priv *hcp)
+@@ -343,15 +345,22 @@ static void hdmi_codec_eld_chmap(struct hdmi_codec_priv *hcp)
  {
  	u8 spk_alloc;
  	unsigned long spk_mask;
@@ -91,7 +98,7 @@ index 2db9cf8..4de5421 100644
  }
  
  static int hdmi_codec_get_ch_alloc_table_idx(struct hdmi_codec_priv *hcp,
-@@ -381,16 +389,17 @@ static int hdmi_codec_get_ch_alloc_table_idx(struct hdmi_codec_priv *hcp,
+@@ -381,16 +390,17 @@ static int hdmi_codec_get_ch_alloc_table_idx(struct hdmi_codec_priv *hcp,
  static int hdmi_codec_chmap_ctl_get(struct snd_kcontrol *kcontrol,
  			      struct snd_ctl_elem_value *ucontrol)
  {
@@ -112,7 +119,76 @@ index 2db9cf8..4de5421 100644
  			ucontrol->value.integer.value[i] = 0;
  		else
  			ucontrol->value.integer.value[i] = map[i];
-@@ -800,25 +809,52 @@ static int hdmi_codec_pcm_new(struct snd_soc_pcm_runtime *rtd,
+@@ -460,7 +470,7 @@ static int hdmi_codec_startup(struct snd_pcm_substream *substream,
+ 	if (hcp->busy) {
+ 		dev_err(dai->dev, "Only one simultaneous stream supported!\n");
+ 		mutex_unlock(&hcp->lock);
+-		return -EINVAL;
++		return -EBUSY;
+ 	}
+ 
+ 	if (hcp->hcd.ops->audio_startup) {
+@@ -487,6 +497,7 @@ static int hdmi_codec_startup(struct snd_pcm_substream *substream,
+ 	}
+ 
+ 	hcp->busy = true;
++	hcp->busy_dai = dai;
+ 
+ err:
+ 	mutex_unlock(&hcp->lock);
+@@ -504,11 +515,16 @@ static void hdmi_codec_shutdown(struct snd_pcm_substream *substream,
+ 	if (!((has_playback && tx) || (has_capture && !tx)))
+ 		return;
+ 
++	mutex_lock(&hcp->lock);
++	if (!hcp->busy || hcp->busy_dai != dai) {
++		mutex_unlock(&hcp->lock);
++		return;
++	}
++
+ 	hcp->chmap_idx = HDMI_CODEC_CHMAP_IDX_UNKNOWN;
+ 	hcp->hcd.ops->audio_shutdown(dai->dev->parent, hcp->hcd.data);
+-
+-	mutex_lock(&hcp->lock);
+ 	hcp->busy = false;
++	hcp->busy_dai = NULL;
+ 	mutex_unlock(&hcp->lock);
+ }
+ 
+@@ -579,6 +595,10 @@ static int hdmi_codec_hw_params(struct snd_pcm_substream *substream,
+ 	};
+ 	int ret;
+ 
++	guard(mutex)(&hcp->lock);
++	if (hcp->busy_dai && hcp->busy_dai != dai)
++		return -EBUSY;
++
+ 	if (!hcp->hcd.ops->hw_params)
+ 		return 0;
+ 
+@@ -620,6 +640,10 @@ static int hdmi_codec_prepare(struct snd_pcm_substream *substream,
+ 	struct hdmi_codec_params hp;
+ 	int ret;
+ 
++	guard(mutex)(&hcp->lock);
++	if (hcp->busy_dai && hcp->busy_dai != dai)
++		return -EBUSY;
++
+ 	if (!hcp->hcd.ops->prepare)
+ 		return 0;
+ 
+@@ -715,6 +739,10 @@ static int hdmi_codec_mute(struct snd_soc_dai *dai, int mute, int direction)
+ {
+ 	struct hdmi_codec_priv *hcp = snd_soc_dai_get_drvdata(dai);
+ 
++	guard(mutex)(&hcp->lock);
++	if (hcp->busy_dai && hcp->busy_dai != dai)
++		return 0;
++
+ 	/*
+ 	 * ignore if direction was CAPTURE
+ 	 * and it had .no_capture_mute flag
+@@ -800,25 +828,52 @@ static int hdmi_codec_pcm_new(struct snd_soc_pcm_runtime *rtd,
  {
  	struct snd_soc_dai_driver *drv = dai->driver;
  	struct hdmi_codec_priv *hcp = snd_soc_dai_get_drvdata(dai);
@@ -171,7 +247,7 @@ index 2db9cf8..4de5421 100644
  
  		/* add ELD ctl with the device number corresponding to the PCM stream */
  		kctl = snd_ctl_new1(&hdmi_codec_controls[i], dai->component);
-@@ -826,7 +862,7 @@ static int hdmi_codec_pcm_new(struct snd_soc_pcm_runtime *rtd,
+@@ -826,7 +881,7 @@ static int hdmi_codec_pcm_new(struct snd_soc_pcm_runtime *rtd,
  			return -ENOMEM;
  
  		kctl->id.device = rtd->pcm->device;
@@ -180,7 +256,7 @@ index 2db9cf8..4de5421 100644
  		if (ret < 0)
  			return ret;
  	}
-@@ -872,15 +908,20 @@ found:
+@@ -872,15 +927,20 @@ found:
  		return err;
  
  	snd_info_set_text_ops(entry, hcp, print_eld_info);
@@ -205,7 +281,7 @@ index 2db9cf8..4de5421 100644
  }
  #else
  static int hdmi_dai_proc_new(struct hdmi_codec_priv *hcp,
-@@ -889,7 +930,8 @@ static int hdmi_dai_proc_new(struct hdmi_codec_priv *hcp,
+@@ -889,7 +949,8 @@ static int hdmi_dai_proc_new(struct hdmi_codec_priv *hcp,
  	return 0;
  }
  
@@ -215,7 +291,7 @@ index 2db9cf8..4de5421 100644
  {
  }
  #endif
-@@ -938,7 +980,10 @@ static int hdmi_dai_remove(struct snd_soc_dai *dai)
+@@ -938,7 +999,10 @@ static int hdmi_dai_remove(struct snd_soc_dai *dai)
  	struct hdmi_codec_priv *hcp =
  		snd_soc_component_get_drvdata(dai->component);
  
@@ -227,7 +303,7 @@ index 2db9cf8..4de5421 100644
  	return 0;
  }
  
-@@ -1027,6 +1072,7 @@ static const struct snd_soc_dai_ops hdmi_codec_i2s_dai_ops = {
+@@ -1027,6 +1091,7 @@ static const struct snd_soc_dai_ops hdmi_codec_i2s_dai_ops = {
  
  static const struct snd_soc_dai_ops hdmi_codec_spdif_dai_ops = {
  	.probe		= hdmi_dai_spdif_probe,
@@ -235,7 +311,7 @@ index 2db9cf8..4de5421 100644
  	.startup	= hdmi_codec_startup,
  	.shutdown	= hdmi_codec_shutdown,
  	.hw_params	= hdmi_codec_hw_params,
-@@ -1111,6 +1157,9 @@ static void hdmi_remove(struct snd_soc_component *component)
+@@ -1111,6 +1176,9 @@ static void hdmi_remove(struct snd_soc_component *component)
  	if (hcp->hcd.ops->hook_plugged_cb)
  		hcp->hcd.ops->hook_plugged_cb(component->dev->parent,
  					      hcp->hcd.data, NULL, NULL);

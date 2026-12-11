@@ -31,19 +31,19 @@ V4L2_PIX_FMT_HEVC:
 
 Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- drivers/staging/media/meson/vdec/codec_hevc.c | 572 ++++++++++++++++--
- .../media/meson/vdec/codec_hevc_common.c      | 175 ++++--
+ drivers/staging/media/meson/vdec/codec_hevc.c | 650 ++++++++++++++++--
+ .../media/meson/vdec/codec_hevc_common.c      | 175 +++--
  .../media/meson/vdec/codec_hevc_common.h      |  12 +
- drivers/staging/media/meson/vdec/vdec.c       | 446 +++++++++++++-
- drivers/staging/media/meson/vdec/vdec.h       |  61 +-
- .../staging/media/meson/vdec/vdec_helpers.c   |  49 +-
+ drivers/staging/media/meson/vdec/vdec.c       | 513 +++++++++++++-
+ drivers/staging/media/meson/vdec/vdec.h       |  63 +-
+ .../staging/media/meson/vdec/vdec_helpers.c   |  51 +-
  .../staging/media/meson/vdec/vdec_helpers.h   |   5 +
- drivers/staging/media/meson/vdec/vdec_hevc.c  | 269 +++++---
+ drivers/staging/media/meson/vdec/vdec_hevc.c  | 269 ++++++--
  drivers/staging/media/meson/vdec/vdec_hevc.h  |   6 +
- 9 files changed, 1370 insertions(+), 225 deletions(-)
+ 9 files changed, 1515 insertions(+), 229 deletions(-)
 
 diff --git a/drivers/staging/media/meson/vdec/codec_hevc.c b/drivers/staging/media/meson/vdec/codec_hevc.c
-index 49903218ba84..ca0b711f618a 100644
+index 4184647..62a1c64 100644
 --- a/drivers/staging/media/meson/vdec/codec_hevc.c
 +++ b/drivers/staging/media/meson/vdec/codec_hevc.c
 @@ -4,6 +4,8 @@
@@ -137,21 +137,24 @@ index 49903218ba84..ca0b711f618a 100644
  };
  
  static u32 codec_hevc_num_pending_bufs(struct amvdec_session *sess)
-@@ -546,6 +580,28 @@ codec_hevc_get_next_ready_frame(struct codec_hevc *hevc)
+@@ -546,6 +580,31 @@ codec_hevc_get_next_ready_frame(struct codec_hevc *hevc)
  	return ret;
  }
  
 +static void codec_hevc_output_frame(struct amvdec_session *sess,
 +				    struct codec_hevc *hevc,
-+				    struct hevc_frame *frame)
++				    struct hevc_frame *frame,
++				    bool force_last)
 +{
 +	if (sess->multi_instance) {
-+		u32 flags = frame->vbuf_flags;
++		u32 flags = frame->vbuf_flags & ~V4L2_BUF_FLAG_LAST;
 +
-+		if (sess->should_stop && hevc->frames_num <= 1 &&
-+		    !v4l2_m2m_num_src_bufs_ready(sess->m2m_ctx) &&
-+		    !READ_ONCE(sess->cur_src_buf) &&
-+		    !READ_ONCE(sess->held_src_buf))
++		if (force_last ||
++		    (READ_ONCE(sess->should_stop) && hevc->frames_num <= 1 &&
++		     READ_ONCE(sess->status) != STATUS_NEEDS_RESUME &&
++		     !v4l2_m2m_num_src_bufs_ready(sess->m2m_ctx) &&
++		     !READ_ONCE(sess->cur_src_buf) &&
++		     !READ_ONCE(sess->held_src_buf)))
 +			flags |= V4L2_BUF_FLAG_LAST;
 +
 +		amvdec_dst_buf_done_ts(sess, frame->vbuf, V4L2_FIELD_NONE, 0,
@@ -166,17 +169,17 @@ index 49903218ba84..ca0b711f618a 100644
  /* Try to output as many frames as possible */
  static void codec_hevc_show_frames(struct amvdec_session *sess)
  {
-@@ -569,8 +625,7 @@ static void codec_hevc_show_frames(struct amvdec_session *sess)
+@@ -569,8 +628,7 @@ static void codec_hevc_show_frames(struct amvdec_session *sess)
  
  		dev_dbg(sess->core->dev, "DONE frame poc %d; vbuf %u\n",
  			tmp->poc, tmp->vbuf->vb2_buf.index);
 -		amvdec_dst_buf_done_offset(sess, tmp->vbuf, tmp->offset,
 -					   V4L2_FIELD_NONE, 0, false);
-+		codec_hevc_output_frame(sess, hevc, tmp);
++		codec_hevc_output_frame(sess, hevc, tmp, false);
  
  		tmp->show = 0;
  		hevc->frames_num--;
-@@ -587,8 +642,8 @@ static void codec_hevc_show_frames(struct amvdec_session *sess)
+@@ -592,8 +650,8 @@ static void codec_hevc_show_frames(struct amvdec_session *sess)
  }
  
  static void
@@ -187,7 +190,7 @@ index 49903218ba84..ca0b711f618a 100644
  {
  	struct amvdec_core *core = sess->core;
  	u32 revision = core->platform->revision;
-@@ -629,6 +684,48 @@ codec_hevc_setup_workspace(struct amvdec_session *sess,
+@@ -634,6 +692,48 @@ codec_hevc_setup_workspace(struct amvdec_session *sess,
  				 wkaddr + DBLK_DATA2_OFFSET);
  
  	amvdec_write_dos(core, LMEM_DUMP_ADR, wkaddr + LMEM_OFFSET);
@@ -236,7 +239,7 @@ index 49903218ba84..ca0b711f618a 100644
  }
  
  static int codec_hevc_start(struct amvdec_session *sess)
-@@ -636,7 +733,6 @@ static int codec_hevc_start(struct amvdec_session *sess)
+@@ -641,7 +741,6 @@ static int codec_hevc_start(struct amvdec_session *sess)
  	struct amvdec_core *core = sess->core;
  	struct codec_hevc *hevc;
  	u32 val;
@@ -244,7 +247,7 @@ index 49903218ba84..ca0b711f618a 100644
  	int ret;
  
  	hevc = kzalloc(sizeof(*hevc), GFP_KERNEL);
-@@ -651,9 +747,9 @@ static int codec_hevc_start(struct amvdec_session *sess)
+@@ -656,9 +755,9 @@ static int codec_hevc_start(struct amvdec_session *sess)
  	 * This prevents spurious "Couldn't find ref. frame" warnings and
  	 * corrupted output when the decoder is started mid-broadcast.
  	 */
@@ -256,7 +259,7 @@ index 49903218ba84..ca0b711f618a 100644
  
  	/* Allocate memory for the HEVC decoder's state */
  	hevc->workspace_vaddr = dma_alloc_coherent(core->dev, SIZE_WORKSPACE,
-@@ -664,44 +760,36 @@ static int codec_hevc_start(struct amvdec_session *sess)
+@@ -669,44 +768,36 @@ static int codec_hevc_start(struct amvdec_session *sess)
  		goto free_hevc;
  	}
  
@@ -322,7 +325,7 @@ index 49903218ba84..ca0b711f618a 100644
  	amvdec_write_dos(core, HEVC_WAIT_FLAG, 1);
  
  	/* clear mailbox interrupt */
-@@ -717,20 +805,6 @@ static int codec_hevc_start(struct amvdec_session *sess)
+@@ -722,20 +813,6 @@ static int codec_hevc_start(struct amvdec_session *sess)
  	amvdec_write_dos(core, HEVC_DECODE_MODE, DECODE_MODE_SINGLE);
  	amvdec_write_dos(core, HEVC_DECODE_MODE2, 0);
  
@@ -343,17 +346,100 @@ index 49903218ba84..ca0b711f618a 100644
  	return 0;
  
  free_workspace:
-@@ -747,8 +821,7 @@ static void __codec_hevc_flush_output(struct amvdec_session *sess)
+@@ -752,8 +829,55 @@ static void __codec_hevc_flush_output(struct amvdec_session *sess)
  	struct hevc_frame *tmp, *n;
  
  	while ((tmp = codec_hevc_get_next_ready_frame(hevc))) {
 -		amvdec_dst_buf_done_offset(sess, tmp->vbuf, tmp->offset,
 -					   V4L2_FIELD_NONE, 0, false);
-+		codec_hevc_output_frame(sess, hevc, tmp);
++		codec_hevc_output_frame(sess, hevc, tmp, false);
++		tmp->show = 0;
++		hevc->frames_num--;
++	}
++
++	list_for_each_entry_safe(tmp, n, &hevc->ref_frames_list, list) {
++		list_del(&tmp->list);
++		kfree(tmp);
++	}
++
++	hevc->cur_frame = NULL;
++	hevc->col_frame = NULL;
++}
++
++static bool codec_hevc_complete_empty_last(struct amvdec_session *sess)
++{
++	struct vb2_v4l2_buffer *vbuf;
++	unsigned int i;
++
++	vbuf = v4l2_m2m_dst_buf_remove(sess->m2m_ctx);
++	if (!vbuf)
++		return false;
++
++	for (i = 0; i < vbuf->vb2_buf.num_planes; i++)
++		vb2_set_plane_payload(&vbuf->vb2_buf, i, 0);
++
++	vbuf->field = V4L2_FIELD_NONE;
++	vbuf->sequence = sess->sequence_cap++;
++	vbuf->flags |= V4L2_BUF_FLAG_LAST;
++	v4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_DONE);
++	return true;
++}
++
++static void codec_hevc_drain_multi_locked(struct amvdec_session *sess)
++{
++	struct codec_hevc *hevc = sess->priv;
++	struct hevc_frame *tmp, *n;
++	bool had_frames = false;
++
++	if (READ_ONCE(sess->eos_sent)) {
++		if (READ_ONCE(sess->need_last_buf) &&
++		    codec_hevc_complete_empty_last(sess))
++			WRITE_ONCE(sess->need_last_buf, false);
++		return;
++	}
++
++	while ((tmp = codec_hevc_get_next_ready_frame(hevc))) {
++		had_frames = true;
++		codec_hevc_output_frame(sess, hevc, tmp, hevc->frames_num <= 1);
  		tmp->show = 0;
  		hevc->frames_num--;
  	}
-@@ -788,6 +861,13 @@ static int codec_hevc_stop(struct amvdec_session *sess)
+@@ -765,17 +889,33 @@ static void __codec_hevc_flush_output(struct amvdec_session *sess)
+ 
+ 	hevc->cur_frame = NULL;
+ 	hevc->col_frame = NULL;
++
++	if (!had_frames) {
++		if (!codec_hevc_complete_empty_last(sess))
++			WRITE_ONCE(sess->need_last_buf, true);
++		amvdec_queue_eos_event(sess);
++	}
+ }
+ 
+ static void codec_hevc_flush_output(struct amvdec_session *sess)
+ {
+ 	struct codec_hevc *hevc = sess->priv;
++	enum amvdec_status status;
+ 
+ 	if (!hevc)
+ 		return;
+ 
+ 	mutex_lock(&hevc->lock);
+-	__codec_hevc_flush_output(sess);
++	status = READ_ONCE(sess->status);
++	if (sess->multi_instance && READ_ONCE(sess->should_stop) &&
++	    !READ_ONCE(sess->stopping) &&
++	    (status == STATUS_RUNNING || status == STATUS_INIT) &&
++	    !v4l2_m2m_num_src_bufs_ready(sess->m2m_ctx) &&
++	    !READ_ONCE(sess->cur_src_buf) &&
++	    !READ_ONCE(sess->held_src_buf))
++		codec_hevc_drain_multi_locked(sess);
++	else
++		__codec_hevc_flush_output(sess);
+ 	mutex_unlock(&hevc->lock);
+ }
+ 
+@@ -796,6 +936,13 @@ static int codec_hevc_stop(struct amvdec_session *sess)
  		dma_free_coherent(core->dev, SIZE_AUX,
  				  hevc->aux_vaddr, hevc->aux_paddr);
  
@@ -367,7 +453,7 @@ index 49903218ba84..ca0b711f618a 100644
  	codec_hevc_free_fbc_buffers(sess, &hevc->common);
  	mutex_unlock(&hevc->lock);
  	mutex_destroy(&hevc->lock);
-@@ -833,7 +913,7 @@ codec_hevc_prepare_new_frame(struct amvdec_session *sess)
+@@ -841,7 +988,7 @@ codec_hevc_prepare_new_frame(struct amvdec_session *sess)
  
  	new_frame = kzalloc(sizeof(*new_frame), GFP_KERNEL);
  	if (!new_frame)
@@ -376,7 +462,7 @@ index 49903218ba84..ca0b711f618a 100644
  
  	/*
  	 * Avoid aliasing a CAPTURE buffer that is still referenced in
-@@ -857,18 +937,31 @@ codec_hevc_prepare_new_frame(struct amvdec_session *sess)
+@@ -865,18 +1012,31 @@ codec_hevc_prepare_new_frame(struct amvdec_session *sess)
  	}
  
  	if (!vbuf) {
@@ -411,7 +497,7 @@ index 49903218ba84..ca0b711f618a 100644
  
  	list_add_tail(&new_frame->list, &hevc->ref_frames_list);
  	hevc->frames_num++;
-@@ -910,7 +1003,7 @@ static void codec_hevc_ack_discard(struct amvdec_session *sess, bool drop_ts)
+@@ -918,7 +1078,7 @@ static void codec_hevc_ack_discard(struct amvdec_session *sess, bool drop_ts)
  {
  	struct amvdec_core *core = sess->core;
  
@@ -420,7 +506,7 @@ index 49903218ba84..ca0b711f618a 100644
  		u32 offset = amvdec_read_dos(core, HEVC_SHIFT_BYTE_COUNT);
  		struct amvdec_timestamp *tmp, *n;
  		unsigned long flags;
-@@ -983,6 +1076,7 @@ static void codec_hevc_reset_stream_state(struct amvdec_session *sess)
+@@ -991,6 +1151,7 @@ static void codec_hevc_reset_stream_state(struct amvdec_session *sess)
  	hevc->consecutive_ref_errors = 0;
  	hevc->needs_resync            = false;
  	hevc->stream_synced           = false;
@@ -428,7 +514,7 @@ index 49903218ba84..ca0b711f618a 100644
  	amvdec_write_dos(sess->core, HEVC_AUX_DATA_SIZE,
  			 (((SIZE_AUX) >> 4) << 16) | 0);
  }
-@@ -1602,12 +1696,30 @@ static int codec_hevc_process_segment(struct amvdec_session *sess)
+@@ -1612,12 +1773,30 @@ static int codec_hevc_process_segment(struct amvdec_session *sess)
  
  	/* First slice of a new picture */
  	if (slice_segment_address == 0) {
@@ -462,7 +548,7 @@ index 49903218ba84..ca0b711f618a 100644
  	} else {
  		/*
  		 * Subsequent slice of the current picture.  cur_frame can be
-@@ -1804,16 +1916,247 @@ static void codec_hevc_fetch_rpm(struct amvdec_session *sess)
+@@ -1814,16 +1993,256 @@ static void codec_hevc_fetch_rpm(struct amvdec_session *sess)
  	}
  }
  
@@ -665,6 +751,15 @@ index 49903218ba84..ca0b711f618a 100644
 +
 +	if (show_frames)
 +		codec_hevc_show_frames(sess);
++
++	if (state != VB2_BUF_STATE_ERROR &&
++	    READ_ONCE(sess->should_stop) &&
++	    !READ_ONCE(sess->stopping) &&
++	    (READ_ONCE(sess->status) == STATUS_RUNNING ||
++	     READ_ONCE(sess->status) == STATUS_INIT) &&
++	    !v4l2_m2m_num_src_bufs_ready(sess->m2m_ctx) &&
++	    !READ_ONCE(sess->held_src_buf))
++		codec_hevc_drain_multi_locked(sess);
 +}
 +
 +static void codec_hevc_hold_multi_au(struct amvdec_session *sess)
@@ -711,7 +806,7 @@ index 49903218ba84..ca0b711f618a 100644
  	codec_hevc_setup_decode_head(sess, hevc->is_10bit);
  	codec_hevc_process_segment_header(sess);
  	return codec_hevc_process_segment(sess);
-@@ -1888,6 +2231,13 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+@@ -1898,6 +2317,13 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
  				 "HEVC: persistent decode errors — forcing stream resync\n");
  			hevc->needs_resync = true;
  		}
@@ -725,7 +820,7 @@ index 49903218ba84..ca0b711f618a 100644
  		codec_hevc_ack_discard(sess, false);
  		goto unlock;
  	}
-@@ -1904,13 +2254,54 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+@@ -1914,13 +2340,54 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
  		goto unlock;
  	}
  
@@ -780,7 +875,7 @@ index 49903218ba84..ca0b711f618a 100644
  	sess->keyframe_found = 1;
  	codec_hevc_fetch_rpm(sess);
  	amvdec_write_dos(core, HEVC_AUX_DATA_SIZE,
-@@ -1974,6 +2365,14 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+@@ -1984,6 +2451,14 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
  	 */
  	ret = codec_hevc_process_rpm(sess);
  	if (ret < 0) {
@@ -795,7 +890,7 @@ index 49903218ba84..ca0b711f618a 100644
  		amvdec_abort(sess);
  		goto unlock;
  	}
-@@ -1988,6 +2387,8 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+@@ -1998,6 +2473,8 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
  		u32 height = hevc->height;
  		u32 bitdepth = hevc->is_10bit ? 10 : 8;
  
@@ -804,7 +899,7 @@ index 49903218ba84..ca0b711f618a 100644
  		/*
  		 * Release hevc->lock before amvdec_src_change_crop(), which may
  		 * synchronously invoke codec_hevc_resume() on the fast path
-@@ -1996,12 +2397,52 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+@@ -2006,12 +2483,52 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
  		mutex_unlock(&hevc->lock);
  		amvdec_src_change_crop(sess, width, height, &compose, 16,
  				       bitdepth);
@@ -858,7 +953,7 @@ index 49903218ba84..ca0b711f618a 100644
  
  unlock:
  	mutex_unlock(&hevc->lock);
-@@ -2010,6 +2451,9 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+@@ -2020,6 +2537,9 @@ unlock:
  
  static irqreturn_t codec_hevc_isr(struct amvdec_session *sess)
  {
@@ -868,7 +963,7 @@ index 49903218ba84..ca0b711f618a 100644
  	return IRQ_WAKE_THREAD;
  }
  
-@@ -2021,4 +2465,6 @@ struct amvdec_codec_ops codec_hevc_ops = {
+@@ -2031,4 +2551,6 @@ struct amvdec_codec_ops codec_hevc_ops = {
  	.num_pending_bufs = codec_hevc_num_pending_bufs,
  	.drain = codec_hevc_flush_output,
  	.resume = codec_hevc_resume,
@@ -876,7 +971,7 @@ index 49903218ba84..ca0b711f618a 100644
 +	.run = codec_hevc_run,
  };
 diff --git a/drivers/staging/media/meson/vdec/codec_hevc_common.c b/drivers/staging/media/meson/vdec/codec_hevc_common.c
-index f534b264f38f..45a60e227d31 100644
+index f534b26..45a60e2 100644
 --- a/drivers/staging/media/meson/vdec/codec_hevc_common.c
 +++ b/drivers/staging/media/meson/vdec/codec_hevc_common.c
 @@ -66,36 +66,26 @@ static void codec_hevc_setup_buffers_gxbb(struct amvdec_session *sess,
@@ -1202,7 +1297,7 @@ index f534b264f38f..45a60e227d31 100644
  }
  EXPORT_SYMBOL_GPL(codec_hevc_setup_buffers);
 diff --git a/drivers/staging/media/meson/vdec/codec_hevc_common.h b/drivers/staging/media/meson/vdec/codec_hevc_common.h
-index 7587557b75bc..d0ad87a9ebb1 100644
+index 7587557..d0ad87a 100644
 --- a/drivers/staging/media/meson/vdec/codec_hevc_common.h
 +++ b/drivers/staging/media/meson/vdec/codec_hevc_common.h
 @@ -29,6 +29,10 @@ struct codec_hevc_common {
@@ -1232,7 +1327,7 @@ index 7587557b75bc..d0ad87a9ebb1 100644
  			     struct codec_hevc_common *comm,
  			     int is_10bit);
 diff --git a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meson/vdec/vdec.c
-index 62d9208e494b..21eaa3f2a22a 100644
+index b97221e..0913cef 100644
 --- a/drivers/staging/media/meson/vdec/vdec.c
 +++ b/drivers/staging/media/meson/vdec/vdec.c
 @@ -23,6 +23,7 @@
@@ -1243,7 +1338,7 @@ index 62d9208e494b..21eaa3f2a22a 100644
  
  struct dummy_buf {
  	struct vb2_v4l2_buffer vb;
-@@ -32,6 +33,21 @@ struct dummy_buf {
+@@ -32,6 +33,30 @@ struct dummy_buf {
  /* 16 MiB for parsed bitstream swap exchange */
  #define SIZE_VIFIFO SZ_16M
  
@@ -1257,15 +1352,24 @@ index 62d9208e494b..21eaa3f2a22a 100644
 +
 +static bool vdec_use_hevc_multi(struct amvdec_session *sess)
 +{
-+	return hevc_multi && sess->fmt_out->pixfmt == V4L2_PIX_FMT_HEVC &&
-+	       sess->fmt_out->codec_ops->can_run &&
-+	       sess->fmt_out->codec_ops->run;
++	if (!hevc_multi || sess->fmt_out->pixfmt != V4L2_PIX_FMT_HEVC ||
++	    !sess->fmt_out->codec_ops->can_run ||
++	    !sess->fmt_out->codec_ops->run)
++		return false;
++
++	if (sess->core->platform->revision < VDEC_REVISION_G12A) {
++		dev_warn_once(sess->core->dev,
++			      "hevc_multi requires G12A or newer; falling back to single-instance\n");
++		return false;
++	}
++
++	return true;
 +}
 +
  static u32 get_output_size(u32 width, u32 height)
  {
  	return ALIGN(width * height, SZ_64K);
-@@ -142,11 +158,206 @@ vdec_queue_recycle(struct amvdec_session *sess, struct vb2_buffer *vb)
+@@ -142,11 +167,251 @@ vdec_queue_recycle(struct amvdec_session *sess, struct vb2_buffer *vb)
  	mutex_unlock(&sess->bufs_recycle_lock);
  }
  
@@ -1294,15 +1398,58 @@ index 62d9208e494b..21eaa3f2a22a 100644
 +	schedule_work(&core->sched_work);
 +}
 +
++static bool vdec_multi_needs_drain(struct amvdec_session *sess)
++{
++	enum amvdec_status status = READ_ONCE(sess->status);
++
++	if (!READ_ONCE(sess->should_stop) || sess->stopping)
++		return false;
++
++	if (status != STATUS_RUNNING && status != STATUS_INIT)
++		return false;
++
++	if (READ_ONCE(sess->eos_sent)) {
++		if (!READ_ONCE(sess->need_last_buf) ||
++		    !v4l2_m2m_num_dst_bufs_ready(sess->m2m_ctx))
++			return false;
++	}
++
++	if (v4l2_m2m_num_src_bufs_ready(sess->m2m_ctx) ||
++	    READ_ONCE(sess->cur_src_buf) ||
++	    READ_ONCE(sess->held_src_buf))
++		return false;
++
++	return true;
++}
++
 +static void vdec_sched_work(struct work_struct *work)
 +{
 +	struct amvdec_core *core =
 +		container_of(work, struct amvdec_core, sched_work);
++	struct amvdec_session *drain_sess = NULL;
 +	struct amvdec_session *sess = NULL;
 +	struct amvdec_session *cand;
 +	unsigned long flags;
 +	u64 seq = 0;
 +	int ret;
++
++	spin_lock_irqsave(&core->sched_lock, flags);
++	list_for_each_entry(cand, &core->active_sessions, sched_node) {
++		if (cand == core->running_sess)
++			continue;
++		if (vdec_multi_needs_drain(cand) &&
++		    cand->fmt_out->codec_ops->drain) {
++			drain_sess = cand;
++			break;
++		}
++	}
++	spin_unlock_irqrestore(&core->sched_lock, flags);
++
++	if (drain_sess && drain_sess->priv) {
++		drain_sess->fmt_out->codec_ops->drain(drain_sess);
++		if (!vdec_multi_needs_drain(drain_sess))
++			schedule_work(&core->sched_work);
++	}
 +
 +	spin_lock_irqsave(&core->sched_lock, flags);
 +	if (core->running_sess || core->timeout_in_progress) {
@@ -1371,6 +1518,7 @@ index 62d9208e494b..21eaa3f2a22a 100644
 +
 +	vdec_hevc_stop_amrisc(core);
 +	synchronize_irq(core->irq);
++	vdec_hevc_reset_core(core);
 +
 +	spin_lock_irqsave(&core->sched_lock, flags);
 +	if (core->running_sess != sess || core->run_seq != seq) {
@@ -1446,6 +1594,7 @@ index 62d9208e494b..21eaa3f2a22a 100644
 +	if (was_running) {
 +		vdec_hevc_stop_amrisc(core);
 +		synchronize_irq(core->irq);
++		vdec_hevc_reset_core(core);
 +		cancel_delayed_work_sync(&core->run_timeout_work);
 +
 +		spin_lock_irqsave(&core->sched_lock, flags);
@@ -1468,12 +1617,12 @@ index 62d9208e494b..21eaa3f2a22a 100644
 -	schedule_work(&sess->esparser_queue_work);
 +	if (sess->multi_instance)
 +		schedule_work(&sess->core->sched_work);
-+	else
++	else if (READ_ONCE(sess->status) != STATUS_STOPPED && sess->vififo_size)
 +		schedule_work(&sess->esparser_queue_work);
  }
  
  static void vdec_m2m_job_abort(void *priv)
-@@ -284,10 +495,20 @@ static void vdec_vb2_buf_queue(struct vb2_buffer *vb)
+@@ -284,10 +549,23 @@ static void vdec_vb2_buf_queue(struct vb2_buffer *vb)
  	struct v4l2_m2m_ctx *m2m_ctx = sess->m2m_ctx;
  
  	v4l2_m2m_buf_queue(m2m_ctx, vbuf);
@@ -1491,10 +1640,13 @@ index 62d9208e494b..21eaa3f2a22a 100644
 +		return;
 +	}
 +
++	if (READ_ONCE(sess->status) == STATUS_STOPPED || !sess->vififo_size)
++		return;
++
  	if (sess->streamon_cap &&
  	    vb->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE &&
  	    vdec_codec_needs_recycle(sess))
-@@ -302,11 +523,29 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
+@@ -302,11 +580,29 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
  	struct amvdec_codec_ops *codec_ops = sess->fmt_out->codec_ops;
  	struct amvdec_core *core = sess->core;
  	struct vb2_v4l2_buffer *buf;
@@ -1527,7 +1679,7 @@ index 62d9208e494b..21eaa3f2a22a 100644
  	}
  
  	if (q->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE)
-@@ -322,14 +561,69 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
+@@ -322,14 +618,70 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
  	    sess->changed_format) {
  		if (codec_ops->resume)
  			codec_ops->resume(sess);
@@ -1558,9 +1710,10 @@ index 62d9208e494b..21eaa3f2a22a 100644
 +			goto bufs_done;
 +		}
 +
-+		sess->should_stop = 0;
++		WRITE_ONCE(sess->should_stop, 0);
++		WRITE_ONCE(sess->need_last_buf, false);
 +		spin_lock_irqsave(&sess->ts_spinlock, flags);
-+		sess->eos_sent = false;
++		WRITE_ONCE(sess->eos_sent, false);
 +		spin_unlock_irqrestore(&sess->ts_spinlock, flags);
 +		sess->keyframe_found = 0;
 +		sess->last_offset = 0;
@@ -1599,10 +1752,16 @@ index 62d9208e494b..21eaa3f2a22a 100644
  
  	sess->vififo_size = SIZE_VIFIFO;
  	sess->vififo_vaddr =
-@@ -341,7 +635,17 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
+@@ -337,11 +689,23 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
+ 				   &sess->vififo_paddr, GFP_KERNEL);
+ 	if (!sess->vififo_vaddr) {
+ 		dev_err(sess->core->dev, "Failed to request VIFIFO buffer\n");
++		sess->vififo_size = 0;
+ 		ret = -ENOMEM;
  		goto bufs_done;
  	}
  
+-	sess->should_stop = 0;
 +	mutex_lock(&core->hevc_power_lock);
 +	if (core->cur_sess || core->active_multi_sessions > 0) {
 +		mutex_unlock(&core->hevc_power_lock);
@@ -1610,14 +1769,15 @@ index 62d9208e494b..21eaa3f2a22a 100644
 +		goto vififo_free;
 +	}
 +
- 	sess->should_stop = 0;
++	WRITE_ONCE(sess->should_stop, 0);
++	WRITE_ONCE(sess->need_last_buf, false);
 +	spin_lock_irqsave(&sess->ts_spinlock, flags);
-+	sess->eos_sent = false;
++	WRITE_ONCE(sess->eos_sent, false);
 +	spin_unlock_irqrestore(&sess->ts_spinlock, flags);
  	sess->keyframe_found = 0;
  	sess->last_offset = 0;
  	sess->wrap_count = 0;
-@@ -351,8 +655,10 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
+@@ -351,8 +715,10 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
  	v4l2_ctrl_s_ctrl(sess->ctrl_min_buf_capture, 1);
  
  	ret = vdec_poweron(sess);
@@ -1629,7 +1789,7 @@ index 62d9208e494b..21eaa3f2a22a 100644
  
  	sess->sequence_cap = 0;
  	sess->sequence_out = 0;
-@@ -361,7 +667,10 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
+@@ -361,13 +727,18 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
  						   "vdec_recycle");
  
  	sess->status = STATUS_INIT;
@@ -1640,7 +1800,15 @@ index 62d9208e494b..21eaa3f2a22a 100644
  	schedule_work(&sess->esparser_queue_work);
  	return 0;
  
-@@ -418,15 +727,58 @@ static void vdec_stop_streaming(struct vb2_queue *q)
+ vififo_free:
+ 	dma_free_coherent(sess->core->dev, sess->vififo_size,
+ 			  sess->vififo_vaddr, sess->vififo_paddr);
++	sess->vififo_vaddr = NULL;
++	sess->vififo_size = 0;
+ bufs_done:
+ 	while ((buf = v4l2_m2m_src_buf_remove(sess->m2m_ctx)))
+ 		v4l2_m2m_buf_done(buf, VB2_BUF_STATE_QUEUED);
+@@ -418,15 +789,59 @@ static void vdec_stop_streaming(struct vb2_queue *q)
  	struct amvdec_codec_ops *codec_ops = sess->fmt_out->codec_ops;
  	struct amvdec_core *core = sess->core;
  	struct vb2_v4l2_buffer *buf;
@@ -1680,7 +1848,8 @@ index 62d9208e494b..21eaa3f2a22a 100644
 +			vdec_reset_bufs_recycle(sess);
 +			kfree(sess->priv);
 +			sess->priv = NULL;
-+			sess->bitdepth = 0;
++			WRITE_ONCE(sess->should_stop, 1);
++			WRITE_ONCE(sess->need_last_buf, false);
 +			sess->multi_instance = false;
 +			sess->stopping = false;
 +			WRITE_ONCE(sess->status, STATUS_STOPPED);
@@ -1703,12 +1872,11 @@ index 62d9208e494b..21eaa3f2a22a 100644
  		vdec_free_canvas(sess);
  		dma_free_coherent(sess->core->dev, sess->vififo_size,
  				  sess->vififo_vaddr, sess->vififo_paddr);
-@@ -434,12 +786,21 @@ static void vdec_stop_streaming(struct vb2_queue *q)
+@@ -436,11 +851,20 @@ static void vdec_stop_streaming(struct vb2_queue *q)
  		vdec_reset_bufs_recycle(sess);
  		kfree(sess->priv);
  		sess->priv = NULL;
 -		core->cur_sess = NULL;
- 		sess->bitdepth = 0;
  		sess->status = STATUS_STOPPED;
  	}
  
@@ -1726,55 +1894,56 @@ index 62d9208e494b..21eaa3f2a22a 100644
  		while ((buf = v4l2_m2m_src_buf_remove(sess->m2m_ctx)))
  			v4l2_m2m_buf_done(buf, VB2_BUF_STATE_ERROR);
  
-@@ -810,8 +1171,13 @@ vdec_decoder_cmd(struct file *file, void *fh, struct v4l2_decoder_cmd *cmd)
+@@ -820,8 +1244,16 @@ vdec_decoder_cmd(struct file *file, void *fh, struct v4l2_decoder_cmd *cmd)
  		return 0;
  
  	if (cmd->cmd == V4L2_DEC_CMD_START) {
 +		unsigned long flags;
 +
++		mutex_lock(&sess->lock);
  		v4l2_m2m_clear_state(sess->m2m_ctx);
- 		sess->should_stop = 0;
+-		sess->should_stop = 0;
++		WRITE_ONCE(sess->should_stop, 0);
++		WRITE_ONCE(sess->need_last_buf, false);
 +		spin_lock_irqsave(&sess->ts_spinlock, flags);
-+		sess->eos_sent = false;
++		WRITE_ONCE(sess->eos_sent, false);
 +		spin_unlock_irqrestore(&sess->ts_spinlock, flags);
++		mutex_unlock(&sess->lock);
  		return 0;
  	}
  
-@@ -825,6 +1191,33 @@ vdec_decoder_cmd(struct file *file, void *fh, struct v4l2_decoder_cmd *cmd)
+@@ -831,6 +1263,30 @@ vdec_decoder_cmd(struct file *file, void *fh, struct v4l2_decoder_cmd *cmd)
  
- 	v4l2_m2m_mark_stopped(sess->m2m_ctx);
+ 	dev_dbg(dev, "Received V4L2_DEC_CMD_STOP\n");
  
++	mutex_lock(&sess->lock);
 +	if (sess->multi_instance) {
 +		struct amvdec_core *core = sess->core;
++		bool drain_now = false;
++		unsigned long flags;
 +
-+		schedule_work(&core->sched_work);
-+		wait_event_timeout(core->sched_wq,
-+				   (!v4l2_m2m_num_src_bufs_ready(sess->m2m_ctx) &&
-+				    !READ_ONCE(sess->cur_src_buf) &&
-+				    !READ_ONCE(sess->held_src_buf) &&
-+				    READ_ONCE(core->running_sess) != sess) ||
-+				   READ_ONCE(sess->status) == STATUS_STOPPED ||
-+				   READ_ONCE(sess->status) == STATUS_NEEDS_RESUME,
-+				   msecs_to_jiffies(AMVDEC_RUN_TIMEOUT_MS * 2));
++		WRITE_ONCE(sess->should_stop, 1);
++		v4l2_m2m_mark_stopped(sess->m2m_ctx);
 +
-+		mutex_lock(&sess->lock);
-+		if (sess->multi_instance && sess->priv &&
-+		    sess->status != STATUS_STOPPED && codec_ops->drain) {
-+			u32 pending = codec_ops->num_pending_bufs ?
-+				      codec_ops->num_pending_bufs(sess) : 0;
++		spin_lock_irqsave(&core->sched_lock, flags);
++		if (!sess->stopping && core->running_sess != sess &&
++		    vdec_multi_needs_drain(sess))
++			drain_now = true;
++		spin_unlock_irqrestore(&core->sched_lock, flags);
 +
++		if (drain_now && sess->priv && codec_ops->drain)
 +			codec_ops->drain(sess);
-+			if (!pending)
-+				amvdec_queue_eos_event(sess);
-+		}
++		else
++			schedule_work(&core->sched_work);
 +		mutex_unlock(&sess->lock);
 +		return ret;
 +	}
++	mutex_unlock(&sess->lock);
 +
- 	if (codec_ops->drain) {
- 		vdec_wait_inactive(sess);
- 		codec_ops->drain(sess);
-@@ -1020,6 +1413,7 @@ static int vdec_open(struct file *file)
+ 	sess->should_stop = 1;
+ 
+ 	v4l2_m2m_mark_stopped(sess->m2m_ctx);
+@@ -1030,6 +1486,7 @@ static int vdec_open(struct file *file)
  
  	INIT_LIST_HEAD(&sess->timestamps);
  	INIT_LIST_HEAD(&sess->bufs_recycle);
@@ -1782,7 +1951,7 @@ index 62d9208e494b..21eaa3f2a22a 100644
  	INIT_WORK(&sess->esparser_queue_work, esparser_queue_all_src);
  	mutex_init(&sess->lock);
  	mutex_init(&sess->bufs_recycle_lock);
-@@ -1070,7 +1464,14 @@ static const struct v4l2_file_operations vdec_fops = {
+@@ -1081,7 +1538,14 @@ static const struct v4l2_file_operations vdec_fops = {
  static irqreturn_t vdec_isr(int irq, void *data)
  {
  	struct amvdec_core *core = data;
@@ -1798,7 +1967,7 @@ index 62d9208e494b..21eaa3f2a22a 100644
  
  	sess->last_irq_jiffies = get_jiffies_64();
  
-@@ -1080,7 +1481,14 @@ static irqreturn_t vdec_isr(int irq, void *data)
+@@ -1091,7 +1555,14 @@ static irqreturn_t vdec_isr(int irq, void *data)
  static irqreturn_t vdec_threaded_isr(int irq, void *data)
  {
  	struct amvdec_core *core = data;
@@ -1814,7 +1983,7 @@ index 62d9208e494b..21eaa3f2a22a 100644
  
  	return sess->fmt_out->codec_ops->threaded_isr(sess);
  }
-@@ -1168,6 +1576,14 @@ static int vdec_probe(struct platform_device *pdev)
+@@ -1179,6 +1650,14 @@ static int vdec_probe(struct platform_device *pdev)
  	if (irq < 0)
  		return irq;
  
@@ -1829,7 +1998,7 @@ index 62d9208e494b..21eaa3f2a22a 100644
  	ret = devm_request_threaded_irq(core->dev, irq, vdec_isr,
  					vdec_threaded_isr, IRQF_ONESHOT,
  					"vdec", core);
-@@ -1224,6 +1640,8 @@ static void vdec_remove(struct platform_device *pdev)
+@@ -1235,6 +1714,8 @@ static void vdec_remove(struct platform_device *pdev)
  	struct amvdec_core *core = platform_get_drvdata(pdev);
  
  	video_unregister_device(core->vdev_dec);
@@ -1839,7 +2008,7 @@ index 62d9208e494b..21eaa3f2a22a 100644
  }
  
 diff --git a/drivers/staging/media/meson/vdec/vdec.h b/drivers/staging/media/meson/vdec/vdec.h
-index c0ca7288ee88..b8420c0a07c6 100644
+index 67cc430..12a88f9 100644
 --- a/drivers/staging/media/meson/vdec/vdec.h
 +++ b/drivers/staging/media/meson/vdec/vdec.h
 @@ -10,6 +10,10 @@
@@ -1921,7 +2090,7 @@ index c0ca7288ee88..b8420c0a07c6 100644
  	const u8 * (*eos_sequence)(u32 *len);
  	irqreturn_t (*isr)(struct amvdec_session *sess);
  	irqreturn_t (*threaded_isr)(struct amvdec_session *sess);
-@@ -225,6 +266,14 @@ enum amvdec_status {
+@@ -225,6 +266,15 @@ enum amvdec_status {
   * @last_offset: tracks last offset of vififo
   * @wrap_count: number of times the vififo wrapped around
   * @fw_idx_to_vb2_idx: firmware buffer index to vb2 buffer index
@@ -1933,10 +2102,11 @@ index c0ca7288ee88..b8420c0a07c6 100644
 + * @held_src_buf: OUTPUT buffer held for replay after resume or backpressure
 + * @dst_qbuf_seq: sequence counter incremented when a CAPTURE buffer is queued
 + * @eos_sent: true once V4L2_EVENT_EOS has been queued for this stream
++ * @need_last_buf: true when EOS occurred with no CAPTURE buffer ready for LAST
   * @status: current decoding status
   * @priv: codec private data
   */
-@@ -282,6 +331,15 @@ struct amvdec_session {
+@@ -282,6 +332,16 @@ struct amvdec_session {
  	u32 wrap_count;
  	u32 fw_idx_to_vb2_idx[32];
  
@@ -1948,11 +2118,12 @@ index c0ca7288ee88..b8420c0a07c6 100644
 +	struct vb2_v4l2_buffer *held_src_buf;
 +	atomic_t dst_qbuf_seq;
 +	bool eos_sent;
++	bool need_last_buf;
 +
  	enum amvdec_status status;
  	void *priv;
  };
-@@ -297,5 +355,6 @@ static inline bool amvdec_pixfmt_is_amfbc(u32 pixfmt)
+@@ -312,5 +372,6 @@ static inline bool amvdec_pixfmt_matches_bitdepth(u32 pixfmt, u32 bitdepth)
  }
  
  u32 amvdec_get_output_size(struct amvdec_session *sess);
@@ -1960,10 +2131,10 @@ index c0ca7288ee88..b8420c0a07c6 100644
  
  #endif
 diff --git a/drivers/staging/media/meson/vdec/vdec_helpers.c b/drivers/staging/media/meson/vdec/vdec_helpers.c
-index 4fcc75781517..992633972f93 100644
+index 1696ded..7cddda6 100644
 --- a/drivers/staging/media/meson/vdec/vdec_helpers.c
 +++ b/drivers/staging/media/meson/vdec/vdec_helpers.c
-@@ -291,6 +291,24 @@ void amvdec_remove_ts(struct amvdec_session *sess, u64 ts)
+@@ -291,6 +291,24 @@ unlock:
  }
  EXPORT_SYMBOL_GPL(amvdec_remove_ts);
  
@@ -1975,7 +2146,7 @@ index 4fcc75781517..992633972f93 100644
 +
 +	spin_lock_irqsave(&sess->ts_spinlock, flags);
 +	if (!sess->eos_sent) {
-+		sess->eos_sent = true;
++		WRITE_ONCE(sess->eos_sent, true);
 +		send = true;
 +	}
 +	spin_unlock_irqrestore(&sess->ts_spinlock, flags);
@@ -1996,21 +2167,22 @@ index 4fcc75781517..992633972f93 100644
 -	    atomic_read(&sess->esparser_queued_bufs) <= 1) {
 -		const struct v4l2_event ev = { .type = V4L2_EVENT_EOS };
 -
-+	if ((!sess->multi_instance && sess->should_stop &&
++	if ((!sess->multi_instance && READ_ONCE(sess->should_stop) &&
 +	     atomic_read(&sess->esparser_queued_bufs) <= 1) ||
-+	    (sess->multi_instance && sess->should_stop &&
++	    (sess->multi_instance && READ_ONCE(sess->should_stop) &&
 +	     (flags & V4L2_BUF_FLAG_LAST))) {
  		dev_dbg(dev, "Signaling EOS, sequence_cap = %u\n",
  			sess->sequence_cap - 1);
 -		v4l2_event_queue_fh(&sess->fh, &ev);
 +		amvdec_queue_eos_event(sess);
  		vbuf->flags |= V4L2_BUF_FLAG_LAST;
- 	} else if (sess->status == STATUS_NEEDS_RESUME) {
+-	} else if (sess->status == STATUS_NEEDS_RESUME) {
++	} else if (READ_ONCE(sess->status) == STATUS_NEEDS_RESUME) {
  		/* Mark LAST for drained show frames during a source change */
  		vbuf->flags |= V4L2_BUF_FLAG_LAST;
  		sess->sequence_cap = 0;
 -	} else if (sess->should_stop)
-+	} else if (sess->should_stop && !sess->multi_instance) {
++	} else if (READ_ONCE(sess->should_stop) && !sess->multi_instance) {
  		dev_dbg(dev, "should_stop, %u bufs remain\n",
  			atomic_read(&sess->esparser_queued_bufs));
 +	}
@@ -2040,9 +2212,9 @@ index 4fcc75781517..992633972f93 100644
  
  void amvdec_dst_buf_done(struct amvdec_session *sess,
  			 struct vb2_v4l2_buffer *vbuf, u32 field, u32 type)
-@@ -526,7 +557,7 @@ void amvdec_src_change_crop(struct amvdec_session *sess, u32 width,
- 	if ((sess->pixfmt_cap == V4L2_PIX_FMT_AM21C10 && bitdepth != 10) ||
- 	    (sess->pixfmt_cap == V4L2_PIX_FMT_AM21C && bitdepth != 8))
+@@ -528,7 +559,7 @@ void amvdec_src_change_crop(struct amvdec_session *sess, u32 width,
+ 	sess->bitdepth = bitdepth;
+ 	if (!amvdec_pixfmt_matches_bitdepth(sess->pixfmt_cap, bitdepth))
  		sess->pixfmt_cap = sess->fmt_out->pixfmts_cap[0];
 -	sess->status = STATUS_NEEDS_RESUME;
 +	WRITE_ONCE(sess->status, STATUS_NEEDS_RESUME);
@@ -2050,7 +2222,7 @@ index 4fcc75781517..992633972f93 100644
  	dev_dbg(sess->core->dev, "Res. changed (%ux%u), DPB %u, bitdepth %u\n",
  		width, height, dpb_size, bitdepth);
 diff --git a/drivers/staging/media/meson/vdec/vdec_helpers.h b/drivers/staging/media/meson/vdec/vdec_helpers.h
-index 8c982069ef7c..e442078aaf06 100644
+index 8c98206..e442078 100644
 --- a/drivers/staging/media/meson/vdec/vdec_helpers.h
 +++ b/drivers/staging/media/meson/vdec/vdec_helpers.h
 @@ -50,6 +50,11 @@ void amvdec_dst_buf_done(struct amvdec_session *sess,
@@ -2066,7 +2238,7 @@ index 8c982069ef7c..e442078aaf06 100644
  /**
   * amvdec_add_ts() - Add a timestamp to the list
 diff --git a/drivers/staging/media/meson/vdec/vdec_hevc.c b/drivers/staging/media/meson/vdec/vdec_hevc.c
-index 1939c47def58..ae2510cfd802 100644
+index 1939c47..ae2510c 100644
 --- a/drivers/staging/media/meson/vdec/vdec_hevc.c
 +++ b/drivers/staging/media/meson/vdec/vdec_hevc.c
 @@ -6,8 +6,12 @@
@@ -2429,7 +2601,7 @@ index 1939c47def58..ae2510cfd802 100644
  
  struct amvdec_ops vdec_hevc_ops = {
 diff --git a/drivers/staging/media/meson/vdec/vdec_hevc.h b/drivers/staging/media/meson/vdec/vdec_hevc.h
-index cd576a73a966..ad8e66f8c0c2 100644
+index cd576a7..ad8e66f 100644
 --- a/drivers/staging/media/meson/vdec/vdec_hevc.h
 +++ b/drivers/staging/media/meson/vdec/vdec_hevc.h
 @@ -10,4 +10,10 @@
@@ -2443,6 +2615,3 @@ index cd576a73a966..ad8e66f8c0c2 100644
 +void vdec_hevc_start_amrisc(struct amvdec_core *core);
 +
  #endif
--- 
-2.55.0
-

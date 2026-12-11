@@ -1140,15 +1140,15 @@
         <div class="kpi-label">Offline vs. Hardware Gate</div>
         <div class="kpi-value">3 <span class="kpi-denom">offline</span> / 17 <span class="kpi-denom">HW</span></div>
         <div class="kpi-detail">
-          Full ARM64 build, <code>CHECK_DTBS=y</code>, 286 DV tests, <code>0062</code>–<code>0064</code> review, boot kit &amp; FEL/HDR10+ tools verified offline; 17 subsystems require live AM6B+ hardware.
+          Full ARM64 build, <code>CHECK_DTBS=y</code>, 287 DV tests + 10k TM-LUT diff sweep, dual-model audits (Gemini + Claude), boot kit &amp; FEL/HDR10+ tools verified offline; 17 subsystems require live AM6B+ hardware.
         </div>
       </div>
 
       <div class="kpi-card kpi-accent-green">
         <div class="kpi-label">Review &amp; Build Verification</div>
-        <div class="kpi-value">64 / 66 <span class="kpi-denom">CLEAN</span></div>
+        <div class="kpi-value">66 / 66 <span class="kpi-denom">CLEAN</span></div>
         <div class="kpi-detail">
-          <code>0001</code>–<code>0066</code> verified CLEAN (<code>#13</code> 12/12C · 26/26H, <code>0062</code>–<code>0066</code> reviewed CLEAN, <code>checkpatch --strict</code> 0 errors, <code>W=1</code> 0w, ARM64 Image/modules/DTBs &amp; 286 DV tests PASS).
+          <code>0001</code>–<code>0066</code> verified across dual-model audits (Gemini 12/12C·26/26H + Claude 0C·6/6H·14/14M fixed), <code>checkpatch --strict</code> 0 errors, <code>W=1</code> 0w (<code>DOVI=y/n</code> + <code>DRM_MESON=y/DW_HDMI=m</code>), ARM64 link &amp; 287 DV tests PASS.
         </div>
       </div>
     </div>
@@ -1274,7 +1274,7 @@
             <span>Non-Destructive microSD/USB Boot Kit &amp; DV/FEL Tools</span>
             <span class="badge b-green">Complete (#31, #32, #43)</span>
           </div>
-          <p><code>scripts/stage-boot-usb.sh</code> + <code>docs/boot-test-guide.md</code> plus zero-dependency C11 atomic DRM <code>tools/dovi-fel-play.c</code> &amp; <code>tools/dovi-drm-test.c</code> (<code>--hdr10plus</code>) verified under ARM64 GCC <code>-std=c11 -Wall -Wextra -Werror</code>.</p>
+          <p><code>scripts/stage-boot-usb.sh</code> (<code>PARTUUID=</code> enforced without <code>--initrd</code>, <code>panic=10</code>, merged-<code>/usr</code> layout) + <code>docs/boot-test-guide.md</code> plus zero-dependency C11 atomic DRM <code>tools/dovi-fel-play.c</code> &amp; <code>tools/dovi-drm-test.c</code> (<code>--hdr10plus</code>) verified under ARM64 GCC <code>-std=c11 -Wall -Wextra -Werror</code>.</p>
         </div>
       </div>
     </div>

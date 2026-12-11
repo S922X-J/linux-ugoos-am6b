@@ -145,6 +145,7 @@ static inline u64 div_u64(u64 dividend, u32 divisor)
 }
 
 HARNESS_C = r"""
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -467,9 +468,214 @@ static void verify_vector(const char *label, const u8 *rpu_buf, size_t rpu_len,
             CHECK(kout.vsif_len == rout.vsif_len &&
                   memcmp(kout.vsif_buf, rout.vsif_buf, kout.vsif_len) == 0,
                   "%s mode %d: vsif mismatch", label, m);
+            CHECK(kout.dm_bytes_len == rout.dm_bytes_len &&
+                  memcmp(kout.dm_bytes, rout.dm_bytes, kout.dm_bytes_len) == 0,
+                  "%s mode %d: dm_bytes mismatch (klen=%u rlen=%u)",
+                  label, m, kout.dm_bytes_len, rout.dm_bytes_len);
+            CHECK((int)kout.core3_op_mode == (int)rout.core3_op_mode,
+                  "%s mode %d: core3_op_mode mismatch (k=%d r=%d)",
+                  label, m, (int)kout.core3_op_mode, (int)rout.core3_op_mode);
+            CHECK(kout.el_active == rout.el_active,
+                  "%s mode %d: el_active mismatch (k=%d r=%d)",
+                  label, m, (int)kout.el_active, (int)rout.el_active);
         }
 #endif
     }
+}
+
+static void check_tm_lut_parity(const char *label,
+                                u16 src_min, u16 src_max,
+                                u16 tgt_min, u16 tgt_max,
+                                bool has_trim,
+                                u16 slope, u16 offset, u16 power, u16 sat_gain)
+{
+    struct meson_dovi_trim_params kt;
+    struct meson_dovi_dm_lut klut;
+
+    memset(&kt, 0, sizeof(kt));
+    kt.src_min_pq = src_min;
+    kt.src_max_pq = src_max;
+    kt.src_avg_pq = (u16)((src_min + src_max) / 2u);
+    kt.trim_slope = slope;
+    kt.trim_offset = offset;
+    kt.trim_power = power;
+    kt.trim_chroma_wt = 2048u;
+    kt.trim_sat_gain = sat_gain;
+    kt.has_trim = has_trim;
+
+    memset(&klut, 0xaa, sizeof(klut));
+    meson_dovi_fill_tm_lut_ext(&kt, tgt_min, tgt_max, &klut);
+
+    /* Output entries must never exceed 4095 */
+    for (u32 i = 0; i < 256u; i++) {
+        u16 a = (u16)(klut.tm_lut_i[i] & 0x7fffu);
+        u16 b = (u16)((klut.tm_lut_i[i] >> 15) & 0x7fffu);
+        CHECK(a <= 4095u && b <= 4095u, "%s: tm_lut_i[%u] out of range (%u, %u)",
+              label, i, a, b);
+    }
+
+#ifdef HAVE_REF_ENGINE
+    {
+        struct dovi_trim_params rt;
+        struct dovi_dm_lut_ipcore rlut;
+
+        memset(&rt, 0, sizeof(rt));
+        rt.src_min_pq = src_min;
+        rt.src_max_pq = src_max;
+        rt.src_avg_pq = (u16)((src_min + src_max) / 2u);
+        rt.trim_slope = slope;
+        rt.trim_offset = offset;
+        rt.trim_power = power;
+        rt.trim_chroma_wt = 2048u;
+        rt.trim_sat_gain = sat_gain;
+        rt.has_trim = has_trim;
+
+        memset(&rlut, 0x55, sizeof(rlut));
+        dovi_fill_tm_lut_ext(&rt, tgt_min, tgt_max, &rlut);
+
+        CHECK(memcmp(&klut, &rlut, sizeof(klut)) == 0,
+              "%s: TM LUT mismatch (src=%u..%u tgt=%u..%u trim=%d %u/%u/%u/%u)",
+              label, src_min, src_max, tgt_min, tgt_max,
+              (int)has_trim, slope, offset, power, sat_gain);
+    }
+#endif
+}
+
+static size_t build_trimmed_rpu(u16 src_min, u16 src_max,
+                                bool use_l8, u16 l2_tgt_pq, u8 l8_tgt_idx,
+                                u16 slope, u16 offset, u16 power, u16 sat_gain,
+                                u8 *out, size_t cap)
+{
+    struct bw w;
+    memset(&w, 0, sizeof(w));
+
+    bw_put_bits(&w, 0x19, 8);
+    bw_put_bits(&w, 2, 6);
+    bw_put_bits(&w, 18, 11);
+    bw_put_bits(&w, 1, 4); /* P8 */
+    bw_put_bits(&w, 0, 4);
+    bw_put_bits(&w, 1, 1); /* seq_info_present */
+    bw_put_bits(&w, 0, 1);
+    bw_put_bits(&w, 0, 2); /* fixed */
+    bw_put_ue(&w, 14);
+    bw_put_bits(&w, 0, 2);
+    bw_put_bits(&w, 0, 1);
+    bw_put_ue(&w, 2);
+    bw_put_ue(&w, 2);
+    bw_put_ue(&w, 4);
+    bw_put_bits(&w, 0, 1);
+    bw_put_bits(&w, 0, 3);
+    bw_put_bits(&w, 0, 1);
+    bw_put_bits(&w, 1, 1); /* disable_residual */
+    bw_put_bits(&w, 1, 1); /* dm_present */
+    bw_put_bits(&w, 0, 1); /* use_prev */
+    bw_put_ue(&w, 0);
+    bw_put_ue(&w, 0);
+    bw_put_ue(&w, 0);
+    for (int c = 0; c < 3; c++) {
+        bw_put_ue(&w, 0);
+        bw_put_bits(&w, 0, 10);
+        bw_put_bits(&w, 1023, 10);
+    }
+    bw_put_ue(&w, 0);
+    bw_put_ue(&w, 0);
+    for (int c = 0; c < 3; c++) {
+        bw_put_ue(&w, 0);
+        bw_put_ue(&w, 0);
+        bw_put_bits(&w, 0, 1);
+        bw_put_se(&w, 0);
+        bw_put_bits(&w, 0, 14);
+        bw_put_se(&w, 1);
+        bw_put_bits(&w, 0, 14);
+    }
+
+    bw_put_ue(&w, 0);
+    bw_put_ue(&w, 0);
+    bw_put_ue(&w, 0);
+    for (int i = 0; i < 9; i++)
+        bw_put_bits(&w, (i % 4 == 0) ? 0x2000u : 0u, 16);
+    for (int i = 0; i < 3; i++)
+        bw_put_bits(&w, 0, 32);
+    for (int i = 0; i < 9; i++)
+        bw_put_bits(&w, (i % 4 == 0) ? 0x4000u : 0u, 16);
+    bw_put_bits(&w, 65535u, 16);
+    bw_put_bits(&w, 0, 16);
+    bw_put_bits(&w, 0, 16);
+    bw_put_bits(&w, 0, 32);
+    bw_put_bits(&w, 12, 5);
+    bw_put_bits(&w, 0, 2);
+    bw_put_bits(&w, 0, 2);
+    bw_put_bits(&w, 1, 2);
+    bw_put_bits(&w, src_min, 12);
+    bw_put_bits(&w, src_max, 12);
+    bw_put_bits(&w, 42, 10);
+
+    if (!use_l8) {
+        /* 2 CMv2.9 ext blocks: L1 + L2 */
+        bw_put_ue(&w, 2);
+        while (w.bitpos & 7u)
+            bw_put_bits(&w, 0, 1);
+        /* L1 (5B) */
+        bw_put_ue(&w, 5);
+        bw_put_bits(&w, 1, 8);
+        bw_put_bits(&w, src_min, 12);
+        bw_put_bits(&w, src_max, 12);
+        bw_put_bits(&w, (u32)((src_min + src_max) / 2u), 12);
+        bw_put_bits(&w, 0, 4);
+        /* L2 (11B = 7x12-bit + 4-bit pad -> parsed to 14B BE payload) */
+        bw_put_ue(&w, 11);
+        bw_put_bits(&w, 2, 8);
+        bw_put_bits(&w, l2_tgt_pq, 12);
+        bw_put_bits(&w, slope, 12);
+        bw_put_bits(&w, offset, 12);
+        bw_put_bits(&w, power, 12);
+        bw_put_bits(&w, 2048u, 12); /* chroma_wt */
+        bw_put_bits(&w, sat_gain, 12);
+        bw_put_bits(&w, 2048u, 12); /* ms_weight */
+        bw_put_bits(&w, 0, 4);
+    } else {
+        /* 1 CMv2.9 L1 block + 1 CMv4.0 L8 block */
+        bw_put_ue(&w, 1);
+        while (w.bitpos & 7u)
+            bw_put_bits(&w, 0, 1);
+        bw_put_ue(&w, 5);
+        bw_put_bits(&w, 1, 8);
+        bw_put_bits(&w, src_min, 12);
+        bw_put_bits(&w, src_max, 12);
+        bw_put_bits(&w, (u32)((src_min + src_max) / 2u), 12);
+        bw_put_bits(&w, 0, 4);
+
+        /* CMv4.0: 1 block = L8 (10B -> 13B BE payload) */
+        bw_put_ue(&w, 1);
+        while (w.bitpos & 7u)
+            bw_put_bits(&w, 0, 1);
+        bw_put_ue(&w, 10);
+        bw_put_bits(&w, 8, 8);
+        bw_put_bits(&w, l8_tgt_idx, 8);
+        bw_put_bits(&w, slope, 12);
+        bw_put_bits(&w, offset, 12);
+        bw_put_bits(&w, power, 12);
+        bw_put_bits(&w, 2048u, 12);
+        bw_put_bits(&w, sat_gain, 12);
+        bw_put_bits(&w, 2048u, 12);
+    }
+
+    while (w.bitpos & 7u)
+        bw_put_bits(&w, 0, 1);
+
+    size_t body_len = w.bitpos >> 3;
+    u32 crc = meson_dovi_crc32(w.buf + 1, body_len - 1, 0);
+    w.buf[body_len + 0] = (u8)((crc >> 24) & 0xffu);
+    w.buf[body_len + 1] = (u8)((crc >> 16) & 0xffu);
+    w.buf[body_len + 2] = (u8)((crc >> 8) & 0xffu);
+    w.buf[body_len + 3] = (u8)(crc & 0xffu);
+    w.buf[body_len + 4] = 0x80u;
+
+    size_t total = body_len + 5;
+    if (total > cap)
+        return 0;
+    memcpy(out, w.buf, total);
+    return total;
 }
 
 int main(int argc, char **argv)
@@ -589,6 +795,143 @@ int main(int argc, char **argv)
               creg.el_coefficient_y[0]);
     }
 
+    /* 1c. M-4 & Section 8 TM-LUT parity and edge-case fixtures */
+    {
+        /* High-peak VSVDB v2: t_min=60 (code 3), t_max=3680 (code 25) */
+        static const u8 vsvdb_hi[12] = {
+            0xeb, 0x01, 0x46, 0xd0, 0x00, 0x48, 0x18, 0xca, 0x86, 0x60, 0x76, 0x94
+        };
+        size_t n;
+
+        /* (a) Source fits target + neutral L2 trim (M-4 regression) */
+        n = build_trimmed_rpu(62, 3079, false, 3680, 0,
+                              2048, 2048, 2048, 2048, rpu, sizeof(rpu));
+        CHECK(n > 20, "build fits+neutral-L2 failed");
+        verify_vector("fits-neutral-L2", rpu, n, vsvdb_hi, sizeof(vsvdb_hi), false, true);
+
+        /* Explicitly verify neutral L2 trim does NOT stretch x=2997..3270 */
+        {
+            struct meson_dovi_trim_params kt;
+            struct meson_dovi_dm_lut klut;
+            memset(&kt, 0, sizeof(kt));
+            kt.src_min_pq = 62;
+            kt.src_max_pq = 3079;
+            kt.trim_slope = 2048;
+            kt.trim_offset = 2048;
+            kt.trim_power = 2048;
+            kt.trim_chroma_wt = 2048;
+            kt.trim_sat_gain = 2048;
+            kt.has_trim = true;
+            meson_dovi_fill_tm_lut_ext(&kt, 62, 3696, &klut);
+            CHECK((klut.tm_lut_i[187] & 0x7fffu) == 2997u,
+                  "M-4 regression: x=2997 mapped to %u instead of 2997",
+                  klut.tm_lut_i[187] & 0x7fffu);
+            CHECK((klut.tm_lut_i[204] & 0x7fffu) == 3270u,
+                  "M-4 regression: x=3270 mapped to %u instead of 3270",
+                  klut.tm_lut_i[204] & 0x7fffu);
+        }
+
+        /* (b) Source fits target + non-neutral L2 and L8 trims */
+        n = build_trimmed_rpu(62, 2900, false, 3680, 0,
+                              2300, 2128, 1900, 2400, rpu, sizeof(rpu));
+        CHECK(n > 20, "build fits+nonneutral-L2 failed");
+        verify_vector("fits-nonneutral-L2", rpu, n, vsvdb_hi, sizeof(vsvdb_hi), false, true);
+
+        n = build_trimmed_rpu(62, 2900, true, 0, 48,
+                              1800, 1950, 2250, 1700, rpu, sizeof(rpu));
+        CHECK(n > 20, "build fits+nonneutral-L8 failed");
+        verify_vector("fits-nonneutral-L8", rpu, n, vsvdb_hi, sizeof(vsvdb_hi), false, true);
+
+        /* (c) Normal roll-off + L2 and L8 trims (tm_lut_i & tm_lut_s parity) */
+        n = build_trimmed_rpu(15, 3696, false, 3030, 0,
+                              2300, 2128, 2200, 1600, rpu, sizeof(rpu));
+        CHECK(n > 20, "build rolloff+L2 failed");
+        verify_vector("rolloff-L2", rpu, n, vsvdb, vsvdb_len, false, true);
+
+        n = build_trimmed_rpu(15, 3696, true, 0, 27,
+                              1850, 2200, 1750, 2500, rpu, sizeof(rpu));
+        CHECK(n > 20, "build rolloff+L8 failed");
+        verify_vector("rolloff-L8", rpu, n, vsvdb, vsvdb_len, false, true);
+
+        /* (d) Degenerate range + trim */
+        check_tm_lut_parity("degen-src-eq+trim", 3000, 3000, 62, 3696, true, 2400, 2100, 2200, 1800);
+        check_tm_lut_parity("degen-src-inv+trim", 3500, 1000, 62, 3696, true, 2400, 2100, 2200, 1800);
+        check_tm_lut_parity("degen-tgt-inv+trim", 62, 3079, 3000, 2000, true, 2400, 2100, 2200, 1800);
+
+        /* (e) knee > t_max and s_max <= knee with s_min < t_min (with & without trim) */
+        check_tm_lut_parity("knee-gt-tmax-notrim", 2500, 3500, 62, 2000, false, 2048, 2048, 2048, 2048);
+        check_tm_lut_parity("knee-gt-tmax-trim",   2500, 3500, 62, 2000, true,  2300, 2100, 2200, 1700);
+        check_tm_lut_parity("smax-le-knee-notrim", 10,   2000, 100, 3000, false, 2048, 2048, 2048, 2048);
+        check_tm_lut_parity("smax-le-knee-trim",   10,   2000, 100, 3000, true,  1900, 2000, 2100, 2300);
+
+        /* Deterministic pseudo-random differential sweep across 10,000 TM-LUT configs */
+        {
+            u32 rng = 0x12345678u;
+            for (u32 iter = 0; iter < 10000u; iter++) {
+                rng = rng * 1664525u + 1013904223u;
+                u16 s_min = (u16)((rng >> 16) & 0x0fffu);
+                rng = rng * 1664525u + 1013904223u;
+                u16 s_max = (u16)((rng >> 16) & 0x0fffu);
+                rng = rng * 1664525u + 1013904223u;
+                u16 t_min = (u16)((rng >> 16) & 0x0fffu);
+                rng = rng * 1664525u + 1013904223u;
+                u16 t_max = (u16)((rng >> 16) & 0x0fffu);
+                rng = rng * 1664525u + 1013904223u;
+                bool has_trim = ((rng >> 31) != 0);
+                u16 slope = (u16)((rng >> 16) & 0x0fffu);
+                rng = rng * 1664525u + 1013904223u;
+                u16 offset = (u16)((rng >> 16) & 0x0fffu);
+                u16 power = (u16)((rng >> 4) & 0x0fffu);
+                rng = rng * 1664525u + 1013904223u;
+                u16 sat = (u16)((rng >> 16) & 0x0fffu);
+                check_tm_lut_parity("fuzz-tm", s_min, s_max, t_min, t_max,
+                                    has_trim, slope, offset, power, sat);
+            }
+        }
+
+        /* (f) Oversized ext blocks (-EOVERFLOW in dm_bytes > 512 and core3_md > 509) */
+        {
+            static struct meson_dovi_rpu_parsed big;
+            static struct meson_dovi_comp_cfg cscratch;
+            static struct meson_dovi_ctrl_output kout;
+            struct meson_dovi_ctrl_input kin;
+
+            memset(&big, 0, sizeof(big));
+            big.has_dm = true;
+            big.dm.signal_bit_depth = 12;
+            big.dm.source_max_pq = 3079;
+            /* 10 blocks x (5 + 40) = 450 + 71 = 521 > 512 -> -EOVERFLOW */
+            big.dm.num_ext_blocks = 10;
+            for (u32 b = 0; b < 10; b++) {
+                big.dm.ext_blocks[b].level = 254;
+                big.dm.ext_blocks[b].length = 40;
+            }
+            memset(&kin, 0, sizeof(kin));
+            kin.src_format = MESON_DOVI_FMT_DOVI;
+            kin.dst_format = MESON_DOVI_FMT_DOVI;
+            kin.video_width = 3840;
+            kin.video_height = 2160;
+            kin.rpu = &big;
+            kin.vsvdb = vsvdb;
+            kin.vsvdb_len = vsvdb_len;
+            CHECK(meson_dovi_control_path(&kin, &cscratch, &kout) == -EOVERFLOW,
+                  "dm_bytes > 512 must return -EOVERFLOW");
+
+            /* 71 + 10*(5+39) = 511 -> fits 512 dm_bytes, exceeds 509 Core 3 MD in TV-LED */
+            for (u32 b = 0; b < 10; b++)
+                big.dm.ext_blocks[b].length = 39;
+            CHECK(meson_dovi_control_path(&kin, &cscratch, &kout) == -EOVERFLOW,
+                  "core3_md > 509 in TV-LED must return -EOVERFLOW");
+
+            /* Same 511-byte DM in LLDV mode (no Core 3 MD) must succeed */
+            kin.dst_format = MESON_DOVI_FMT_DOVI_LL;
+            kin.use_ll_flag = true;
+            CHECK(meson_dovi_control_path(&kin, &cscratch, &kout) == 0 &&
+                  kout.dm_bytes_len == 511u,
+                  "511-byte DM in LLDV must succeed");
+        }
+    }
+
     /* 2. External real-world RPU vectors passed on CLI */
     int extra_count = 0;
     for (int i = 2; i < argc; i++) {
@@ -654,6 +997,8 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--rpu", action="append", default=[], help="Extra raw RPU .bin file(s)")
     ap.add_argument("--rpu-json", action="append", default=[], help="JSON file(s) with rpu_hex entries")
+    ap.add_argument("--skip-ref", action="store_true",
+                    help="Allow running without ../dovi-ko-reverse-eng C11 reference parity checks")
     args = ap.parse_args()
 
     p56 = REPO_ROOT / "patches/linux/0056-drm-meson-add-clean-room-Dolby-Vision-RPU-control-pa.patch"
@@ -711,6 +1056,8 @@ def main() -> int:
             "-Wall",
             "-Wextra",
             "-Werror",
+            "-fsanitize=undefined",
+            "-fno-sanitize-recover=all",
             f"-I{shim_dir}",
             f"-I{src_dir}",
             str(src_dir / "meson_dovi_rpu.c"),
@@ -721,7 +1068,14 @@ def main() -> int:
         have_ref = (DOVI_REPO / "src/dovi_rpu.c").is_file() and (
             DOVI_REPO / "src/dovi_ctrl.c"
         ).is_file()
-        if have_ref:
+        if not have_ref and not args.skip_ref:
+            print(
+                f"ERROR: C11 reference engine not found under {DOVI_REPO / 'src'} "
+                "(pass --skip-ref to skip parity checks)",
+                file=sys.stderr,
+            )
+            return 1
+        if have_ref and not args.skip_ref:
             cmd.extend(
                 [
                     "-DHAVE_REF_ENGINE",

@@ -24,7 +24,7 @@ MODULES_PATH=""
 INITRD_PATH=""
 FIRMWARE_DIR=""
 TOOLS_DIR="$REPO_ROOT/tools"
-ROOT_SPEC="LABEL=AM6B_ROOT"
+ROOT_SPEC=""
 ROOTFSTYPE="ext4"
 EXTRA_CMDLINE=""
 DTB_NAME="meson-g12b-ugoos-am6b-plus.dtb"
@@ -53,11 +53,14 @@ Options:
   --build-dir DIR      Kernel build output dir (from scripts/build-am6b.sh or flat dir
                        containing Image and $DTB_NAME)
   --stage-dir DIR      Target staging directory (must NOT be under /dev)
-  --modules PATH       Kernel modules tree (lib/modules/...) or tarball (.tar/.tar.gz/.tar.xz/.tar.zst)
+  --modules PATH       Kernel modules tree (usr/lib/modules/... or lib/modules/...)
+                       or tarball (.tar/.tar.gz/.tar.xz/.tar.zst)
   --initrd PATH        Optional initrd/initramfs image (wrapped as uInitrd if raw)
-  --firmware-dir DIR   Optional firmware directory to copy into rootfs-overlay/lib/firmware
+  --firmware-dir DIR   Optional firmware directory to copy into rootfs-overlay/usr/lib/firmware
   --tools-dir DIR      Path to tools directory (default: $REPO_ROOT/tools)
-  --root SPEC          Kernel root= argument (default: $ROOT_SPEC)
+  --root SPEC          Kernel root= argument (required; without --initrd use
+                       PARTUUID=<disksig>-02 from blkid, PARTLABEL=... on GPT,
+                       or /dev/mmcblkXp2; LABEL=/UUID= require --initrd)
   --rootfstype TYPE    Kernel rootfstype= argument (default: $ROOTFSTYPE)
   --extra-cmdline STR  Extra kernel command-line parameters appended to bootargs
   --dtb-name FILE      DTB filename (default: $DTB_NAME)
@@ -175,6 +178,7 @@ fi
 
 [ -n "$BUILD_DIR" ] || { usage >&2; die "BUILD_DIR is required"; }
 [ -n "$STAGE_DIR" ] || { usage >&2; die "STAGE_DIR is required"; }
+[ -n "$ROOT_SPEC" ] || { usage >&2; die "--root SPEC is required (without --initrd, use PARTUUID=<disksig>-02 from 'blkid', PARTLABEL=<name> on GPT, or /dev/mmcblkXp2; LABEL=/UUID= require --initrd)"; }
 
 # Reject raw block/character devices and dangerous system paths unconditionally.
 case "$STAGE_DIR" in
@@ -247,7 +251,9 @@ if [ -z "$MODULES_PATH" ]; then
         "$BUILD_DIR/modules.tar.gz" \
         "$BUILD_DIR/modules.tgz" \
         "$BUILD_DIR/modules.tar" \
+        "$BUILD_DIR/modules/usr/lib/modules" \
         "$BUILD_DIR/modules/lib/modules" \
+        "$BUILD_DIR/usr/lib/modules" \
         "$BUILD_DIR/lib/modules"; do
         if [ -e "$cand" ]; then
             MODULES_PATH="$cand"
@@ -262,6 +268,15 @@ fi
 
 if [ -n "$INITRD_PATH" ] && [ ! -f "$INITRD_PATH" ]; then
     die "Specified --initrd file does not exist: $INITRD_PATH"
+fi
+
+# Mainline block/early-lookup.c cannot resolve filesystem LABEL= or UUID= without an initramfs.
+if [ -z "$INITRD_PATH" ]; then
+    case "$ROOT_SPEC" in
+        LABEL=*|UUID=*|label=*|uuid=*)
+            die "root=${ROOT_SPEC} cannot resolve without an initramfs (block/early-lookup.c only supports PARTUUID=, PARTLABEL= [GPT only], /dev/..., and maj:min). Use --root PARTUUID=<disksig>-02 (from 'blkid'), --root PARTLABEL=<name> (GPT only), --root /dev/mmcblkXp2, or pass --initrd <path>."
+            ;;
+    esac
 fi
 
 if [ -n "$FIRMWARE_DIR" ] && [ ! -d "$FIRMWARE_DIR" ]; then
@@ -396,7 +411,9 @@ sha256_file() {
 }
 
 # Compose clean mainline kernel bootargs (never appends vendor Android/CoreELEC ttyS0 args).
-BASE_CMDLINE="console=ttyAML0,115200 console=tty0 earlycon=meson,0xff803000 no_console_suspend root=${ROOT_SPEC} rootfstype=${ROOTFSTYPE} rootwait rw fsck.repair=yes pstore.backend=ramoops ramoops.mem_address=0x07400000 ramoops.mem_size=0x100000 ramoops.record_size=0x8000 ramoops.console_size=0x4000"
+# DT ramoops@7400000 already registers the pstore RAM region; omit ramoops.* cmdline params
+# to avoid duplicate registration, and set panic=10 so early panics warm-reboot and keep DRAM.
+BASE_CMDLINE="console=ttyAML0,115200 console=tty0 earlycon=meson,0xff803000 no_console_suspend panic=10 root=${ROOT_SPEC} rootfstype=${ROOTFSTYPE} rootwait rw fsck.repair=yes pstore.backend=ramoops"
 if [ -n "$EXTRA_CMDLINE" ]; then
     FULL_CMDLINE="${BASE_CMDLINE} ${EXTRA_CMDLINE}"
 else
@@ -502,53 +519,64 @@ printf 'ceboot=%s\n' "$CEBOOT_LINE" > "$BOOT_DIR/cfgload_env"
 # Explicitly guarantee no aml_autoscript exists in boot/.
 rm -f -- "$BOOT_DIR/aml_autoscript"
 
-# 3. Stage kernel modules into rootfs-overlay/lib/modules/.
+# 3. Stage kernel modules into rootfs-overlay/usr/lib/modules/ (merged-/usr safe).
 if [ -n "$MODULES_PATH" ]; then
-    info "Staging kernel modules from $MODULES_PATH"
-    mkdir -p -- "$OVERLAY_DIR/lib/modules"
+    info "Staging kernel modules from $MODULES_PATH into rootfs-overlay/usr/lib/modules"
+    mkdir -p -- "$OVERLAY_DIR/usr/lib/modules"
     if [ -d "$MODULES_PATH" ]; then
-        if [ -d "$MODULES_PATH/lib/modules" ]; then
-            cp -a -- "$MODULES_PATH/lib/modules/." "$OVERLAY_DIR/lib/modules/"
+        if [ -d "$MODULES_PATH/usr/lib/modules" ]; then
+            cp -a -- "$MODULES_PATH/usr/lib/modules/." "$OVERLAY_DIR/usr/lib/modules/"
+        elif [ -d "$MODULES_PATH/lib/modules" ]; then
+            cp -a -- "$MODULES_PATH/lib/modules/." "$OVERLAY_DIR/usr/lib/modules/"
         else
-            cp -a -- "$MODULES_PATH/." "$OVERLAY_DIR/lib/modules/"
+            cp -a -- "$MODULES_PATH/." "$OVERLAY_DIR/usr/lib/modules/"
         fi
     else
+        MOD_TMP=$(mktemp -d "${TMPDIR:-/tmp}/am6b-modules.XXXXXX")
+        trap 'rm -rf -- "${MOD_TMP:-}"' EXIT
         case "$MODULES_PATH" in
             *.tar.zst)
-                tar --zstd -xf "$MODULES_PATH" -C "$OVERLAY_DIR"
+                tar --zstd -xf "$MODULES_PATH" -C "$MOD_TMP"
                 ;;
             *.tar.xz|*.txz)
-                tar -xJf "$MODULES_PATH" -C "$OVERLAY_DIR"
+                tar -xJf "$MODULES_PATH" -C "$MOD_TMP"
                 ;;
             *.tar.gz|*.tgz)
-                tar -xzf "$MODULES_PATH" -C "$OVERLAY_DIR"
+                tar -xzf "$MODULES_PATH" -C "$MOD_TMP"
                 ;;
             *.tar)
-                tar -xf "$MODULES_PATH" -C "$OVERLAY_DIR"
+                tar -xf "$MODULES_PATH" -C "$MOD_TMP"
                 ;;
             *)
                 die "Unsupported modules archive format: $MODULES_PATH"
                 ;;
         esac
-        # Normalize tarballs extracted with a top-level <kver>/ directly into lib/modules/
-        if [ ! -d "$OVERLAY_DIR/lib/modules" ] || [ -z "$(ls -A "$OVERLAY_DIR/lib/modules" 2>/dev/null)" ]; then
-            warn "Modules tarball did not populate lib/modules/ directly; check $OVERLAY_DIR layout"
+        if [ -d "$MOD_TMP/usr/lib/modules" ]; then
+            cp -a -- "$MOD_TMP/usr/lib/modules/." "$OVERLAY_DIR/usr/lib/modules/"
+        elif [ -d "$MOD_TMP/lib/modules" ]; then
+            cp -a -- "$MOD_TMP/lib/modules/." "$OVERLAY_DIR/usr/lib/modules/"
+        else
+            cp -a -- "$MOD_TMP/." "$OVERLAY_DIR/usr/lib/modules/"
+            warn "Modules tarball did not contain lib/modules/ or usr/lib/modules/; extracted top-level entries into usr/lib/modules/"
         fi
+        rm -rf -- "$MOD_TMP"
+        MOD_TMP=""
+        trap - EXIT
     fi
 else
     warn "No modules tree or tarball found in $BUILD_DIR."
     if [ -d "$BUILD_DIR/build" ] && [ -d "$BUILD_DIR/src" ]; then
         warn "To produce a modules tree from a build-am6b.sh output dir, run inside the ARM64 build container:"
         warn "  make -C $BUILD_DIR/src O=$BUILD_DIR/build INSTALL_MOD_PATH=$BUILD_DIR/modules modules_install"
-        warn "Then re-run $SCRIPT_NAME with --modules $BUILD_DIR/modules/lib/modules"
+        warn "Then re-run $SCRIPT_NAME with --modules $BUILD_DIR/modules"
     fi
 fi
 
-# 4. Stage optional firmware directory if provided.
+# 4. Stage optional firmware directory into rootfs-overlay/usr/lib/firmware/ (merged-/usr safe).
 if [ -n "$FIRMWARE_DIR" ]; then
-    info "Staging firmware from $FIRMWARE_DIR"
-    mkdir -p -- "$OVERLAY_DIR/lib/firmware"
-    cp -a -- "$FIRMWARE_DIR/." "$OVERLAY_DIR/lib/firmware/"
+    info "Staging firmware from $FIRMWARE_DIR into rootfs-overlay/usr/lib/firmware"
+    mkdir -p -- "$OVERLAY_DIR/usr/lib/firmware"
+    cp -a -- "$FIRMWARE_DIR/." "$OVERLAY_DIR/usr/lib/firmware/"
 fi
 
 # 5. Stage userspace test tools (source + prebuilt ARM64 binaries if present).
@@ -715,7 +743,7 @@ if command -v dovi-drm-test >/dev/null 2>&1; then
 elif [ -x /usr/local/bin/dovi-drm-test ]; then
     DOVI_BIN=/usr/local/bin/dovi-drm-test
 elif [ -f /usr/local/src/am6b-tools/dovi-drm-test.c ] && command -v cc >/dev/null 2>&1; then
-    if cc -O2 -Wall -Wextra -Werror /usr/local/src/am6b-tools/dovi-drm-test.c -o /tmp/dovi-drm-test 2>>"$DOVI_FILE"; then
+    if cc -std=c11 -O2 -Wall -Wextra -Werror /usr/local/src/am6b-tools/dovi-drm-test.c -o /tmp/dovi-drm-test 2>>"$DOVI_FILE"; then
         DOVI_BIN=/tmp/dovi-drm-test
     fi
 fi
@@ -854,5 +882,7 @@ info "Writing boot/SHA256SUMS"
 info "Staging complete: $STAGE_DIR"
 echo "Next steps (see docs/boot-test-guide.md):"
 echo "  1. Copy contents of $BOOT_DIR/ onto FAT32 partition 1 of a dedicated microSD or test USB drive."
-echo "  2. Copy contents of $OVERLAY_DIR/ onto your Linux rootfs on partition 2 ($ROOT_SPEC)."
+echo "  2. Overlay $OVERLAY_DIR/ onto your Linux rootfs on partition 2 ($ROOT_SPEC) with:"
+echo "       sudo rsync -aK \"$OVERLAY_DIR/\" /mnt/AM6B_ROOT/"
+echo "     (rootfs-overlay uses usr/lib/{modules,firmware} for merged-/usr compatibility)."
 echo "  3. Keep your existing CoreELEC USB untouched; do NOT copy aml_autoscript."

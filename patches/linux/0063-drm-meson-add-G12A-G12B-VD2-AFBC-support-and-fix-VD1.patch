@@ -32,10 +32,10 @@ Signed-off-by: Steve Hay <github@stevenhay.com>
  5 files changed, 469 insertions(+), 268 deletions(-)
 
 diff --git a/drivers/gpu/drm/meson/meson_crtc.c b/drivers/gpu/drm/meson/meson_crtc.c
-index a9e3db6fd8ea..9a6958b6e569 100644
+index d611a19..c751117 100644
 --- a/drivers/gpu/drm/meson/meson_crtc.c
 +++ b/drivers/gpu/drm/meson/meson_crtc.c
-@@ -288,12 +288,18 @@ static void meson_g12a_crtc_atomic_disable(struct drm_crtc *crtc,
+@@ -289,12 +289,18 @@ static void meson_g12a_crtc_atomic_disable(struct drm_crtc *crtc,
  
  	priv->viu.vd1_enabled = false;
  	priv->viu.vd1_commit = false;
@@ -54,7 +54,7 @@ index a9e3db6fd8ea..9a6958b6e569 100644
  	}
  
  	if (priv->dovi) {
-@@ -328,6 +334,10 @@ static void meson_crtc_atomic_disable(struct drm_crtc *crtc,
+@@ -329,6 +335,10 @@ static void meson_crtc_atomic_disable(struct drm_crtc *crtc,
  
  	priv->viu.vd1_enabled = false;
  	priv->viu.vd1_commit = false;
@@ -65,7 +65,7 @@ index a9e3db6fd8ea..9a6958b6e569 100644
  
  	/* Disable VPP Postblend */
  	writel_bits_relaxed(VPP_OSD1_POSTBLEND | VPP_VD1_POSTBLEND |
-@@ -560,95 +570,140 @@ static void meson_crtc_commit_vd2_el(struct meson_drm *priv,
+@@ -543,95 +553,140 @@ static void meson_crtc_commit_vd2_el(struct meson_drm *priv,
  	    !priv->viu.vd2_commit)
  		return;
  
@@ -294,7 +294,7 @@ index a9e3db6fd8ea..9a6958b6e569 100644
  
  	/*
  	 * Set VD2 EL window dimensions (0..w-1, 0..h-1) and keep VD2 out of
-@@ -751,9 +806,6 @@ void meson_crtc_irq(struct meson_drm *priv)
+@@ -734,9 +789,6 @@ void meson_crtc_irq(struct meson_drm *priv)
  			writel_relaxed(priv->viu.vd1_afbc_body_addr,
  				       priv->io_base +
  				       _REG(AFBC_BODY_BADDR));
@@ -304,7 +304,7 @@ index a9e3db6fd8ea..9a6958b6e569 100644
  			writel_relaxed(priv->viu.vd1_afbc_mode,
  				       priv->io_base +
  				       _REG(AFBC_MODE));
-@@ -782,7 +834,7 @@ void meson_crtc_irq(struct meson_drm *priv)
+@@ -765,7 +817,7 @@ void meson_crtc_irq(struct meson_drm *priv)
  				       priv->io_base +
  				       _REG(AFBC_MIF_VER_SCOPE));
  			writel_relaxed(priv->viu.vd1_afbc_pixel_hor_scope,
@@ -313,7 +313,7 @@ index a9e3db6fd8ea..9a6958b6e569 100644
  				       _REG(AFBC_PIXEL_HOR_SCOPE));
  			writel_relaxed(priv->viu.vd1_afbc_pixel_ver_scope,
  				       priv->io_base +
-@@ -790,6 +842,9 @@ void meson_crtc_irq(struct meson_drm *priv)
+@@ -773,6 +825,9 @@ void meson_crtc_irq(struct meson_drm *priv)
  			writel_relaxed(priv->viu.vd1_afbc_vd_cfmt_h,
  				       priv->io_base +
  				       _REG(AFBC_VD_CFMT_H));
@@ -323,7 +323,7 @@ index a9e3db6fd8ea..9a6958b6e569 100644
  		} else {
  			switch (priv->viu.vd1_planes) {
  			case 3:
-@@ -824,6 +879,9 @@ void meson_crtc_irq(struct meson_drm *priv)
+@@ -807,6 +862,9 @@ void meson_crtc_irq(struct meson_drm *priv)
  			}
  
  			writel_relaxed(0, priv->io_base + _REG(AFBC_ENABLE));
@@ -334,7 +334,7 @@ index a9e3db6fd8ea..9a6958b6e569 100644
  
  		writel_relaxed(priv->viu.vd1_if0_gen_reg,
 diff --git a/drivers/gpu/drm/meson/meson_drv.h b/drivers/gpu/drm/meson/meson_drv.h
-index d44ac8d0c860..95b5d64ead77 100644
+index d44ac8d..95b5d64 100644
 --- a/drivers/gpu/drm/meson/meson_drv.h
 +++ b/drivers/gpu/drm/meson/meson_drv.h
 @@ -163,6 +163,7 @@ struct meson_drm {
@@ -368,10 +368,10 @@ index d44ac8d0c860..95b5d64ead77 100644
  
  	struct {
 diff --git a/drivers/gpu/drm/meson/meson_overlay.c b/drivers/gpu/drm/meson/meson_overlay.c
-index a4ef8b2b0d41..a198196b794b 100644
+index 2b92060..3fbf31f 100644
 --- a/drivers/gpu/drm/meson/meson_overlay.c
 +++ b/drivers/gpu/drm/meson/meson_overlay.c
-@@ -310,8 +310,8 @@ static void meson_overlay_setup_scaler_params(struct meson_drm *priv,
+@@ -311,8 +311,8 @@ static void meson_overlay_setup_scaler_params(struct meson_drm *priv,
  	temp = vd_start_lines + (temp_height * ratio_y >> 18);
  	vd_end_lines = (temp <= (h_in - 1)) ? temp : (h_in - 1);
  
@@ -382,7 +382,7 @@ index a4ef8b2b0d41..a198196b794b 100644
  
  	/*
  	 * TOFIX: Input frames are handled and scaled like progressive frames,
-@@ -369,8 +369,8 @@ static void meson_overlay_setup_scaler_params(struct meson_drm *priv,
+@@ -370,8 +370,8 @@ static void meson_overlay_setup_scaler_params(struct meson_drm *priv,
  	hsc_endp = min_t(int, end, min_t(int, crtc_width - 1,
  					 video_left + video_width - 1));
  
@@ -393,7 +393,7 @@ index a4ef8b2b0d41..a198196b794b 100644
  
  	DRM_DEBUG("hsc startp %d endp %d start_lines %d end_lines %d\n",
  		 hsc_startp, hsc_endp, hd_start_lines, hd_end_lines);
-@@ -411,7 +411,7 @@ static void meson_overlay_setup_scaler_params(struct meson_drm *priv,
+@@ -412,7 +412,7 @@ static void meson_overlay_setup_scaler_params(struct meson_drm *priv,
  				AFBC_MIF_BLK_END_H((afbc_right / 32) - 1);
  
  	priv->viu.vd1_afbc_mif_ver_scope = AFBC_MIF_BLK_BGN_V(afbc_top / 4) |
@@ -402,7 +402,7 @@ index a4ef8b2b0d41..a198196b794b 100644
  
  	priv->viu.vd1_afbc_size_out =
  			AFBC_HSIZE_OUT(afbc_right - afbc_left) |
-@@ -469,6 +469,86 @@ static void meson_overlay_setup_scaler_params(struct meson_drm *priv,
+@@ -470,6 +470,86 @@ static void meson_overlay_setup_scaler_params(struct meson_drm *priv,
  	priv->viu.vpp_vsc_start_phase_step = ratio_y << 6;
  }
  
@@ -489,7 +489,7 @@ index a4ef8b2b0d41..a198196b794b 100644
  static void meson_overlay_atomic_update(struct drm_plane *plane,
  					struct drm_atomic_commit *state)
  {
-@@ -487,52 +567,15 @@ static void meson_overlay_atomic_update(struct drm_plane *plane,
+@@ -488,52 +568,15 @@ static void meson_overlay_atomic_update(struct drm_plane *plane,
  
  	spin_lock_irqsave(&priv->drm->event_lock, flags);
  
@@ -549,7 +549,7 @@ index a4ef8b2b0d41..a198196b794b 100644
  
  		priv->viu.vd1_if0_gen_reg = 0;
  		priv->viu.vd1_if0_canvas0 = 0;
-@@ -687,34 +730,13 @@ static void meson_overlay_atomic_update(struct drm_plane *plane,
+@@ -688,34 +731,13 @@ static void meson_overlay_atomic_update(struct drm_plane *plane,
  			 priv->viu.vd1_height0);
  	}
  
@@ -591,7 +591,7 @@ index a4ef8b2b0d41..a198196b794b 100644
  
  	priv->viu.vd1_enabled = true;
  
-@@ -728,23 +750,32 @@ static void meson_overlay_atomic_disable(struct drm_plane *plane,
+@@ -729,23 +751,32 @@ static void meson_overlay_atomic_disable(struct drm_plane *plane,
  {
  	struct meson_overlay *meson_overlay = to_meson_overlay(plane);
  	struct meson_drm *priv = meson_overlay->priv;
@@ -626,7 +626,7 @@ index a4ef8b2b0d41..a198196b794b 100644
  }
  
  static const struct drm_plane_helper_funcs meson_overlay_helper_funcs = {
-@@ -878,12 +909,15 @@ static void meson_vd2_atomic_disable(struct drm_plane *plane,
+@@ -879,12 +910,15 @@ static void meson_vd2_atomic_disable(struct drm_plane *plane,
  	spin_lock_irqsave(&priv->drm->event_lock, flags);
  	priv->viu.vd2_enabled = false;
  	priv->viu.vd2_commit = false;
@@ -642,7 +642,7 @@ index a4ef8b2b0d41..a198196b794b 100644
  }
  
  static int meson_vd2_atomic_check(struct drm_plane *plane,
-@@ -921,7 +955,7 @@ static void meson_vd2_atomic_update(struct drm_plane *plane,
+@@ -953,7 +987,7 @@ static void meson_vd2_atomic_update(struct drm_plane *plane,
  	struct meson_drm *priv = meson_overlay->priv;
  	struct drm_gem_dma_object *gem;
  	unsigned long flags;
@@ -651,7 +651,7 @@ index a4ef8b2b0d41..a198196b794b 100644
  
  	if (!new_state->visible || !fb) {
  		meson_vd2_atomic_disable(plane, state);
-@@ -941,96 +975,172 @@ static void meson_vd2_atomic_update(struct drm_plane *plane,
+@@ -973,96 +1007,172 @@ static void meson_vd2_atomic_update(struct drm_plane *plane,
  
  	priv->viu.vd2_width = src_w;
  	priv->viu.vd2_height = src_h;
@@ -907,7 +907,7 @@ index a4ef8b2b0d41..a198196b794b 100644
  	}
  
  	priv->viu.vd2_enabled = true;
-@@ -1043,12 +1153,6 @@ static const struct drm_plane_helper_funcs meson_vd2_helper_funcs = {
+@@ -1075,12 +1185,6 @@ static const struct drm_plane_helper_funcs meson_vd2_helper_funcs = {
  	.atomic_disable	= meson_vd2_atomic_disable,
  };
  
@@ -920,7 +920,7 @@ index a4ef8b2b0d41..a198196b794b 100644
  static const struct drm_plane_funcs meson_vd2_funcs = {
  	.update_plane		= drm_atomic_helper_update_plane,
  	.disable_plane		= drm_atomic_helper_disable_plane,
-@@ -1056,20 +1160,18 @@ static const struct drm_plane_funcs meson_vd2_funcs = {
+@@ -1088,20 +1192,18 @@ static const struct drm_plane_funcs meson_vd2_funcs = {
  	.reset			= drm_atomic_helper_plane_reset,
  	.atomic_duplicate_state	= drm_atomic_helper_plane_duplicate_state,
  	.atomic_destroy_state	= drm_atomic_helper_plane_destroy_state,
@@ -945,7 +945,7 @@ index a4ef8b2b0d41..a198196b794b 100644
  };
  
  int meson_overlay_vd2_create(struct meson_drm *priv)
-@@ -1089,7 +1191,7 @@ int meson_overlay_vd2_create(struct meson_drm *priv)
+@@ -1121,7 +1223,7 @@ int meson_overlay_vd2_create(struct meson_drm *priv)
  				       &meson_vd2_funcs,
  				       meson_vd2_formats,
  				       ARRAY_SIZE(meson_vd2_formats),
@@ -955,7 +955,7 @@ index a4ef8b2b0d41..a198196b794b 100644
  				       "meson_vd2_el_plane");
  	if (ret)
 diff --git a/drivers/gpu/drm/meson/meson_registers.h b/drivers/gpu/drm/meson/meson_registers.h
-index 8f55efe891a8..9f078bdff48a 100644
+index 8f55efe..9f078bd 100644
 --- a/drivers/gpu/drm/meson/meson_registers.h
 +++ b/drivers/gpu/drm/meson/meson_registers.h
 @@ -153,6 +153,8 @@
@@ -995,7 +995,7 @@ index 8f55efe891a8..9f078bdff48a 100644
  #define OSD1_AFBCD_ENABLE 0x31a0
  #define		OSD1_AFBCD_ID_FIFO_THRD			GENMASK(15, 9)
 diff --git a/drivers/gpu/drm/meson/meson_viu.c b/drivers/gpu/drm/meson/meson_viu.c
-index cd399b0b7181..932ec0af114e 100644
+index cd399b0..932ec0a 100644
 --- a/drivers/gpu/drm/meson/meson_viu.c
 +++ b/drivers/gpu/drm/meson/meson_viu.c
 @@ -486,6 +486,9 @@ void meson_viu_init(struct meson_drm *priv)

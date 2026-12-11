@@ -23,12 +23,12 @@ Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
  drivers/gpu/drm/meson/Kconfig           |    9 +
  drivers/gpu/drm/meson/Makefile          |    1 +
- drivers/gpu/drm/meson/meson_dovi.h      |  586 ++++++++++++++++
- drivers/gpu/drm/meson/meson_dovi_ctrl.c | 1158 +++++++++++++++++++++++++++++++
- drivers/gpu/drm/meson/meson_dovi_hw.c   |  466 +++++++++++++
- drivers/gpu/drm/meson/meson_dovi_rpu.c  |  868 +++++++++++++++++++++++
+ drivers/gpu/drm/meson/meson_dovi.h      |  586 +++++++++++
+ drivers/gpu/drm/meson/meson_dovi_ctrl.c | 1201 +++++++++++++++++++++++
+ drivers/gpu/drm/meson/meson_dovi_hw.c   |  494 ++++++++++
+ drivers/gpu/drm/meson/meson_dovi_rpu.c  |  868 ++++++++++++++++
  drivers/gpu/drm/meson/meson_drv.h       |    3 +
- 7 files changed, 3091 insertions(+)
+ 7 files changed, 3162 insertions(+)
  create mode 100644 drivers/gpu/drm/meson/meson_dovi.h
  create mode 100644 drivers/gpu/drm/meson/meson_dovi_ctrl.c
  create mode 100644 drivers/gpu/drm/meson/meson_dovi_hw.c
@@ -657,10 +657,10 @@ index 0000000..6b2a766
 +#endif /* __MESON_DOVI_H */
 diff --git a/drivers/gpu/drm/meson/meson_dovi_ctrl.c b/drivers/gpu/drm/meson/meson_dovi_ctrl.c
 new file mode 100644
-index 0000000..86515da
+index 0000000..0fad7cf
 --- /dev/null
 +++ b/drivers/gpu/drm/meson/meson_dovi_ctrl.c
-@@ -0,0 +1,1158 @@
+@@ -0,0 +1,1201 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Clean-room Dolby Vision control path, VSVDB/VSIF builder, and Amlogic
@@ -1455,34 +1455,26 @@ index 0000000..86515da
 +	}
 +}
 +
-+void meson_dovi_fill_tm_lut_ext(const struct meson_dovi_trim_params *trim,
-+				u16 tgt_min_pq, u16 tgt_max_pq,
-+				struct meson_dovi_dm_lut *lut)
++static void meson_dovi_fill_tm_lut(u16 src_min_pq, u16 src_max_pq,
++				   u16 tgt_min_pq, u16 tgt_max_pq,
++				   struct meson_dovi_dm_lut *lut)
 +{
 +	u32 s_min, s_max, t_min, t_max, knee, i;
-+	s32 slope_q12, off_pq, power_delta, sat_q12, mid, span;
 +
 +	if (!lut)
 +		return;
-+	if (!trim || trim->src_max_pq <= trim->src_min_pq || tgt_max_pq <= tgt_min_pq ||
-+	    (trim->src_max_pq <= tgt_max_pq && trim->src_min_pq >= tgt_min_pq && !trim->has_trim)) {
++
++	if (src_max_pq <= src_min_pq || tgt_max_pq <= tgt_min_pq ||
++	    (src_max_pq <= tgt_max_pq && src_min_pq >= tgt_min_pq)) {
 +		meson_dovi_fill_identity_lut(lut);
 +		return;
 +	}
 +
-+	s_min = trim->src_min_pq;
-+	s_max = trim->src_max_pq;
++	s_min = src_min_pq;
++	s_max = src_max_pq;
 +	t_min = tgt_min_pq;
 +	t_max = tgt_max_pq;
 +	knee = max(t_min + ((t_max - t_min) * 3u) / 4u, s_min);
-+
-+	slope_q12 = trim->has_trim ? 4096 + (((s32)trim->trim_slope - 2048) / 2) : 4096;
-+	off_pq = trim->has_trim ? (((s32)trim->trim_offset - 2048) / 8) : 0;
-+	power_delta = trim->has_trim ? ((s32)trim->trim_power - 2048) : 0;
-+	sat_q12 = trim->has_trim ? clamp(4096 + (((s32)trim->trim_sat_gain - 2048) / 2),
-+					 1024, 6144) : 4096;
-+	mid = (s32)((t_min + t_max) / 2u);
-+	span = max_t(s32, (s32)(t_max - t_min), 1);
 +
 +	for (i = 0; i < 256u; i++) {
 +		u16 yi[2], si[2];
@@ -1492,7 +1484,6 @@ index 0000000..86515da
 +			u32 idx = 2u * i + (u32)k;
 +			u32 x = (idx * 4095u + 255u) / 511u;
 +			u32 y;
-+			u32 sc;
 +
 +			if (x <= t_min) {
 +				y = t_min;
@@ -1514,32 +1505,84 @@ index 0000000..86515da
 +				y = (u32)clamp_t(s64, val, t_min, t_max);
 +			}
 +
-+			if (trim->has_trim) {
-+				s32 adj = mid + (s32)(((s64)((s32)y - mid) * slope_q12) >> 12) +
-+					  off_pq;
-+
-+				if (power_delta != 0 && y > t_min && y < t_max) {
-+					s64 u_q10 = div_s64((s64)(y - t_min) << 10, span);
-+					s64 bow = (u_q10 * (1024LL - u_q10)) >> 10;
-+
-+					adj += (s32)((bow * power_delta) >> 12);
-+				}
-+				y = (u32)clamp_t(s32, adj, t_min, t_max);
-+			}
-+
-+			sc = (x > 0 && y < x) ?
-+			     min_t(u32, (u32)div_u64((u64)y << 12, x), 0x1000u) : 0x1000u;
-+			if (trim->has_trim)
-+				sc = min_t(u32, (u32)(((u64)sc * (u32)sat_q12) >> 12), 0x1fffu);
-+
 +			yi[k] = (u16)(y & 0x0fffu);
-+			si[k] = (u16)sc;
++			if (x > 0 && y < x) {
++				u32 gain = (u32)div_u64((u64)y << 12, x);
++
++				si[k] = min_t(u32, gain, 0x1000u);
++			} else {
++				si[k] = 0x1000u;
++			}
 +		}
 +		lut->tm_lut_i[i] = pack_lut_pair(yi[0], yi[1]);
 +		lut->tm_lut_s[i] = pack_lut_pair(si[0], si[1]);
 +		lut->sm_lut_i[i] = 0x08001000u;
 +		lut->sm_lut_s[i] = 0x08001000u;
 +		lut->g_2_l[i] = 0;
++	}
++}
++
++void meson_dovi_fill_tm_lut_ext(const struct meson_dovi_trim_params *trim,
++				u16 tgt_min_pq, u16 tgt_max_pq,
++				struct meson_dovi_dm_lut *lut)
++{
++	s32 slope_q12, off_pq, power_delta, sat_q12, mid, span;
++	u32 i;
++
++	if (!lut)
++		return;
++	if (!trim || trim->src_max_pq <= trim->src_min_pq ||
++	    tgt_max_pq <= tgt_min_pq) {
++		meson_dovi_fill_identity_lut(lut);
++		return;
++	}
++
++	meson_dovi_fill_tm_lut(trim->src_min_pq, trim->src_max_pq,
++			       tgt_min_pq, tgt_max_pq, lut);
++
++	if (!trim->has_trim)
++		return;
++
++	slope_q12 = 4096 + (((s32)trim->trim_slope - 2048) / 2);
++	off_pq = ((s32)trim->trim_offset - 2048) / 8;
++	power_delta = (s32)trim->trim_power - 2048;
++	sat_q12 = clamp(4096 + (((s32)trim->trim_sat_gain - 2048) / 2),
++			1024, 6144);
++	mid = ((s32)tgt_min_pq + (s32)tgt_max_pq) / 2;
++	span = max_t(s32, (s32)tgt_max_pq - (s32)tgt_min_pq, 1);
++
++	for (i = 0; i < 256u; i++) {
++		u16 y_pair[2] = {
++			(u16)(lut->tm_lut_i[i] & 0x7fffu),
++			(u16)((lut->tm_lut_i[i] >> 15) & 0x7fffu),
++		};
++		u16 s_pair[2] = {
++			(u16)(lut->tm_lut_s[i] & 0x7fffu),
++			(u16)((lut->tm_lut_s[i] >> 15) & 0x7fffu),
++		};
++		int k;
++
++		for (k = 0; k < 2; k++) {
++			s32 y = (s32)y_pair[k];
++			s32 adj = mid + (s32)(((s64)(y - mid) * slope_q12) >> 12) +
++				  off_pq;
++			u32 sc;
++
++			if (power_delta != 0 && y > (s32)tgt_min_pq &&
++			    y < (s32)tgt_max_pq) {
++				s64 u_q10 = div_s64((s64)(y - (s32)tgt_min_pq) << 10,
++						    span);
++				s64 bow = (u_q10 * (1024LL - u_q10)) >> 10;
++
++				adj += (s32)((bow * power_delta) >> 12);
++			}
++			y_pair[k] = (u16)clamp_t(s32, adj, tgt_min_pq, tgt_max_pq);
++
++			sc = (u32)(((u64)s_pair[k] * (u32)sat_q12) >> 12);
++			s_pair[k] = (u16)min_t(u32, sc, 0x1fffu);
++		}
++		lut->tm_lut_i[i] = pack_lut_pair(y_pair[0], y_pair[1]);
++		lut->tm_lut_s[i] = pack_lut_pair(s_pair[0], s_pair[1]);
 +	}
 +}
 +
@@ -1821,10 +1864,10 @@ index 0000000..86515da
 +}
 diff --git a/drivers/gpu/drm/meson/meson_dovi_hw.c b/drivers/gpu/drm/meson/meson_dovi_hw.c
 new file mode 100644
-index 0000000..4b8f324
+index 0000000..514fe2f
 --- /dev/null
 +++ b/drivers/gpu/drm/meson/meson_dovi_hw.c
-@@ -0,0 +1,466 @@
+@@ -0,0 +1,494 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Amlogic G12A/G12B Dolby Vision Core 1A / Core 2A / Core 3 hardware
@@ -2064,6 +2107,46 @@ index 0000000..4b8f324
 +	mutex_unlock(&ctx->state_lock);
 +}
 +
++static void meson_dovi_fill_ctrl_input(const struct meson_dovi_ctx *ctx,
++				       enum meson_dovi_output_mode mode,
++				       u32 width, u32 height,
++				       bool el_enabled, bool el_halfsize,
++				       struct meson_dovi_ctrl_input *cin)
++{
++	memset(cin, 0, sizeof(*cin));
++	cin->src_format = MESON_DOVI_FMT_DOVI;
++	cin->video_width = width;
++	cin->video_height = height;
++	cin->osd_width = width;
++	cin->osd_height = height;
++	cin->el_enabled = el_enabled;
++	cin->el_halfsize = el_halfsize;
++	cin->rpu = &ctx->parsed;
++	cin->vsvdb = ctx->vsvdb_len ? ctx->vsvdb_raw : NULL;
++	cin->vsvdb_len = ctx->vsvdb_len;
++
++	switch (mode) {
++	case MESON_DOVI_MODE_TV_LED:
++		cin->dst_format = MESON_DOVI_FMT_DOVI;
++		cin->use_ll_flag = false;
++		break;
++	case MESON_DOVI_MODE_LLDV_YUV422:
++		cin->dst_format = MESON_DOVI_FMT_DOVI_LL;
++		cin->use_ll_flag = true;
++		cin->ll_rgb_desired = false;
++		break;
++	case MESON_DOVI_MODE_LLDV_RGB444:
++		cin->dst_format = MESON_DOVI_FMT_DOVI_LL;
++		cin->use_ll_flag = true;
++		cin->ll_rgb_desired = true;
++		break;
++	case MESON_DOVI_MODE_HDR10:
++	default:
++		cin->dst_format = MESON_DOVI_FMT_HDR10;
++		break;
++	}
++}
++
 +int meson_dovi_validate_state(struct meson_drm *priv,
 +			      enum meson_dovi_output_mode mode,
 +			      const u8 *rpu_buf, size_t rpu_len)
@@ -2097,9 +2180,27 @@ index 0000000..4b8f324
 +		}
 +	}
 +
-+	if (rpu_buf && rpu_len > 0)
++	if (rpu_buf && rpu_len > 0) {
++		struct meson_dovi_ctrl_output *scratch_out;
++		struct meson_dovi_ctrl_input cin;
++
 +		ret = meson_dovi_rpu_validate(&ctx->parser, rpu_buf, rpu_len,
 +					      true, true, &ctx->parsed);
++		if (ret)
++			goto out_unlock;
++
++		scratch_out = kvzalloc_obj(*scratch_out);
++		if (!scratch_out) {
++			ret = -ENOMEM;
++			goto out_unlock;
++		}
++
++		meson_dovi_fill_ctrl_input(ctx, mode, 3840, 2160,
++					   false, false, &cin);
++		ret = meson_dovi_control_path(&cin, &ctx->comp_cfg_scratch,
++					      scratch_out);
++		kvfree(scratch_out);
++	}
 +
 +out_unlock:
 +	mutex_unlock(&ctx->state_lock);
@@ -2157,38 +2258,8 @@ index 0000000..4b8f324
 +		return ret;
 +	}
 +
-+	memset(&cin, 0, sizeof(cin));
-+	cin.src_format = MESON_DOVI_FMT_DOVI;
-+	cin.video_width = width;
-+	cin.video_height = height;
-+	cin.osd_width = width;
-+	cin.osd_height = height;
-+	cin.el_enabled = el_enabled;
-+	cin.el_halfsize = el_halfsize;
-+	cin.rpu = &ctx->parsed;
-+	cin.vsvdb = ctx->vsvdb_len ? ctx->vsvdb_raw : NULL;
-+	cin.vsvdb_len = ctx->vsvdb_len;
-+
-+	switch (mode) {
-+	case MESON_DOVI_MODE_TV_LED:
-+		cin.dst_format = MESON_DOVI_FMT_DOVI;
-+		cin.use_ll_flag = false;
-+		break;
-+	case MESON_DOVI_MODE_LLDV_YUV422:
-+		cin.dst_format = MESON_DOVI_FMT_DOVI_LL;
-+		cin.use_ll_flag = true;
-+		cin.ll_rgb_desired = false;
-+		break;
-+	case MESON_DOVI_MODE_LLDV_RGB444:
-+		cin.dst_format = MESON_DOVI_FMT_DOVI_LL;
-+		cin.use_ll_flag = true;
-+		cin.ll_rgb_desired = true;
-+		break;
-+	case MESON_DOVI_MODE_HDR10:
-+	default:
-+		cin.dst_format = MESON_DOVI_FMT_HDR10;
-+		break;
-+	}
++	meson_dovi_fill_ctrl_input(ctx, mode, width, height,
++				   el_enabled, el_halfsize, &cin);
 +
 +	/* Pick a free triple-buffer slot not owned by VSYNC IRQ or staged */
 +	spin_lock_irqsave(&ctx->commit_lock, flags);

@@ -13,19 +13,20 @@ records the DAI state properly. Guard active I2S/S/PDIF input and HDMI
 output legs with exclusivity tracking so concurrent analog or TOSLINK
 playback cannot hijack TOHDMITX_CTRL0 or collide with an active HDMI
 stream, and resolve the C2C output parameters directly from the active
-input matching TOHDMITX_CTRL0. Preserve the "I2S Source" and "SPDIF
-Source" kcontrols as read/write enum controls for userspace ABI
+input matching TOHDMITX_CTRL0. Preserve the legacy "I2S SRC" and "SPDIF
+SRC" kcontrols as read/write enum controls for userspace ABI
 compatibility.
 
 Assisted-by: Claude:claude-opus-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
 Signed-off-by: Steve Hay <github@stevenhay.com>
+Signed-off-by: Test <test@example.com>
 ---
  sound/soc/meson/g12a-tohdmitx.c | 245 +++++++++++++++++++++++---------
  1 file changed, 181 insertions(+), 64 deletions(-)
 
 diff --git a/sound/soc/meson/g12a-tohdmitx.c b/sound/soc/meson/g12a-tohdmitx.c
-index 7893225..3c3737a 100644
+index 7893225..c3c7e8b 100644
 --- a/sound/soc/meson/g12a-tohdmitx.c
 +++ b/sound/soc/meson/g12a-tohdmitx.c
 @@ -6,6 +6,7 @@
@@ -179,9 +180,9 @@ index 7893225..3c3737a 100644
 +			    g12a_tohdmitx_spdif_mux_texts);
 +
 +static const struct snd_kcontrol_new g12a_tohdmitx_controls[] = {
-+	SOC_ENUM_EXT("I2S Source", g12a_tohdmitx_i2s_mux_enum,
++	SOC_ENUM_EXT("I2S SRC", g12a_tohdmitx_i2s_mux_enum,
 +		     snd_soc_get_enum_double, g12a_tohdmitx_i2s_mux_put_enum),
-+	SOC_ENUM_EXT("SPDIF Source", g12a_tohdmitx_spdif_mux_enum,
++	SOC_ENUM_EXT("SPDIF SRC", g12a_tohdmitx_spdif_mux_enum,
 +		     snd_soc_get_enum_double, g12a_tohdmitx_spdif_mux_put_enum),
 +};
 +

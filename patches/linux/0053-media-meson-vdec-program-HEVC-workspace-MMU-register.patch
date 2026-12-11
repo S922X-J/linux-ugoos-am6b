@@ -25,10 +25,10 @@ Signed-off-by: Steve Hay <github@stevenhay.com>
  1 file changed, 47 insertions(+), 24 deletions(-)
 
 diff --git a/drivers/staging/media/meson/vdec/codec_hevc.c b/drivers/staging/media/meson/vdec/codec_hevc.c
-index d4e5dcb..4c4fe82 100644
+index 839552c..dd3b6ef 100644
 --- a/drivers/staging/media/meson/vdec/codec_hevc.c
 +++ b/drivers/staging/media/meson/vdec/codec_hevc.c
-@@ -584,21 +584,13 @@ static void codec_hevc_show_frames(struct amvdec_session *sess)
+@@ -589,21 +589,13 @@ static void codec_hevc_show_frames(struct amvdec_session *sess)
  	}
  }
  
@@ -52,7 +52,7 @@ index d4e5dcb..4c4fe82 100644
  
  	amvdec_write_dos(core, HEVCD_IPP_LINEBUFF_BASE, wkaddr + IPP_OFFSET);
  	amvdec_write_dos(core, HEVC_RPM_BUFFER, wkaddr + RPM_OFFSET);
-@@ -635,8 +627,6 @@ codec_hevc_setup_workspace(struct amvdec_session *sess,
+@@ -640,8 +632,6 @@ codec_hevc_setup_workspace(struct amvdec_session *sess,
  				 wkaddr + DBLK_DATA2_OFFSET);
  
  	amvdec_write_dos(core, LMEM_DUMP_ADR, wkaddr + LMEM_OFFSET);
@@ -61,7 +61,7 @@ index d4e5dcb..4c4fe82 100644
  }
  
  static int codec_hevc_start(struct amvdec_session *sess)
-@@ -663,9 +653,16 @@ static int codec_hevc_start(struct amvdec_session *sess)
+@@ -668,9 +658,16 @@ static int codec_hevc_start(struct amvdec_session *sess)
  	hevc->consecutive_ref_errors = 0;
  	hevc->needs_resync         = false;
  
@@ -80,7 +80,7 @@ index d4e5dcb..4c4fe82 100644
  
  	val = BIT(0); /* stream_fetch_enable */
  	if (core->platform->revision >= VDEC_REVISION_G12A)
-@@ -723,7 +720,7 @@ static int codec_hevc_start(struct amvdec_session *sess)
+@@ -728,7 +725,7 @@ static int codec_hevc_start(struct amvdec_session *sess)
  					     &hevc->aux_paddr, GFP_KERNEL);
  	if (!hevc->aux_vaddr) {
  		ret = -ENOMEM;
@@ -89,7 +89,7 @@ index d4e5dcb..4c4fe82 100644
  	}
  
  	amvdec_write_dos(core, HEVC_AUX_ADR, hevc->aux_paddr);
-@@ -734,6 +731,9 @@ static int codec_hevc_start(struct amvdec_session *sess)
+@@ -739,6 +736,9 @@ static int codec_hevc_start(struct amvdec_session *sess)
  
  	return 0;
  
@@ -99,7 +99,7 @@ index d4e5dcb..4c4fe82 100644
  free_hevc:
  	kfree(hevc);
  	return ret;
-@@ -1784,18 +1784,32 @@ static void codec_hevc_fetch_rpm(struct amvdec_session *sess)
+@@ -1794,18 +1794,32 @@ static void codec_hevc_fetch_rpm(struct amvdec_session *sess)
  	}
  }
  
@@ -138,7 +138,7 @@ index d4e5dcb..4c4fe82 100644
  		amvdec_abort(sess);
  }
  
-@@ -1928,9 +1942,18 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+@@ -1938,9 +1952,18 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
  		goto unlock;
  	}
  	if (ret > 0) {

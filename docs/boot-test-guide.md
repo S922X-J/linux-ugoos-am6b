@@ -72,8 +72,8 @@ for `cfgload`, no `saveenv` or bootloader modification is needed.
 
 - **Option A — Dedicated microSD card (recommended):**
   `bootfromsd` runs **before** `bootfromusb`. You can leave your CoreELEC USB drive set
-  aside (or even untouched in its USB port, though unplugging it during first boot keeps
-  `LABEL=` resolution unambiguous). Removing the microSD card immediately reverts to
+  aside (unplugging it during first boot is good practice, and using `PARTUUID=` keeps
+  root-partition resolution unambiguous). Removing the microSD card immediately reverts to
   CoreELEC.
 - **Option B — Separate USB flash drive:**
   Power off the AM6B+, unplug and set aside the working CoreELEC USB drive, and plug in
@@ -86,12 +86,29 @@ microSD or test USB drive:
 
 1. **Partition 1 (`FAT32`, 256–512 MiB, label `AM6B_BOOT`):** U-Boot `fatload` boot partition.
 2. **Partition 2 (`ext4`, remaining space, label `AM6B_ROOT`):** Minimal ARM64 Linux rootfs
-   (e.g., Debian/Ubuntu/Armbian/Alpine `aarch64` base) configured with:
+   (e.g., Debian/Ubuntu/Armbian `aarch64` base with merged `/usr`) configured with:
    - `openssh-server` enabled on boot with your SSH public key in `/root/.ssh/authorized_keys`
    - DHCP client on `eth0` (wired Gigabit Ethernet — built into the kernel via
      `CONFIG_STMMAC_ETH=y` + `CONFIG_DWMAC_MESON=y` + `CONFIG_MDIO_BUS_MUX_MESON_G12A=y`)
-   - `/etc/fstab` mounting only `LABEL=AM6B_ROOT` (`/`) and optionally `LABEL=AM6B_BOOT`
-     (`/boot`, `ro`) — **do not mount any internal eMMC (`mmcblk1*` / `mmcblk0*`) partitions**.
+   - `/etc/fstab` mounting only your test root partition (`PARTUUID=<disksig>-02` or
+     `LABEL=AM6B_ROOT` on `/`) and optionally `AM6B_BOOT` (`/boot`, `ro`) — **do not mount
+     any internal eMMC (`mmcblk1*` / `mmcblk0*`) partitions**.
+
+Read the partition 2 `PARTUUID` from the partitioned test media (replace `/dev/<test-disk>2`
+with your actual test partition, e.g. `/dev/sdb2` or `/dev/mmcblk0p2`):
+
+```sh
+sudo blkid -s PARTUUID -o value /dev/<test-disk>2
+# Example output on MBR: 12345678-02
+```
+
+> **Why `PARTUUID=` is required without an initramfs:**
+> `configs/am6b-plus.fragment` targets booting without an initramfs, and Linux's
+> `block/early-lookup.c` can only resolve `PARTUUID=`, `PARTLABEL=` (GPT only; MBR has no
+> partition labels), `/dev/...`, and `maj:min` without an initramfs. Passing `root=LABEL=`
+> or `root=UUID=` without `--initrd` causes `wait_for_root()` to hang indefinitely because
+> of `rootwait`. `scripts/stage-boot-usb.sh` refuses `LABEL=` and `UUID=` unless `--initrd`
+> is also supplied.
 
 ### Stage the boot kit (never writes raw block devices)
 
@@ -103,21 +120,36 @@ make -C /path/to/out/src O=/path/to/out/build \
     INSTALL_MOD_PATH=/path/to/out/modules modules_install
 ```
 
-(Optional) Also compile `tools/dovi-drm-test.c` for ARM64 into `/path/to/out/tools/dovi-drm-test`:
+(Optional) Also compile `tools/dovi-drm-test.c` and `tools/dovi-fel-play.c` **for AArch64**
+into `/path/to/out/tools/` (do **not** use a native x86_64 or macOS `gcc` — `stage-boot-usb.sh`
+validates ELF `EM_AARCH64` headers and skips non-ARM64 binaries):
 
 ```sh
 mkdir -p /path/to/out/tools
-gcc -O2 -Wall -Wextra -Werror tools/dovi-drm-test.c -o /path/to/out/tools/dovi-drm-test
+
+# Option 1: Cross-compile from an x86_64 Linux host with an AArch64 toolchain:
+aarch64-linux-gnu-gcc -std=c11 -O2 -Wall -Wextra -Werror \
+    tools/dovi-drm-test.c -o /path/to/out/tools/dovi-drm-test
+aarch64-linux-gnu-gcc -std=c11 -O2 -Wall -Wextra -Werror \
+    tools/dovi-fel-play.c -o /path/to/out/tools/dovi-fel-play
+
+# Option 2: Compile inside the ARM64 Linux build container (e.g., Colima `am6b-baseline`):
+# gcc -std=c11 -O2 -Wall -Wextra -Werror tools/dovi-drm-test.c -o /path/to/out/tools/dovi-drm-test
+# gcc -std=c11 -O2 -Wall -Wextra -Werror tools/dovi-fel-play.c -o /path/to/out/tools/dovi-fel-play
 ```
 
-Then run `scripts/stage-boot-usb.sh` to assemble a safe directory tree:
+Then run `scripts/stage-boot-usb.sh` with the `PARTUUID` from `blkid` to assemble a safe
+directory tree (pass `--root LABEL=AM6B_ROOT --initrd /path/to/initrd.img` only if you are
+booting with an initramfs):
 
 ```sh
+ROOT_PARTUUID=$(sudo blkid -s PARTUUID -o value /dev/<test-disk>2)
+
 bash scripts/stage-boot-usb.sh \
     --build-dir /path/to/out \
     --stage-dir /tmp/am6b-stage \
-    --modules /path/to/out/modules/lib/modules \
-    --root LABEL=AM6B_ROOT
+    --modules /path/to/out/modules \
+    --root "PARTUUID=${ROOT_PARTUUID}"
 ```
 
 Inspect `/tmp/am6b-stage/boot/cfgload.txt` and `/tmp/am6b-stage/boot/SHA256SUMS`, then
@@ -127,11 +159,19 @@ copy the staged files onto your **mounted** test partitions:
 # Copy Partition 1 (FAT32) boot files
 cp -v /tmp/am6b-stage/boot/* /mnt/AM6B_BOOT/
 
-# Overlay Partition 2 (ext4) modules, test tools, and am6b-firstboot-check.sh
-sudo cp -a /tmp/am6b-stage/rootfs-overlay/. /mnt/AM6B_ROOT/
+# Overlay Partition 2 (ext4) modules, firmware, test tools, and am6b-firstboot-check.sh.
+# stage-boot-usb.sh stages modules and firmware under usr/lib/{modules,firmware}, and
+# `rsync -aK` (or GNU `cp -a --keep-directory-symlink`) preserves directory symlinks such
+# as `/lib -> usr/lib` on merged-/usr root filesystems (Debian/Ubuntu/Armbian).
+sudo rsync -aK /tmp/am6b-stage/rootfs-overlay/ /mnt/AM6B_ROOT/
 
 sync
 ```
+
+> **Note for non-merged-`/usr` root filesystems (e.g., Alpine Linux):**
+> If `/mnt/AM6B_ROOT/lib` is a real directory rather than a symlink to `usr/lib`, copy
+> `/tmp/am6b-stage/rootfs-overlay/usr/lib/modules` (and `usr/lib/firmware` if present)
+> into `/mnt/AM6B_ROOT/lib/` so `modprobe` and the kernel firmware loader find them.
 
 Double-check that `/mnt/AM6B_BOOT/aml_autoscript` does **not** exist before unmounting.
 
@@ -180,7 +220,11 @@ Wired Ethernet, HDMI display/DRM, Dolby Vision, audio, thermal/OPP, RTC, and USB
 
 Because no UART cable is currently attached, early kernel crashes rely on
 `ramoops@7400000` (`CONFIG_PSTORE_RAM=y`, `CONFIG_PSTORE_CONSOLE=y`, 1 MiB at
-`0x07400000`–`0x074fffff`) and HDMI `tty0`.
+`0x07400000`–`0x074fffff`), `panic=10` on the kernel command line, and HDMI `tty0`.
+`ramoops@7400000` is configured solely via Device Tree (`meson-g12b-ugoos-am6b-plus.dts`);
+`stage-boot-usb.sh` intentionally passes only `pstore.backend=ramoops` and omits `ramoops.*`
+command-line parameters so the kernel does not register `ramoops` twice (which otherwise
+logs a harmless DT "already initialized" error in `dmesg`).
 
 ### Distinguishing failure modes
 
@@ -188,10 +232,15 @@ Because no UART cable is currently attached, early kernel crashes rely on
    U-Boot did not execute `booti` (either FAT32 partition 1 / `cfgload` was not found,
    `Image`/DTB failed `fatload`, or U-Boot's `rsvmem check` rejected the mainline DTB).
    No harm was done; power off and swap back to CoreELEC.
-2. **Board hangs / no SSH / dark HDMI:**
-   - **DRAM retention rule:** `ramoops` lives in LPDDR4 at `0x07400000`. Pulling DC power
-     erases DRAM. If the kernel panicked and `CONFIG_MESON_GXBB_WATCHDOG=y` (or a soft
-     reset) triggers a **warm reboot**, DRAM at `0x07400000` survives across the reset.
+2. **Board panics, hangs, or has no SSH / dark HDMI:**
+   - **Automatic warm reboot on panic (`panic=10`):** `stage-boot-usb.sh` sets `panic=10`
+     in `bootargs` so an early kernel panic automatically triggers a **warm reboot** after
+     10 seconds instead of hanging forever. Because `ramoops` lives in LPDDR4 at
+     `0x07400000`, a warm reboot preserves the crash log in DRAM whereas pulling DC power
+     erases it. If you eject the test microSD card (or swap back the CoreELEC USB) during
+     the 10-second panic countdown before the warm reset completes, U-Boot falls straight
+     back into CoreELEC with `ramoops` DRAM intact. (A hard lockup that does not panic
+     still depends on watchdog reset or a DC power cycle.)
    - **Observed `ramoops` layout mismatch between mainline DT and CoreELEC:**
      - **Mainline DT (`meson-g12b-ugoos-am6b-plus.dts`):** `mem_size=0x100000`,
        `record-size=0x8000`, `console-size=0x4000`, `ftrace-size=0`, `pmsg-size=0`.

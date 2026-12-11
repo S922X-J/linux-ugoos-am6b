@@ -21,11 +21,11 @@ Signed-off-by: Steve Hay <github@stevenhay.com>
  drivers/staging/media/meson/vdec/codec_h264.c |   3 +-
  .../media/meson/vdec/codec_hevc_common.c      | 173 +++++++++++-------
  .../media/meson/vdec/codec_hevc_common.h      |   5 +-
- drivers/staging/media/meson/vdec/codec_vp9.c  |  32 ++--
+ drivers/staging/media/meson/vdec/codec_vp9.c  |  60 ++++--
  drivers/staging/media/meson/vdec/vdec.h       |   2 +
- .../staging/media/meson/vdec/vdec_helpers.c   |  39 ++--
+ .../staging/media/meson/vdec/vdec_helpers.c   |  40 ++--
  .../staging/media/meson/vdec/vdec_helpers.h   |  10 +-
- 7 files changed, 169 insertions(+), 95 deletions(-)
+ 7 files changed, 191 insertions(+), 102 deletions(-)
 
 diff --git a/drivers/staging/media/meson/vdec/codec_h264.c b/drivers/staging/media/meson/vdec/codec_h264.c
 index a6074de..4e4cfe6 100644
@@ -379,7 +379,7 @@ index cf072b8..e782aa8 100644
  
  #endif
 diff --git a/drivers/staging/media/meson/vdec/codec_vp9.c b/drivers/staging/media/meson/vdec/codec_vp9.c
-index 8e80ecf..3466c4d 100644
+index 8e80ecf..f726143 100644
 --- a/drivers/staging/media/meson/vdec/codec_vp9.c
 +++ b/drivers/staging/media/meson/vdec/codec_vp9.c
 @@ -458,12 +458,6 @@ struct codec_vp9 {
@@ -456,16 +456,47 @@ index 8e80ecf..3466c4d 100644
  
  	intra_only = param->p.show_frame ? 0 : param->p.intra_only;
  
-@@ -2130,7 +2135,8 @@ static irqreturn_t codec_vp9_threaded_isr(struct amvdec_session *sess)
+@@ -2130,17 +2135,32 @@ static irqreturn_t codec_vp9_threaded_isr(struct amvdec_session *sess)
  
  	codec_vp9_fetch_rpm(sess);
  	if (codec_vp9_process_rpm(vp9)) {
 -		amvdec_src_change(sess, vp9->width, vp9->height, 16);
-+		amvdec_src_change(sess, vp9->width, vp9->height, 16,
-+				  vp9->is_10bit ? 10 : 8);
++		u32 width = vp9->width;
++		u32 height = vp9->height;
++		u32 bitdepth = vp9->is_10bit ? 10 : 8;
++
++		/*
++		 * Release vp9->lock before amvdec_src_change(), which may
++		 * synchronously invoke codec_vp9_resume() on the fast path
++		 * when CAPTURE buffers already match.
++		 */
++		mutex_unlock(&vp9->lock);
++		amvdec_src_change(sess, width, height, 16, bitdepth);
++		mutex_lock(&vp9->lock);
  
- 		/* No frame is actually processed */
- 		vp9->cur_frame = NULL;
+-		/* No frame is actually processed */
+-		vp9->cur_frame = NULL;
++		if (sess->status == STATUS_NEEDS_RESUME) {
++			/* No frame is actually processed */
++			vp9->cur_frame = NULL;
+ 
+-		/* Show the remaining frame */
+-		codec_vp9_show_frame(sess);
++			/* Show the remaining frame */
++			codec_vp9_show_frame(sess);
+ 
+-		/* FIXME: Save refs for resized frame */
+-		if (vp9->frames_num)
+-			codec_vp9_save_refs(vp9);
++			/* FIXME: Save refs for resized frame */
++			if (vp9->frames_num)
++				codec_vp9_save_refs(vp9);
++		} else {
++			codec_vp9_show_frame(sess);
++		}
+ 
+ 		goto unlock;
+ 	}
 diff --git a/drivers/staging/media/meson/vdec/vdec.h b/drivers/staging/media/meson/vdec/vdec.h
 index 7a5d8e8..d98b74f 100644
 --- a/drivers/staging/media/meson/vdec/vdec.h
@@ -487,7 +518,7 @@ index 7a5d8e8..d98b74f 100644
  	u8 quantization;
  	u8 xfer_func;
 diff --git a/drivers/staging/media/meson/vdec/vdec_helpers.c b/drivers/staging/media/meson/vdec/vdec_helpers.c
-index f02c21d..0698982 100644
+index f02c21d..1bcd740 100644
 --- a/drivers/staging/media/meson/vdec/vdec_helpers.c
 +++ b/drivers/staging/media/meson/vdec/vdec_helpers.c
 @@ -50,32 +50,40 @@ void amvdec_write_parser(struct amvdec_core *core, u32 reg, u32 val)
@@ -550,13 +581,14 @@ index f02c21d..0698982 100644
  {
  	static const struct v4l2_event ev = {
  		.type = V4L2_EVENT_SOURCE_CHANGE,
-@@ -455,18 +463,21 @@ void amvdec_src_change(struct amvdec_session *sess, u32 width,
+@@ -455,18 +463,22 @@ void amvdec_src_change(struct amvdec_session *sess, u32 width,
  	if (sess->streamon_cap &&
  	    sess->width == width &&
  	    sess->height == height &&
-+	    sess->bitdepth == bitdepth &&
++	    (!sess->bitdepth || sess->bitdepth == bitdepth) &&
  	    dpb_size <= sess->num_dst_bufs) {
 -		sess->fmt_out->codec_ops->resume(sess);
++		sess->bitdepth = bitdepth;
 +		if (sess->fmt_out->codec_ops->resume)
 +			sess->fmt_out->codec_ops->resume(sess);
  		return;

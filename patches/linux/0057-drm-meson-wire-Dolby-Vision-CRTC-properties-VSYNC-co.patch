@@ -13,25 +13,28 @@ Dolby Vision remains fully bypassed when DOVI_OUTPUT_MODE is off.
 
 Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- drivers/gpu/drm/meson/meson_crtc.c         | 223 ++++++++++++++++++++++++++++-
+ drivers/gpu/drm/meson/meson_crtc.c         | 230 ++++++++++++++++++++-
  drivers/gpu/drm/meson/meson_drv.c          |  13 +-
- drivers/gpu/drm/meson/meson_encoder_hdmi.c |  35 ++++-
+ drivers/gpu/drm/meson/meson_encoder_hdmi.c |  35 +++-
  drivers/gpu/drm/meson/meson_encoder_hdmi.h |   2 +
- 4 files changed, 263 insertions(+), 10 deletions(-)
+ 4 files changed, 270 insertions(+), 10 deletions(-)
 
 diff --git a/drivers/gpu/drm/meson/meson_crtc.c b/drivers/gpu/drm/meson/meson_crtc.c
-index 8b6fb51..29537b9 100644
+index 8b6fb51..e7dc1dc 100644
 --- a/drivers/gpu/drm/meson/meson_crtc.c
 +++ b/drivers/gpu/drm/meson/meson_crtc.c
-@@ -12,6 +12,7 @@
+@@ -10,8 +10,10 @@
+  */
+ 
  #include <linux/bitfield.h>
++#include <linux/device.h>
  #include <linux/soc/amlogic/meson-canvas.h>
  
 +#include <drm/drm_atomic.h>
  #include <drm/drm_atomic_helper.h>
  #include <drm/drm_device.h>
  #include <drm/drm_print.h>
-@@ -19,6 +20,7 @@
+@@ -19,6 +21,7 @@
  #include <drm/drm_vblank.h>
  
  #include "meson_crtc.h"
@@ -39,7 +42,7 @@ index 8b6fb51..29537b9 100644
  #include "meson_encoder_hdmi.h"
  #include "meson_plane.h"
  #include "meson_registers.h"
-@@ -32,10 +34,20 @@
+@@ -32,10 +35,20 @@
  
  /* CRTC definition */
  
@@ -60,7 +63,7 @@ index 8b6fb51..29537b9 100644
  	void (*enable_osd1)(struct meson_drm *priv);
  	void (*enable_vd1)(struct meson_drm *priv);
  	void (*enable_osd1_afbc)(struct meson_drm *priv);
-@@ -43,9 +55,18 @@ struct meson_crtc {
+@@ -43,9 +56,18 @@ struct meson_crtc {
  	unsigned int viu_offset;
  	bool vsync_forced;
  	bool vsync_disabled;
@@ -79,7 +82,7 @@ index 8b6fb51..29537b9 100644
  /* CRTC */
  
  static int meson_crtc_enable_vblank(struct drm_crtc *crtc)
-@@ -70,16 +91,105 @@ static void meson_crtc_disable_vblank(struct drm_crtc *crtc)
+@@ -70,16 +92,105 @@ static void meson_crtc_disable_vblank(struct drm_crtc *crtc)
  	}
  }
  
@@ -189,7 +192,7 @@ index 8b6fb51..29537b9 100644
  };
  
  static void meson_g12a_crtc_atomic_enable(struct drm_crtc *crtc,
-@@ -151,9 +261,17 @@ static void meson_g12a_crtc_atomic_disable(struct drm_crtc *crtc,
+@@ -151,9 +262,17 @@ static void meson_g12a_crtc_atomic_disable(struct drm_crtc *crtc,
  {
  	struct meson_crtc *meson_crtc = to_meson_crtc(crtc);
  	struct meson_drm *priv = meson_crtc->priv;
@@ -207,7 +210,7 @@ index 8b6fb51..29537b9 100644
  	drm_crtc_vblank_off(crtc);
  
  	priv->viu.osd1_enabled = false;
-@@ -226,9 +344,71 @@ static void meson_crtc_atomic_flush(struct drm_crtc *crtc,
+@@ -226,9 +345,77 @@ static void meson_crtc_atomic_flush(struct drm_crtc *crtc,
  	priv->viu.osd1_commit = true;
  	priv->viu.vd1_commit = true;
  
@@ -218,14 +221,20 @@ index 8b6fb51..29537b9 100644
 +		u8 vsif[32];
 +		size_t vsif_len = 0;
 +		bool needs_vsync = false;
++		int ret;
 +
-+		if (meson_dovi_prepare_frame(priv, mstate->dovi_mode,
-+					     rpu, rpu_len,
-+					     crtc->state->mode.hdisplay,
-+					     crtc->state->mode.vdisplay,
-+					     false, false,
-+					     vsif, &vsif_len,
-+					     &needs_vsync) == 0) {
++		ret = meson_dovi_prepare_frame(priv, mstate->dovi_mode,
++					       rpu, rpu_len,
++					       crtc->state->mode.hdisplay,
++					       crtc->state->mode.vdisplay,
++					       false, false,
++					       vsif, &vsif_len,
++					       &needs_vsync);
++		if (ret) {
++			dev_warn_ratelimited(priv->dev,
++					     "dovi: prepare_frame failed (%d)\n",
++					     ret);
++		} else {
 +			if (vsif_len > 0) {
 +				meson_encoder_hdmi_update_vsi(priv, vsif, vsif_len);
 +				priv->dovi->vsi_sent = true;
@@ -279,7 +288,7 @@ index 8b6fb51..29537b9 100644
  static const struct drm_crtc_helper_funcs meson_crtc_helper_funcs = {
  	.atomic_begin	= meson_crtc_atomic_begin,
  	.atomic_flush	= meson_crtc_atomic_flush,
-@@ -237,6 +417,7 @@ static const struct drm_crtc_helper_funcs meson_crtc_helper_funcs = {
+@@ -237,6 +424,7 @@ static const struct drm_crtc_helper_funcs meson_crtc_helper_funcs = {
  };
  
  static const struct drm_crtc_helper_funcs meson_g12a_crtc_helper_funcs = {
@@ -287,7 +296,7 @@ index 8b6fb51..29537b9 100644
  	.atomic_begin	= meson_crtc_atomic_begin,
  	.atomic_flush	= meson_crtc_atomic_flush,
  	.atomic_enable	= meson_g12a_crtc_atomic_enable,
-@@ -660,6 +841,8 @@ void meson_crtc_irq(struct meson_drm *priv)
+@@ -660,6 +848,8 @@ void meson_crtc_irq(struct meson_drm *priv)
  		priv->viu.vd1_commit = false;
  	}
  
@@ -296,7 +305,7 @@ index 8b6fb51..29537b9 100644
  	if (meson_crtc->vsync_disabled)
  		return;
  
-@@ -671,9 +854,40 @@ void meson_crtc_irq(struct meson_drm *priv)
+@@ -671,9 +861,40 @@ void meson_crtc_irq(struct meson_drm *priv)
  		drm_crtc_vblank_put(priv->crtc);
  		meson_crtc->event = NULL;
  	}
@@ -337,7 +346,7 @@ index 8b6fb51..29537b9 100644
  int meson_crtc_create(struct meson_drm *priv)
  {
  	struct meson_crtc *meson_crtc;
-@@ -704,6 +918,7 @@ int meson_crtc_create(struct meson_drm *priv)
+@@ -704,6 +925,7 @@ int meson_crtc_create(struct meson_drm *priv)
  		meson_crtc->disable_osd1_afbc =
  					meson_viu_g12a_disable_osd1_afbc;
  		drm_crtc_helper_add(crtc, &meson_g12a_crtc_helper_funcs);

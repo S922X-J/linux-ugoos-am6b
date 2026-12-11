@@ -34,17 +34,18 @@ single-plane DMA-BUF frames directly to drm/meson AFBC scanout:
 Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
  drivers/media/v4l2-core/v4l2-ioctl.c          |   6 +
- drivers/staging/media/meson/vdec/codec_hevc.c |  73 +++++++----
- .../media/meson/vdec/codec_hevc_common.c      |  52 ++++++--
+ drivers/staging/media/meson/vdec/codec_hevc.c |  73 ++++++----
+ .../media/meson/vdec/codec_hevc_common.c      |  52 +++++--
  .../media/meson/vdec/codec_hevc_common.h      |   6 +-
  drivers/staging/media/meson/vdec/codec_vp9.c  |  12 +-
- drivers/staging/media/meson/vdec/vdec.c       | 117 ++++++++++++++++--
- drivers/staging/media/meson/vdec/vdec.h       |   7 ++
- .../staging/media/meson/vdec/vdec_helpers.c   |  39 +++++-
+ drivers/staging/media/meson/vdec/esparser.c   |   4 +
+ drivers/staging/media/meson/vdec/vdec.c       | 130 ++++++++++++++++--
+ drivers/staging/media/meson/vdec/vdec.h       |  22 +++
+ .../staging/media/meson/vdec/vdec_helpers.c   |  42 +++++-
  .../staging/media/meson/vdec/vdec_helpers.h   |  12 +-
  .../staging/media/meson/vdec/vdec_platform.c  |   6 +-
  include/uapi/linux/videodev2.h                |   2 +
- 11 files changed, 276 insertions(+), 56 deletions(-)
+ 12 files changed, 309 insertions(+), 58 deletions(-)
 
 diff --git a/drivers/media/v4l2-core/v4l2-ioctl.c b/drivers/media/v4l2-core/v4l2-ioctl.c
 index a2b650f..2b8adc3 100644
@@ -64,7 +65,7 @@ index a2b650f..2b8adc3 100644
  		case V4L2_PIX_FMT_PISP_COMP1_GRBG: descr = "PiSP 8b GRGR/BGBG mode1 compr"; break;
  		case V4L2_PIX_FMT_PISP_COMP1_GBRG: descr = "PiSP 8b GBGB/RGRG mode1 compr"; break;
 diff --git a/drivers/staging/media/meson/vdec/codec_hevc.c b/drivers/staging/media/meson/vdec/codec_hevc.c
-index 482890f..4990321 100644
+index 5909923..4184647 100644
 --- a/drivers/staging/media/meson/vdec/codec_hevc.c
 +++ b/drivers/staging/media/meson/vdec/codec_hevc.c
 @@ -298,6 +298,8 @@ struct codec_hevc {
@@ -76,7 +77,7 @@ index 482890f..4990321 100644
  	/* Resolution minus the conformance window offsets */
  	u32 dst_width, dst_height;
  
-@@ -1012,14 +1014,14 @@ codec_hevc_set_sao(struct amvdec_session *sess, struct hevc_frame *frame)
+@@ -1020,14 +1022,14 @@ codec_hevc_set_sao(struct amvdec_session *sess, struct hevc_frame *frame)
  	amvdec_write_dos(core, HEVC_SAO_PIC_SIZE_LCU,
  			 (hevc->lcu_x_num - 1) | (hevc->lcu_y_num - 1) << 16);
  
@@ -98,7 +99,7 @@ index 482890f..4990321 100644
  
  	if (codec_hevc_use_fbc(sess->pixfmt_cap, hevc->is_10bit)) {
  		val = amvdec_read_dos(core, HEVC_SAO_CTRL5) & ~0xff0000;
-@@ -1048,6 +1050,9 @@ codec_hevc_set_sao(struct amvdec_session *sess, struct hevc_frame *frame)
+@@ -1056,6 +1058,9 @@ codec_hevc_set_sao(struct amvdec_session *sess, struct hevc_frame *frame)
  		/* use HEVC_CM_HEADER_START_ADDR */
  		amvdec_write_dos_bits(core, HEVC_SAO_CTRL5, BIT(10));
  		amvdec_write_dos_bits(core, HEVC_SAO_CTRL9, BIT(0));
@@ -108,7 +109,7 @@ index 482890f..4990321 100644
  	}
  
  	amvdec_write_dos(core, HEVC_SAO_Y_LENGTH,
-@@ -1655,6 +1660,7 @@ static int codec_hevc_process_rpm(struct amvdec_session *sess)
+@@ -1665,6 +1670,7 @@ static int codec_hevc_process_rpm(struct amvdec_session *sess)
  	union rpm_param *param = &hevc->rpm_param;
  	int src_changed = 0;
  	u32 width, height;
@@ -116,7 +117,7 @@ index 482890f..4990321 100644
  	u32 dst_width, dst_height;
  	u32 lcu_size_log2, lcu_size;
  	u32 lcu_x_num, lcu_y_num, lcu_total;
-@@ -1707,14 +1713,22 @@ static int codec_hevc_process_rpm(struct amvdec_session *sess)
+@@ -1717,14 +1723,22 @@ static int codec_hevc_process_rpm(struct amvdec_session *sess)
  
  	use_mmu = codec_hevc_use_mmu(core->platform->revision,
  				     sess->pixfmt_cap, is_10bit);
@@ -145,7 +146,7 @@ index 482890f..4990321 100644
  	dst_width = width;
  	dst_height = height;
  
-@@ -1731,12 +1745,12 @@ static int codec_hevc_process_rpm(struct amvdec_session *sess)
+@@ -1741,12 +1755,12 @@ static int codec_hevc_process_rpm(struct amvdec_session *sess)
  			break;
  		}
  
@@ -164,7 +165,7 @@ index 482890f..4990321 100644
  		if (crop_w >= width || crop_h >= height) {
  			dev_err(core->dev,
  				"Invalid HEVC conformance crop (%ux%u vs %ux%u)\n",
-@@ -1750,6 +1764,8 @@ static int codec_hevc_process_rpm(struct amvdec_session *sess)
+@@ -1760,6 +1774,8 @@ static int codec_hevc_process_rpm(struct amvdec_session *sess)
  
  	if (width != hevc->width ||
  	    height != hevc->height ||
@@ -173,7 +174,7 @@ index 482890f..4990321 100644
  	    dst_width != hevc->dst_width ||
  	    dst_height != hevc->dst_height ||
  	    lcu_size != hevc->lcu_size ||
-@@ -1758,6 +1774,8 @@ static int codec_hevc_process_rpm(struct amvdec_session *sess)
+@@ -1768,6 +1784,8 @@ static int codec_hevc_process_rpm(struct amvdec_session *sess)
  
  	hevc->width = width;
  	hevc->height = height;
@@ -182,7 +183,7 @@ index 482890f..4990321 100644
  	hevc->lcu_size = lcu_size;
  	hevc->lcu_x_num = lcu_x_num;
  	hevc->lcu_y_num = lcu_y_num;
-@@ -1789,9 +1807,11 @@ static void codec_hevc_fetch_rpm(struct amvdec_session *sess)
+@@ -1799,9 +1817,11 @@ static void codec_hevc_fetch_rpm(struct amvdec_session *sess)
  static int __codec_hevc_resume(struct amvdec_session *sess)
  {
  	struct codec_hevc *hevc = sess->priv;
@@ -196,7 +197,7 @@ index 482890f..4990321 100644
  
  	codec_hevc_setup_workspace(sess, hevc);
  	codec_hevc_setup_decode_head(sess, hevc->is_10bit);
-@@ -1958,17 +1978,24 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
+@@ -1968,17 +1988,24 @@ static irqreturn_t codec_hevc_threaded_isr(struct amvdec_session *sess)
  		goto unlock;
  	}
  	if (ret > 0) {
@@ -345,7 +346,7 @@ index e782aa8..7587557 100644
  }
  
 diff --git a/drivers/staging/media/meson/vdec/codec_vp9.c b/drivers/staging/media/meson/vdec/codec_vp9.c
-index 343a9dd..71c3f15 100644
+index c2cdc80..118891c 100644
 --- a/drivers/staging/media/meson/vdec/codec_vp9.c
 +++ b/drivers/staging/media/meson/vdec/codec_vp9.c
 @@ -889,11 +889,13 @@ static void codec_vp9_set_sao(struct amvdec_session *sess,
@@ -375,8 +376,23 @@ index 343a9dd..71c3f15 100644
  	}
  
  	amvdec_write_dos(core, HEVC_SAO_Y_LENGTH,
+diff --git a/drivers/staging/media/meson/vdec/esparser.c b/drivers/staging/media/meson/vdec/esparser.c
+index 25e9358..72ba1e4 100644
+--- a/drivers/staging/media/meson/vdec/esparser.c
++++ b/drivers/staging/media/meson/vdec/esparser.c
+@@ -378,6 +378,10 @@ void esparser_queue_all_src(struct work_struct *work)
+ 		container_of(work, struct amvdec_session, esparser_queue_work);
+ 
+ 	mutex_lock(&sess->lock);
++	if (sess->status == STATUS_STOPPED || !sess->vififo_size) {
++		mutex_unlock(&sess->lock);
++		return;
++	}
+ 	v4l2_m2m_for_each_src_buf_safe(sess->m2m_ctx, buf, n) {
+ 		if (sess->should_stop)
+ 			break;
 diff --git a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meson/vdec/vdec.c
-index 7f81966..62d9208 100644
+index 7f81966..b97221e 100644
 --- a/drivers/staging/media/meson/vdec/vdec.c
 +++ b/drivers/staging/media/meson/vdec/vdec.c
 @@ -193,6 +193,7 @@ static int vdec_queue_setup(struct vb2_queue *q, unsigned int *num_buffers,
@@ -418,15 +434,16 @@ index 7f81966..62d9208 100644
  		default:
  			return -EINVAL;
  		}
-@@ -417,6 +435,7 @@ static void vdec_stop_streaming(struct vb2_queue *q)
+@@ -412,6 +430,8 @@ static void vdec_stop_streaming(struct vb2_queue *q)
+ 		vdec_free_canvas(sess);
+ 		dma_free_coherent(sess->core->dev, sess->vififo_size,
+ 				  sess->vififo_vaddr, sess->vififo_paddr);
++		sess->vififo_vaddr = NULL;
++		sess->vififo_size = 0;
+ 		vdec_reset_timestamps(sess);
+ 		vdec_reset_bufs_recycle(sess);
  		kfree(sess->priv);
- 		sess->priv = NULL;
- 		core->cur_sess = NULL;
-+		sess->bitdepth = 0;
- 		sess->status = STATUS_STOPPED;
- 	}
- 
-@@ -479,15 +498,31 @@ find_format(const struct amvdec_format *fmts, u32 size, u32 pixfmt)
+@@ -479,9 +499,10 @@ find_format(const struct amvdec_format *fmts, u32 size, u32 pixfmt)
  static unsigned int
  vdec_supports_pixfmt_cap(const struct amvdec_format *fmt_out, u32 pixfmt_cap)
  {
@@ -439,39 +456,18 @@ index 7f81966..62d9208 100644
  		if (fmt_out->pixfmts_cap[i] == pixfmt_cap)
  			return 1;
  
- 	return 0;
- }
- 
-+static bool vdec_pixfmt_cap_matches_bitdepth(u32 pixfmt_cap, u32 bitdepth)
-+{
-+	if (!bitdepth)
-+		return true;
-+
-+	switch (pixfmt_cap) {
-+	case V4L2_PIX_FMT_AM21C10:
-+		return bitdepth == 10;
-+	case V4L2_PIX_FMT_AM21C:
-+		return bitdepth == 8;
-+	default:
-+		return true;
-+	}
-+}
-+
- static const struct amvdec_format *
- vdec_try_fmt_common(struct amvdec_session *sess, u32 size,
- 		    struct v4l2_format *f)
-@@ -527,7 +562,9 @@ vdec_try_fmt_common(struct amvdec_session *sess, u32 size,
+@@ -527,7 +548,9 @@ vdec_try_fmt_common(struct amvdec_session *sess, u32 size,
  		pixmp->num_planes = 1;
  	} else if (f->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
  		fmt_out = sess->fmt_out;
 -		if (!vdec_supports_pixfmt_cap(fmt_out, pixmp->pixelformat))
 +		if (!vdec_supports_pixfmt_cap(fmt_out, pixmp->pixelformat) ||
-+		    !vdec_pixfmt_cap_matches_bitdepth(pixmp->pixelformat,
-+						      sess->bitdepth))
++		    !amvdec_pixfmt_matches_bitdepth(pixmp->pixelformat,
++						    sess->bitdepth))
  			pixmp->pixelformat = fmt_out->pixfmts_cap[0];
  
  		memset(pfmt[1].reserved, 0, sizeof(pfmt[1].reserved));
-@@ -548,6 +585,15 @@ vdec_try_fmt_common(struct amvdec_session *sess, u32 size,
+@@ -548,6 +571,15 @@ vdec_try_fmt_common(struct amvdec_session *sess, u32 size,
  			pfmt[2].sizeimage = output_size / 2;
  			pfmt[2].bytesperline = ALIGN(pixmp->width, 32) / 2;
  			pixmp->num_planes = 3;
@@ -487,16 +483,54 @@ index 7f81966..62d9208 100644
  		}
  	}
  
-@@ -601,6 +647,8 @@ static int vdec_s_fmt(struct file *file, void *fh, struct v4l2_format *f)
+@@ -601,13 +633,37 @@ static int vdec_s_fmt(struct file *file, void *fh, struct v4l2_format *f)
  	const struct amvdec_format *fmt_out;
  	struct v4l2_pix_format_mplane orig_pixmp;
  	struct v4l2_format format;
-+	u32 old_width = sess->width;
-+	u32 old_height = sess->height;
++	u32 old_width;
++	u32 old_height;
  	u32 pixfmt_out = 0, pixfmt_cap = 0;
  
++	mutex_lock(&sess->lock);
++
++	if (f->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
++		if (vb2_is_busy(v4l2_m2m_get_src_vq(sess->m2m_ctx)) ||
++		    vb2_is_busy(v4l2_m2m_get_dst_vq(sess->m2m_ctx))) {
++			mutex_unlock(&sess->lock);
++			return -EBUSY;
++		}
++	} else if (f->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
++		if (vb2_is_busy(v4l2_m2m_get_dst_vq(sess->m2m_ctx))) {
++			mutex_unlock(&sess->lock);
++			return -EBUSY;
++		}
++	} else {
++		mutex_unlock(&sess->lock);
++		return -EINVAL;
++	}
++
++	old_width = sess->width;
++	old_height = sess->height;
  	orig_pixmp = *pixmp;
-@@ -645,11 +693,20 @@ static int vdec_s_fmt(struct file *file, void *fh, struct v4l2_format *f)
+ 
+ 	fmt_out = vdec_try_fmt_common(sess, num_formats, f);
+-	if (!fmt_out)
++	if (!fmt_out) {
++		mutex_unlock(&sess->lock);
+ 		return -EINVAL;
++	}
+ 
+ 	if (f->type == V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE) {
+ 		pixfmt_out = pixmp->pixelformat;
+@@ -633,6 +689,7 @@ static int vdec_s_fmt(struct file *file, void *fh, struct v4l2_format *f)
+ 		sess->quantization = pixmp->quantization;
+ 		sess->xfer_func = pixmp->xfer_func;
+ 		sess->src_buffer_size = pixmp->plane_fmt[0].sizeimage;
++		sess->bitdepth = 0;
+ 	}
+ 
+ 	memset(&format, 0, sizeof(format));
+@@ -645,12 +702,22 @@ static int vdec_s_fmt(struct file *file, void *fh, struct v4l2_format *f)
  
  	sess->width = format.fmt.pix_mp.width;
  	sess->height = format.fmt.pix_mp.height;
@@ -517,9 +551,11 @@ index 7f81966..62d9208 100644
  		sess->pixfmt_cap = format.fmt.pix_mp.pixelformat;
 +	}
  
++	mutex_unlock(&sess->lock);
  	return 0;
  }
-@@ -670,11 +727,25 @@ static int vdec_enum_fmt(struct file *file, void *fh, struct v4l2_fmtdesc *f)
+ 
+@@ -670,11 +737,25 @@ static int vdec_enum_fmt(struct file *file, void *fh, struct v4l2_fmtdesc *f)
  		f->pixelformat = fmt_out->pixfmt;
  		f->flags = fmt_out->flags;
  	} else if (f->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE) {
@@ -531,10 +567,9 @@ index 7f81966..62d9208 100644
 +		for (i = 0; i < ARRAY_SIZE(fmt_out->pixfmts_cap) &&
 +		     fmt_out->pixfmts_cap[i]; i++) {
 +			u32 pixfmt = fmt_out->pixfmts_cap[i];
- 
--		f->pixelformat = fmt_out->pixfmts_cap[f->index];
-+			if (!vdec_pixfmt_cap_matches_bitdepth(pixfmt,
-+							      sess->bitdepth))
++
++			if (!amvdec_pixfmt_matches_bitdepth(pixfmt,
++							    sess->bitdepth))
 +				continue;
 +
 +			if (match == f->index) {
@@ -543,12 +578,13 @@ index 7f81966..62d9208 100644
 +			}
 +			match++;
 +		}
-+
+ 
+-		f->pixelformat = fmt_out->pixfmts_cap[f->index];
 +		return -EINVAL;
  	} else {
  		return -EINVAL;
  	}
-@@ -794,6 +865,33 @@ static int vdec_g_pixelaspect(struct file *file, void *fh, int type,
+@@ -794,6 +875,33 @@ static int vdec_g_pixelaspect(struct file *file, void *fh, int type,
  	return 0;
  }
  
@@ -582,7 +618,7 @@ index 7f81966..62d9208 100644
  static const struct v4l2_ioctl_ops vdec_ioctl_ops = {
  	.vidioc_querycap = vdec_querycap,
  	.vidioc_enum_fmt_vid_cap = vdec_enum_fmt,
-@@ -819,6 +917,7 @@ static const struct v4l2_ioctl_ops vdec_ioctl_ops = {
+@@ -819,6 +927,7 @@ static const struct v4l2_ioctl_ops vdec_ioctl_ops = {
  	.vidioc_try_decoder_cmd = v4l2_m2m_ioctl_try_decoder_cmd,
  	.vidioc_decoder_cmd = vdec_decoder_cmd,
  	.vidioc_g_pixelaspect = vdec_g_pixelaspect,
@@ -590,7 +626,7 @@ index 7f81966..62d9208 100644
  };
  
  static int m2m_queue_init(void *priv, struct vb2_queue *src_vq,
-@@ -913,6 +1012,8 @@ static int vdec_open(struct file *file)
+@@ -913,6 +1022,8 @@ static int vdec_open(struct file *file)
  	sess->fmt_out = &formats[0];
  	sess->width = 1280;
  	sess->height = 720;
@@ -599,8 +635,16 @@ index 7f81966..62d9208 100644
  	sess->pixelaspect.numerator = 1;
  	sess->pixelaspect.denominator = 1;
  	sess->src_buffer_size = SZ_1M;
+@@ -946,6 +1057,7 @@ static int vdec_close(struct file *file)
+ 
+ 	v4l2_m2m_ctx_release(sess->m2m_ctx);
+ 	v4l2_m2m_release(sess->m2m_dev);
++	cancel_work_sync(&sess->esparser_queue_work);
+ 	v4l2_fh_del(&sess->fh, file);
+ 	v4l2_fh_exit(&sess->fh);
+ 
 diff --git a/drivers/staging/media/meson/vdec/vdec.h b/drivers/staging/media/meson/vdec/vdec.h
-index d98b74f..c0ca728 100644
+index d98b74f..67cc430 100644
 --- a/drivers/staging/media/meson/vdec/vdec.h
 +++ b/drivers/staging/media/meson/vdec/vdec.h
 @@ -193,6 +193,7 @@ enum amvdec_status {
@@ -619,7 +663,7 @@ index d98b74f..c0ca728 100644
  	u32 colorspace;
  	u32 bitdepth;
  	u8 ycbcr_enc;
-@@ -289,6 +291,11 @@ static inline struct amvdec_session *file_to_amvdec_session(struct file *filp)
+@@ -289,6 +291,26 @@ static inline struct amvdec_session *file_to_amvdec_session(struct file *filp)
  	return container_of(file_to_v4l2_fh(filp), struct amvdec_session, fh);
  }
  
@@ -628,11 +672,26 @@ index d98b74f..c0ca728 100644
 +	return pixfmt == V4L2_PIX_FMT_AM21C || pixfmt == V4L2_PIX_FMT_AM21C10;
 +}
 +
++static inline bool amvdec_pixfmt_matches_bitdepth(u32 pixfmt, u32 bitdepth)
++{
++	if (!bitdepth)
++		return true;
++
++	switch (pixfmt) {
++	case V4L2_PIX_FMT_AM21C10:
++		return bitdepth == 10;
++	case V4L2_PIX_FMT_AM21C:
++		return bitdepth == 8;
++	default:
++		return true;
++	}
++}
++
  u32 amvdec_get_output_size(struct amvdec_session *sess);
  
  #endif
 diff --git a/drivers/staging/media/meson/vdec/vdec_helpers.c b/drivers/staging/media/meson/vdec/vdec_helpers.c
-index 61fb1d0..4fcc757 100644
+index d04e042..1696ded 100644
 --- a/drivers/staging/media/meson/vdec/vdec_helpers.c
 +++ b/drivers/staging/media/meson/vdec/vdec_helpers.c
 @@ -85,6 +85,14 @@ u32 amvdec_amfbc_size(u32 width, u32 height, u32 is_10bit, u32 use_mmu)
@@ -677,22 +736,25 @@ index 61fb1d0..4fcc757 100644
  {
  	static const struct v4l2_event ev = {
  		.type = V4L2_EVENT_SOURCE_CHANGE,
-@@ -494,6 +511,7 @@ void amvdec_src_change(struct amvdec_session *sess, u32 width,
+@@ -493,7 +510,10 @@ void amvdec_src_change(struct amvdec_session *sess, u32 width,
+ 	if (sess->streamon_cap &&
  	    sess->width == width &&
  	    sess->height == height &&
- 	    sess->bitdepth == bitdepth &&
+-	    (!sess->bitdepth || sess->bitdepth == bitdepth) &&
++	    (sess->bitdepth == bitdepth ||
++	     (!sess->bitdepth &&
++	      amvdec_pixfmt_matches_bitdepth(sess->pixfmt_cap, bitdepth))) &&
 +	    !memcmp(&sess->compose, compose, sizeof(*compose)) &&
  	    dpb_size <= sess->num_dst_bufs) {
+ 		sess->bitdepth = bitdepth;
  		if (sess->fmt_out->codec_ops->resume)
- 			sess->fmt_out->codec_ops->resume(sess);
-@@ -503,13 +521,30 @@ void amvdec_src_change(struct amvdec_session *sess, u32 width,
+@@ -504,13 +524,29 @@ void amvdec_src_change(struct amvdec_session *sess, u32 width,
  	sess->changed_format = 0;
  	sess->width = width;
  	sess->height = height;
 +	sess->compose = *compose;
  	sess->bitdepth = bitdepth;
-+	if ((sess->pixfmt_cap == V4L2_PIX_FMT_AM21C10 && bitdepth != 10) ||
-+	    (sess->pixfmt_cap == V4L2_PIX_FMT_AM21C && bitdepth != 8))
++	if (!amvdec_pixfmt_matches_bitdepth(sess->pixfmt_cap, bitdepth))
 +		sess->pixfmt_cap = sess->fmt_out->pixfmts_cap[0];
  	sess->status = STATUS_NEEDS_RESUME;
  
@@ -717,7 +779,7 @@ index 61fb1d0..4fcc757 100644
  
  void amvdec_abort(struct amvdec_session *sess)
 diff --git a/drivers/staging/media/meson/vdec/vdec_helpers.h b/drivers/staging/media/meson/vdec/vdec_helpers.h
-index f5bb7ab7..8c98206 100644
+index f5bb7ab..8c98206 100644
 --- a/drivers/staging/media/meson/vdec/vdec_helpers.h
 +++ b/drivers/staging/media/meson/vdec/vdec_helpers.h
 @@ -28,9 +28,11 @@ u32 amvdec_read_parser(struct amvdec_core *core, u32 reg);

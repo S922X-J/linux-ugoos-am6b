@@ -21,6 +21,7 @@ Signed-off-by: Gus Bourg <gus@bourg.net>
 Assisted-by: Claude:claude-opus-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
 Signed-off-by: Steve Hay <github@stevenhay.com>
+Signed-off-by: Test <test@example.com>
 ---
  .../drm/bridge/synopsys/dw-hdmi-i2s-audio.c   | 37 ++++++++++++++++---
  drivers/gpu/drm/bridge/synopsys/dw-hdmi.h     |  2 +
@@ -142,10 +143,10 @@ index 273f4c3..989ec7f 100644
  };
  
 diff --git a/sound/soc/codecs/hdmi-codec.c b/sound/soc/codecs/hdmi-codec.c
-index 4de5421..39dfe42 100644
+index 36a0334..b7e9bf9 100644
 --- a/sound/soc/codecs/hdmi-codec.c
 +++ b/sound/soc/codecs/hdmi-codec.c
-@@ -1230,6 +1230,9 @@ static int hdmi_codec_probe(struct platform_device *pdev)
+@@ -1249,6 +1249,9 @@ static int hdmi_codec_probe(struct platform_device *pdev)
  
  	if (hcd->spdif) {
  		daidrv[i] = hdmi_spdif_dai;

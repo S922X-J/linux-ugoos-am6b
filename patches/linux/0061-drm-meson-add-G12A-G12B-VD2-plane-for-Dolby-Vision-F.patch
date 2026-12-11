@@ -19,18 +19,18 @@ VD2_IF0 / VIU_VD2_FMT shadow state:
 
 Signed-off-by: Steve Hay <github@stevenhay.com>
 ---
- drivers/gpu/drm/meson/meson_crtc.c    | 265 +++++++++++++++++++++++++---------
- drivers/gpu/drm/meson/meson_drv.c     |  35 +++++
- drivers/gpu/drm/meson/meson_drv.h     |  29 ++++
- drivers/gpu/drm/meson/meson_overlay.c | 240 +++++++++++++++++++++++++++++-
+ drivers/gpu/drm/meson/meson_crtc.c    | 265 ++++++++++++++++++-------
+ drivers/gpu/drm/meson/meson_drv.c     |  35 ++++
+ drivers/gpu/drm/meson/meson_drv.h     |  29 +++
+ drivers/gpu/drm/meson/meson_overlay.c | 272 +++++++++++++++++++++++++-
  drivers/gpu/drm/meson/meson_overlay.h |   1 +
- 5 files changed, 502 insertions(+), 68 deletions(-)
+ 5 files changed, 534 insertions(+), 68 deletions(-)
 
 diff --git a/drivers/gpu/drm/meson/meson_crtc.c b/drivers/gpu/drm/meson/meson_crtc.c
-index f1364ad..a9e3db6 100644
+index c055d21..d611a19 100644
 --- a/drivers/gpu/drm/meson/meson_crtc.c
 +++ b/drivers/gpu/drm/meson/meson_crtc.c
-@@ -289,6 +289,13 @@ static void meson_g12a_crtc_atomic_disable(struct drm_crtc *crtc,
+@@ -290,6 +290,13 @@ static void meson_g12a_crtc_atomic_disable(struct drm_crtc *crtc,
  	priv->viu.vd1_enabled = false;
  	priv->viu.vd1_commit = false;
  
@@ -44,7 +44,7 @@ index f1364ad..a9e3db6 100644
  	if (priv->dovi) {
  		meson_dovi_hw_disable(priv);
  		if (priv->dovi->vsi_sent) {
-@@ -360,20 +367,29 @@ static void meson_crtc_atomic_flush(struct drm_crtc *crtc,
+@@ -361,21 +368,30 @@ static void meson_crtc_atomic_flush(struct drm_crtc *crtc,
  
  	priv->viu.osd1_commit = true;
  	priv->viu.vd1_commit = true;
@@ -67,18 +67,19 @@ index f1364ad..a9e3db6 100644
  		u8 vsif[32];
  		size_t vsif_len = 0;
  		bool needs_vsync = false;
+ 		int ret;
  
- 		if (meson_dovi_prepare_frame(priv, mstate->dovi_mode,
--					     rpu, rpu_len,
--					     crtc->state->mode.hdisplay,
--					     crtc->state->mode.vdisplay,
--					     false, false,
-+					     rpu, rpu_len, disp_w, disp_h,
-+					     el_en, el_half,
- 					     vsif, &vsif_len,
- 					     &needs_vsync) == 0) {
- 			if (vsif_len > 0) {
-@@ -535,6 +551,118 @@ static void meson_g12a_crtc_enable_vd1(struct meson_drm *priv)
+ 		ret = meson_dovi_prepare_frame(priv, mstate->dovi_mode,
+-					       rpu, rpu_len,
+-					       crtc->state->mode.hdisplay,
+-					       crtc->state->mode.vdisplay,
+-					       false, false,
++					       rpu, rpu_len, disp_w, disp_h,
++					       el_en, el_half,
+ 					       vsif, &vsif_len,
+ 					       &needs_vsync);
+ 		if (ret) {
+@@ -518,6 +534,118 @@ static void meson_g12a_crtc_enable_vd1(struct meson_drm *priv)
  		       priv->io_base + _REG(VD1_AFBCD0_MISC_CTRL));
  }
  
@@ -197,7 +198,7 @@ index f1364ad..a9e3db6 100644
  void meson_crtc_irq(struct meson_drm *priv)
  {
  	struct meson_crtc *meson_crtc = to_meson_crtc(priv->crtc);
-@@ -701,122 +829,124 @@ void meson_crtc_irq(struct meson_drm *priv)
+@@ -684,122 +812,124 @@ void meson_crtc_irq(struct meson_drm *priv)
  		writel_relaxed(priv->viu.vd1_if0_gen_reg,
  				priv->io_base + meson_crtc->viu_offset +
  				_REG(VD1_IF0_GEN_REG));
@@ -380,7 +381,7 @@ index f1364ad..a9e3db6 100644
  		writel_relaxed(priv->viu.vd1_range_map_y,
  				priv->io_base + meson_crtc->viu_offset +
  				_REG(VD1_IF0_RANGE_MAP_Y));
-@@ -837,12 +967,14 @@ void meson_crtc_irq(struct meson_drm *priv)
+@@ -820,12 +950,14 @@ void meson_crtc_irq(struct meson_drm *priv)
  				priv->io_base + _REG(VPP_PIC_IN_HEIGHT));
  		writel_relaxed(priv->viu.vpp_postblend_vd1_h_start_end,
  			priv->io_base + _REG(VPP_POSTBLEND_VD1_H_START_END));
@@ -399,7 +400,7 @@ index f1364ad..a9e3db6 100644
  		writel_relaxed(priv->viu.vpp_hsc_region12_startp,
  				priv->io_base + _REG(VPP_HSC_REGION12_STARTP));
  		writel_relaxed(priv->viu.vpp_hsc_region34_startp,
-@@ -882,6 +1014,7 @@ void meson_crtc_irq(struct meson_drm *priv)
+@@ -865,6 +997,7 @@ void meson_crtc_irq(struct meson_drm *priv)
  		priv->viu.vd1_commit = false;
  	}
  
@@ -408,10 +409,10 @@ index f1364ad..a9e3db6 100644
  
  	if (meson_crtc->vsync_disabled)
 diff --git a/drivers/gpu/drm/meson/meson_drv.c b/drivers/gpu/drm/meson/meson_drv.c
-index 3bfa0be..669492d 100644
+index 819fe6b..41d2b28 100644
 --- a/drivers/gpu/drm/meson/meson_drv.c
 +++ b/drivers/gpu/drm/meson/meson_drv.c
-@@ -261,6 +261,25 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
+@@ -318,6 +318,25 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
  	if (ret)
  		goto free_canvas_vd1_1;
  
@@ -437,7 +438,7 @@ index 3bfa0be..669492d 100644
  	priv->vsync_irq = platform_get_irq(pdev, 0);
  
  	ret = drm_vblank_init(drm, 1);
-@@ -337,6 +356,12 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
+@@ -394,6 +413,12 @@ static int meson_drv_bind_master(struct device *dev, bool has_components)
  	if (ret)
  		goto exit_afbcd;
  
@@ -450,7 +451,7 @@ index 3bfa0be..669492d 100644
  	ret = meson_dovi_init(priv);
  	if (ret)
  		goto exit_afbcd;
-@@ -371,6 +396,11 @@ exit_afbcd:
+@@ -428,6 +453,11 @@ exit_afbcd:
  	if (priv->afbcd.ops)
  		priv->afbcd.ops->exit(priv);
  free_canvas_vd1_2:
@@ -462,7 +463,7 @@ index 3bfa0be..669492d 100644
  	meson_canvas_free(priv->canvas, priv->canvas_id_vd1_2);
  free_canvas_vd1_1:
  	meson_canvas_free(priv->canvas, priv->canvas_id_vd1_1);
-@@ -412,6 +442,11 @@ static void meson_drv_unbind(struct device *dev)
+@@ -469,6 +499,11 @@ static void meson_drv_unbind(struct device *dev)
  	drm_kms_helper_poll_fini(drm);
  	drm_atomic_helper_shutdown(drm);
  	free_irq(priv->vsync_irq, drm);
@@ -527,10 +528,18 @@ index 938d97c..d44ac8d 100644
  
  	struct {
 diff --git a/drivers/gpu/drm/meson/meson_overlay.c b/drivers/gpu/drm/meson/meson_overlay.c
-index 7047807..a4ef8b2 100644
+index 7047807..2b92060 100644
 --- a/drivers/gpu/drm/meson/meson_overlay.c
 +++ b/drivers/gpu/drm/meson/meson_overlay.c
-@@ -736,9 +736,11 @@ static void meson_overlay_atomic_disable(struct drm_plane *plane,
+@@ -18,6 +18,7 @@
+ #include <drm/drm_gem_dma_helper.h>
+ #include <drm/drm_print.h>
+ 
++#include "meson_crtc.h"
+ #include "meson_overlay.h"
+ #include "meson_registers.h"
+ #include "meson_viu.h"
+@@ -736,9 +737,11 @@ static void meson_overlay_atomic_disable(struct drm_plane *plane,
  	/* Disable VD1 */
  	if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A)) {
  		writel_relaxed(0, priv->io_base + _REG(VD1_BLEND_SRC_CTRL));
@@ -544,7 +553,7 @@ index 7047807..a4ef8b2 100644
  	} else
  		writel_bits_relaxed(VPP_VD1_POSTBLEND | VPP_VD1_PREBLEND, 0,
  				    priv->io_base + _REG(VPP_MISC));
-@@ -865,3 +867,237 @@ int meson_overlay_create(struct meson_drm *priv)
+@@ -865,3 +868,268 @@ int meson_overlay_create(struct meson_drm *priv)
  
  	return 0;
  }
@@ -573,6 +582,8 @@ index 7047807..a4ef8b2 100644
 +	struct drm_plane_state *new_plane_state =
 +		drm_atomic_get_new_plane_state(state, plane);
 +	struct drm_crtc_state *crtc_state;
++	u32 src_w, src_h, dst_w, dst_h;
++	int ret;
 +
 +	if (!new_plane_state->crtc)
 +		return 0;
@@ -582,14 +593,43 @@ index 7047807..a4ef8b2 100644
 +		return PTR_ERR(crtc_state);
 +
 +	/*
++	 * VD2 is dedicated to the Dolby Vision FEL enhancement layer routed
++	 * into Core 1A rather than VPP postblend; reject generic overlay use
++	 * when Dolby Vision output is off.
++	 */
++	if (meson_crtc_get_dovi_mode(crtc_state) == MESON_DOVI_MODE_OFF)
++		return -EINVAL;
++
++	/*
 +	 * VD2 has no VPP scaler; Core 1A composer supports 1:1 full-res EL
 +	 * and 2x upscaling of half-res (e.g. 1080p->2160p) FEL residuals.
 +	 */
-+	return drm_atomic_helper_check_plane_state(new_plane_state,
-+						   crtc_state,
-+						   DRM_PLANE_NO_SCALING / 2,
-+						   DRM_PLANE_NO_SCALING,
-+						   true, true);
++	ret = drm_atomic_helper_check_plane_state(new_plane_state,
++						  crtc_state,
++						  DRM_PLANE_NO_SCALING / 2,
++						  DRM_PLANE_NO_SCALING,
++						  false, true);
++	if (ret)
++		return ret;
++
++	if (!new_plane_state->visible)
++		return 0;
++
++	src_w = drm_rect_width(&new_plane_state->src) >> 16;
++	src_h = drm_rect_height(&new_plane_state->src) >> 16;
++	dst_w = drm_rect_width(&new_plane_state->dst);
++	dst_h = drm_rect_height(&new_plane_state->dst);
++
++	if (new_plane_state->dst.x1 != 0 || new_plane_state->dst.y1 != 0 ||
++	    dst_w != crtc_state->mode.hdisplay ||
++	    dst_h != crtc_state->mode.vdisplay)
++		return -EINVAL;
++
++	if ((src_w != dst_w && src_w * 2 != dst_w) ||
++	    (src_h != dst_h && src_h * 2 != dst_h))
++		return -EINVAL;
++
++	return 0;
 +}
 +
 +static void meson_vd2_atomic_update(struct drm_plane *plane,

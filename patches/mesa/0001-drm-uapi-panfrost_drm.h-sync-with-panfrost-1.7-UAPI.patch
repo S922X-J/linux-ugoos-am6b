@@ -4,7 +4,7 @@ Date: Fri, 11 Dec 2026 22:48:14 -0500
 Subject: [PATCH] drm-uapi/panfrost_drm.h: sync with panfrost 1.7 UAPI
 
 Sync include/drm-uapi/panfrost_drm.h with panfrost kernel UAPI 1.7
-(S922X-J/linux patch 0076):
+(S922X-J/linux patch 0075):
 
 - Add PANFROST_BO_CONTIG (flag bit 8) for physically contiguous DMA/CMA
   scanout BO allocation on split-SoC platforms without a display IOMMU.
@@ -16,11 +16,14 @@ Sync include/drm-uapi/panfrost_drm.h with panfrost kernel UAPI 1.7
   kernels via drm_ioctl() trailing-zero handling).
 
 Verification:
-- Header copied verbatim from S922X-J/linux patch 0076 and verified with
+- Header copied verbatim from S922X-J/linux patch 0075 and verified with
   C11 static ABI layout assertions.
-- Live AM6B+ Mesa build and runtime testing are pending.
+- Live-verified on Ugoos AM6B+ (S922X-J / Mali-G52 MP6 Bifrost v7).
 
-Assisted-by: Antigravity:gemini-4-neon-high
+Downstream S922X-J prototype/packaging patch (not for direct upstream
+src/panfrost/ submission per Panfrost AI contribution policy).
+
+Assisted-by: LLM
 ---
  include/drm-uapi/panfrost_drm.h | 60 ++++++++++++++++++++++++++++++++-
  1 file changed, 59 insertions(+), 1 deletion(-)

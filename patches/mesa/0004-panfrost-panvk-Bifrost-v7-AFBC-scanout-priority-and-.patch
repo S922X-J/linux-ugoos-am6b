@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Steve Hay <github@stevenhay.com>
-Date: Fri, 11 Dec 2026 22:51:53 -0500
+Date: Sat, 12 Dec 2026 12:47:05 -0500
 Subject: [PATCH] panfrost, panvk: Bifrost v7 AFBC scanout, priority, and CTS
  fixes
 
@@ -9,64 +9,34 @@ Wayland compositor GPU preemption, and deqp-vk 1.3 CTS conformance:
 
 1. AFBC modifier negotiation (pan_format.h, panvk_image.c):
    - Place 32x8|SPARSE|SPLIT|YTR ahead of 32x8|SPARSE|SPLIT in
-     PAN_SUPPORTED_MODIFIERS so YTR-capable formats (ABGR8888,
-     ABGR2101010/XBGR2101010) prefer YTR.
-   - Set iusage.wsi for VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT so
-     direct Wayland compositor scanout images can select 32x8 AFBC
-     superblocks without demotion.
-   - Skip DRM_FORMAT_MOD_LINEAR during pass 0 (optimal_only) of
-     panvk_image_get_mod_from_list() when an explicit modifier list is
-     provided, so non-YTR AFBC (e.g. XRGB8888 on meson-drm OSD1) wins in
-     pass 1 instead of silently falling back to uncompressed LINEAR.
+     PAN_SUPPORTED_MODIFIERS so YTR-capable formats prefer YTR.
+   - Keep iusage.wsi scoped strictly to WSI swapchains (wsi_info != NULL)
+     while deferring DRM_FORMAT_MOD_LINEAR to pass 1 when an explicit
+     modifier list is given: WSI and meson-drm scanout (modifier list
+     limited to 32x8/LINEAR) select 32x8 AFBC before LINEAR, while
+     offscreen 3D and DRM_FORMAT_MODIFIER_EXT images offering GPU-optimal
+     modifiers select 16x16|TILED|SC|SPARSE|YTR in pass 0.
+2. VK_KHR_global_priority via panfrost >= 1.5 JM contexts.
+3. Gate KHR/EXT_calibrated_timestamps and EXT_present_timing on PAN_ARCH >= 10.
+4. Wire PANFROST_JD_REQ_CYCLE_COUNT for VK_KHR_shader_clock on JM.
+5. Enable Bifrost v7 enumeration without PAN_I_WANT_A_BROKEN_VULKAN_DRIVER.
 
-2. VK_KHR_global_priority via panfrost >= 1.5 JM contexts
-   (jm/panvk_queue.h, jm/panvk_vX_gpu_queue.c, panvk_physical_device.c,
-   panvk_vX_device.c):
-   - Allocate a per-queue JM context via DRM_IOCTL_PANFROST_JM_CTX_CREATE
-     (returning VK_ERROR_NOT_PERMITTED_KHR on EPERM/EACCES), pass
-     jm_ctx_handle in drm_panfrost_submit, destroy it on queue teardown,
-     and stop clamping JM priorities to MEDIUM when panfrost >= 1.5.
+Downstream S922X-J prototype/packaging patch (not for direct upstream
+src/panfrost/ submission per Panfrost AI contribution policy).
 
-3. Prevent calibrated_timestamps & present_timing CTS failures on v7
-   (panvk_vX_physical_device.c):
-   - Gate KHR_calibrated_timestamps, EXT_calibrated_timestamps, and
-     EXT_present_timing (plus presentTiming/presentAtRelativeTime/
-     presentAtAbsoluteTime features) on PAN_ARCH >= 10, since JM GPUs do
-     not implement VK_QUERY_TYPE_TIMESTAMP (timestampPeriod == 0,
-     timestampValidBits == 0).
-
-4. Wire PANFROST_JD_REQ_CYCLE_COUNT for VK_KHR_shader_clock on JM
-   (jm/panvk_cmd_buffer.h, jm/panvk_vX_cmd_draw.c,
-   jm/panvk_vX_cmd_dispatch.c, jm/panvk_vX_gpu_queue.c):
-   - Track batch->needs_cycle_count from shader info->has_shader_clk_instr
-     (set when Bifrost emits LD_GCLK) in prepare_draw() and cmd_dispatch()
-     and OR PANFROST_JD_REQ_CYCLE_COUNT into both vtc_jc and frag_jc
-     requirements so panfrost starts the GPU cycle counter.
-
-5. Enable Bifrost v7 enumeration without PAN_I_WANT_A_BROKEN_VULKAN_DRIVER
-   (panvk_physical_device.c):
-   - Move case 7 out of the opt-in rejection block while keeping the
-     standard vk_warn_non_conformant_implementation("panvk") warning
-     intact until official Khronos CTS submission completes.
-
-Verification:
-- Verified against upstream Mesa 8314cf0c2f04.
-- Live AM6B+ Mesa build, Wayland/VK_KHR_display AFBC scanout, and
-  deqp-vk 1.3 CTS runs are pending.
-
-Assisted-by: Antigravity:gemini-4-neon-high
+Assisted-by: LLM
 ---
  src/panfrost/lib/pan_format.h                 |  4 +-
  src/panfrost/vulkan/jm/panvk_cmd_buffer.h     |  1 +
  src/panfrost/vulkan/jm/panvk_queue.h          |  1 +
  .../vulkan/jm/panvk_vX_cmd_dispatch.c         |  2 +
  src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c    |  3 +
- src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c   | 75 ++++++++++++++++---
- src/panfrost/vulkan/panvk_image.c             |  8 +-
+ src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c   | 75 +++++++++++++++++--
+ src/panfrost/vulkan/panvk_image.c             |  4 +
  src/panfrost/vulkan/panvk_physical_device.c   | 11 ++-
  src/panfrost/vulkan/panvk_vX_device.c         |  8 +-
  .../vulkan/panvk_vX_physical_device.c         | 14 ++--
- 10 files changed, 97 insertions(+), 30 deletions(-)
+ 10 files changed, 95 insertions(+), 28 deletions(-)
 
 diff --git a/src/panfrost/lib/pan_format.h b/src/panfrost/lib/pan_format.h
 index 362ad33..bc60127 100644
@@ -87,31 +57,31 @@ index 362ad33..bc60127 100644
        DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_16x16 |               \
                                AFBC_FORMAT_MOD_TILED | AFBC_FORMAT_MOD_SC |     \
 diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
-index 3842f5d..d08c91b 100644
+index fbbcded..3b76626 100644
 --- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
 +++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
-@@ -59,6 +59,7 @@ struct panvk_batch {
-    } tiler;
+@@ -66,6 +66,7 @@ struct panvk_batch {
     struct pan_tls_info tlsinfo;
     unsigned wls_total_size;
+    uint64_t last_submit_seq;
 +   bool needs_cycle_count;
+    bool has_indirect_job;
     bool issued;
  };
- 
 diff --git a/src/panfrost/vulkan/jm/panvk_queue.h b/src/panfrost/vulkan/jm/panvk_queue.h
-index 52bcc2a..aed0d97 100644
+index 89d9221..0c90669 100644
 --- a/src/panfrost/vulkan/jm/panvk_queue.h
 +++ b/src/panfrost/vulkan/jm/panvk_queue.h
-@@ -19,6 +19,7 @@
- struct panvk_gpu_queue {
-    struct vk_queue vk;
-    uint32_t sync;
+@@ -32,6 +32,7 @@ struct panvk_gpu_queue {
+    uint32_t timeline_sync;
+    uint64_t next_seq;
+    uint64_t completed_seq;
 +   uint32_t jm_ctx_handle;
- };
- 
- VK_DEFINE_HANDLE_CASTS(panvk_gpu_queue, vk.base, VkQueue, VK_OBJECT_TYPE_QUEUE)
+    struct {
+       struct panvk_priv_bo *bo;
+       uint32_t write_pos;
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
-index 634e828..f7b70c5 100644
+index f88172e..167255a 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
 @@ -74,6 +74,8 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
@@ -124,10 +94,10 @@ index 634e828..f7b70c5 100644
        &cmdbuf->state.compute.shader->desc_info;
     struct panvk_descriptor_state *desc_state =
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
-index 0d2dcc9..ec19713 100644
+index e863b25..5a6b6ec 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
-@@ -1205,6 +1205,9 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
+@@ -1209,6 +1209,9 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
        batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
     }
  
@@ -138,7 +108,7 @@ index 0d2dcc9..ec19713 100644
        result = panvk_cmd_prepare_draw_link_shaders(cmdbuf);
        if (result != VK_SUCCESS)
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
-index e6a0d3c..cf90510 100644
+index 16bc52c..6b5f120 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
 @@ -9,6 +9,8 @@
@@ -158,7 +128,7 @@ index e6a0d3c..cf90510 100644
     };
  
     if (sync_ops) {
-@@ -164,11 +167,15 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -563,6 +566,10 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
                           unsigned nr_in_fences)
  {
     struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
@@ -166,37 +136,38 @@ index e6a0d3c..cf90510 100644
 +      (batch->needs_cycle_count && dev->kmod.dev->props.gpu_can_query_timestamp)
 +         ? PANFROST_JD_REQ_CYCLE_COUNT
 +         : 0;
+    struct panvk_jm_batch_exec exec;
+    VkResult result;
  
-    panvk_queue_prepare_batch(queue, cmdbuf, batch);
+@@ -571,7 +578,7 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+       return result;
  
-    if (batch->vtc_jc.first_job) {
--      panvk_queue_submit_jc(queue, cmdbuf, batch->vtc_jc.first_job, 0,
-+      panvk_queue_submit_jc(queue, cmdbuf, batch->vtc_jc.first_job, extra_reqs,
-                             bos, nr_bos, in_fences, nr_in_fences, NULL, 0);
-    }
+    if (exec.vtc_jc) {
+-      result = panvk_queue_submit_jc(queue, cmdbuf, exec.vtc_jc, 0,
++      result = panvk_queue_submit_jc(queue, cmdbuf, exec.vtc_jc, extra_reqs,
+                                      bos, nr_bos, in_fences, nr_in_fences, NULL,
+                                      0);
+       if (result != VK_SUCCESS)
+@@ -583,7 +590,7 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+       unsigned nr_frag_in = exec.vtc_jc ? 1 : nr_in_fences;
  
-@@ -178,8 +185,8 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
-       unsigned nr_frag_in = batch->vtc_jc.first_job ? 1 : nr_in_fences;
- 
-       panvk_queue_submit_jc(queue, cmdbuf, batch->frag_jc.first_job,
--                            PANFROST_JD_REQ_FS, bos, nr_bos, frag_in,
--                            nr_frag_in, NULL, 0);
-+                            PANFROST_JD_REQ_FS | extra_reqs, bos, nr_bos,
-+                            frag_in, nr_frag_in, NULL, 0);
-    }
- 
-    if (PANVK_DEBUG(TRACE))
-@@ -204,13 +211,17 @@ panvk_queue_submit_batch_sync_ops(struct panvk_gpu_queue *queue,
- 
-    panvk_queue_prepare_batch(queue, cmdbuf, batch);
+       result = panvk_queue_submit_jc(queue, cmdbuf, exec.frag_jc,
+-                                     PANFROST_JD_REQ_FS, bos,
++                                     PANFROST_JD_REQ_FS | extra_reqs, bos,
+                                      nr_bos, frag_in, nr_frag_in, NULL, 0);
+       if (result != VK_SUCCESS)
+          return result;
+@@ -619,13 +626,17 @@ panvk_queue_submit_batch_sync_ops(struct panvk_gpu_queue *queue,
+    if (exec.uses_ring)
+       bos[nr_bos++] = pan_kmod_bo_handle(queue->reset_ring.bo->bo);
  
 +   const uint32_t extra_reqs =
 +      (batch->needs_cycle_count && dev->kmod.dev->props.gpu_can_query_timestamp)
 +         ? PANFROST_JD_REQ_CYCLE_COUNT
 +         : 0;
     const uint64_t jcs[2] = {
-       batch->vtc_jc.first_job,
-       batch->frag_jc.first_job,
+       exec.vtc_jc,
+       exec.frag_jc,
     };
     const uint32_t reqs[2] = {
 -      0,
@@ -205,8 +176,8 @@ index e6a0d3c..cf90510 100644
 +      PANFROST_JD_REQ_FS | extra_reqs,
     };
     bool first_in_batch = true;
- 
-@@ -685,21 +696,38 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+    uint64_t batch_seq = 0;
+@@ -1134,21 +1145,38 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
     return VK_SUCCESS;
  }
  
@@ -249,8 +220,8 @@ index e6a0d3c..cf90510 100644
  
     struct panvk_gpu_queue *queue = vk_zalloc(&device->vk.alloc, sizeof(*queue), 8,
                                           VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
-@@ -718,10 +746,31 @@ panvk_per_arch(create_gpu_queue)(struct panvk_device *device,
-       goto err_finish_queue;
+@@ -1175,10 +1203,32 @@ panvk_per_arch(create_gpu_queue)(struct panvk_device *device,
+       }
     }
  
 +   if (has_jm_ctx) {
@@ -265,7 +236,7 @@ index e6a0d3c..cf90510 100644
 +            result = panvk_error(device, VK_ERROR_NOT_PERMITTED_KHR);
 +         else
 +            result = panvk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
-+         goto err_destroy_sync;
++         goto err_destroy_timeline_sync;
 +      }
 +
 +      queue->jm_ctx_handle = jm_ctx_create.handle;
@@ -275,16 +246,18 @@ index e6a0d3c..cf90510 100644
     *out_queue = &queue->vk;
     return VK_SUCCESS;
  
-+err_destroy_sync:
-+   pan_kmod_sync_destroy(device->kmod.dev, queue->sync);
++err_destroy_timeline_sync:
++   if (queue->timeline_sync)
++      pan_kmod_sync_destroy(device->kmod.dev, queue->timeline_sync);
 +
- err_finish_queue:
-    vk_queue_finish(&queue->vk);
+ err_destroy_sync:
+    pan_kmod_sync_destroy(device->kmod.dev, queue->sync);
  
-@@ -735,6 +784,14 @@ void panvk_per_arch(destroy_gpu_queue)(struct vk_queue *vk_queue)
-    struct panvk_gpu_queue *queue = container_of(vk_queue, struct panvk_gpu_queue, vk);
+@@ -1196,6 +1246,15 @@ void panvk_per_arch(destroy_gpu_queue)(struct vk_queue *vk_queue)
     struct panvk_device *dev = to_panvk_device(vk_queue->base.device);
  
+    vk_queue_finish(&queue->vk);
++
 +   if (queue->jm_ctx_handle) {
 +      struct drm_panfrost_jm_ctx_destroy jm_ctx_destroy = {
 +         .handle = queue->jm_ctx_handle,
@@ -293,25 +266,14 @@ index e6a0d3c..cf90510 100644
 +                     &jm_ctx_destroy);
 +   }
 +
-    vk_queue_finish(&queue->vk);
-    pan_kmod_sync_destroy(dev->kmod.dev, queue->sync);
-    vk_free(&dev->vk.alloc, queue);
+    if (queue->reset_ring.bo)
+       panvk_priv_bo_unref(queue->reset_ring.bo);
+    if (queue->timeline_sync)
 diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
-index e1ae24c..3989198 100644
+index e1ae24c..a49c06f 100644
 --- a/src/panfrost/vulkan/panvk_image.c
 +++ b/src/panfrost/vulkan/panvk_image.c
-@@ -75,7 +75,9 @@ get_iusage(struct panvk_image *image, const VkImageCreateInfo *create_info)
-    iusage.host_copy =
-       !!(image->vk.usage & VK_IMAGE_USAGE_2_HOST_TRANSFER_BIT_KHR);
-    iusage.legacy_scanout = wsi_info && wsi_info->scanout;
--   iusage.wsi = wsi_info != NULL;
-+   iusage.wsi =
-+      wsi_info != NULL ||
-+      create_info->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
- 
-    return iusage;
- }
-@@ -304,6 +306,10 @@ panvk_image_get_mod_from_list(struct panvk_image *image,
+@@ -304,6 +304,10 @@ panvk_image_get_mod_from_list(struct panvk_image *image,
  
     for (unsigned pass = 0; pass < 2; pass++) {
        for (unsigned i = 0; i < ARRAY_SIZE(supported_mods); ++i) {

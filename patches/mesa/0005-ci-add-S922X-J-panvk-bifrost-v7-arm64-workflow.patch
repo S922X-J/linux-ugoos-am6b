@@ -1,42 +1,42 @@
-From 0fa6bea75f0a8bb414f97a217026edc8d672bf9a Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Steve Hay <github@stevenhay.com>
-Date: Fri, 11 Dec 2026 22:54:03 -0500
+Date: Sat, 12 Dec 2026 12:47:29 -0500
 Subject: [PATCH] ci: add S922X-J panvk Bifrost v7 native arm64 workflow
+ (GLVND, no runtime LLVM, LTO)
 
 Replace upstream Mesa's retired macos-11 workflow (.github/workflows/macos.yml)
 with a native ubuntu-24.04-arm GitHub Actions workflow
 (.github/workflows/build-panvk-arm64.yml) for S922X-J/mesa:
 
-- Installs Ubuntu Noble arm64 build deps including llvm-18/clang-18/
-  libllvmspirvlib-18-dev/libclc-18-dev (required by panfrost/panvk mesa_clc)
-  and meson >= 1.7.0 (Mesa 27.0-devel minimum).
-- Builds -Dgallium-drivers=panfrost -Dvulkan-drivers=panfrost
-  -Dplatforms=wayland,x11 -Dglx=dri -Degl=enabled -Dgles2=enabled
-  -Dvideo-codecs= -Dllvm=enabled -Dgallium-rusticl=false
-  -Dpanfrost-rust=false -Dbuild-tests=true with ccache and subproject caching.
-- Runs meson test -C build --suite panfrost --print-errorlogs.
-- Packages DESTDIR install tree as mesa-panvk-bifrost-v7-arm64.tar.xz +
-  SHA256SUMS, uploads workflow artifacts, and publishes GitHub Releases on
-  v* tags.
+- Builds host-only mesa_clc + vtn_bindgen2 with LLVM 18 in Stage 1, then
+  builds runtime panfrost + panvk with -Dmesa-clc=system -Dllvm=disabled
+  (eliminating ~100+ MiB libllvm18 runtime dependency).
+- Enables GLVND (-Dglvnd=enabled with libglvnd-dev), shipping
+  libEGL_mesa.so.0, libGLX_mesa.so.0, and glvnd/egl_vendor.d/50_mesa.json
+  without shadowing system libglvnd0/libGLdispatch.so.0.
+- Tunes codegen for S922X-J with -Db_lto=true -Dallow-broken-lto=true
+  -march=armv8-a+crc+crypto -mtune=cortex-a73.cortex-a53.
+- Runs --suite panfrost unit tests and verifies zero non-GLVND shadowing
+  and zero runtime libLLVM/libclang NEEDED entries before packaging
+  mesa-panvk-bifrost-v7-arm64.tar.xz.
 
-Verification: Validated YAML syntax via YAML.safe_load and clean zero-fuzz
-git apply --check --whitespace=error-all against upstream Mesa 8314cf0c2f04;
-live ubuntu-24.04-arm runner execution pending push to S922X-J/mesa.
+Downstream S922X-J prototype/packaging patch (not for direct upstream
+src/panfrost/ submission per Panfrost AI contribution policy).
 
-Assisted-by: Antigravity:gemini-4-neon-high
+Assisted-by: LLM
 ---
- .github/workflows/build-panvk-arm64.yml | 185 ++++++++++++++++++++++++
- .github/workflows/macos.yml             |  60 --------
- 2 files changed, 185 insertions(+), 60 deletions(-)
+ .github/workflows/build-panvk-arm64.yml | 253 ++++++++++++++++++++++++
+ .github/workflows/macos.yml             |  60 ------
+ 2 files changed, 253 insertions(+), 60 deletions(-)
  create mode 100644 .github/workflows/build-panvk-arm64.yml
  delete mode 100644 .github/workflows/macos.yml
 
 diff --git a/.github/workflows/build-panvk-arm64.yml b/.github/workflows/build-panvk-arm64.yml
 new file mode 100644
-index 0000000..4705486
+index 0000000..4d4d330
 --- /dev/null
 +++ b/.github/workflows/build-panvk-arm64.yml
-@@ -0,0 +1,203 @@
+@@ -0,0 +1,253 @@
 +name: Build Mesa Panfrost + panvk Bifrost v7 (arm64)
 +
 +on:
@@ -87,6 +87,7 @@ index 0000000..4705486
 +          set -euo pipefail
 +          sudo apt-get update
 +          sudo apt-get install -y --no-install-recommends \
++            binutils \
 +            bison \
 +            build-essential \
 +            ccache \
@@ -99,6 +100,7 @@ index 0000000..4705486
 +            libdrm-dev \
 +            libelf-dev \
 +            libexpat1-dev \
++            libglvnd-dev \
 +            libllvmspirvlib-18-dev \
 +            libvulkan-dev \
 +            libwayland-bin \
@@ -140,27 +142,62 @@ index 0000000..4705486
 +          path: |
 +            .ccache
 +            subprojects/packagecache
-+          key: mesa-panvk-arm64-${{ hashFiles('meson.build', 'subprojects/*.wrap') }}
++          key: mesa-panvk-arm64-glvnd-nollvm-${{ hashFiles('meson.build', 'subprojects/*.wrap') }}
 +          restore-keys: |
++            mesa-panvk-arm64-glvnd-nollvm-
 +            mesa-panvk-arm64-
 +
-+      - name: Configure Mesa (panfrost + panvk Bifrost v7)
++      - name: Build host-only mesa_clc and vtn_bindgen2 (LLVM build-time only)
 +        shell: bash
 +        run: |
 +          set -euo pipefail
 +          export CC="ccache gcc"
 +          export CXX="ccache g++"
++          meson setup build-clc \
++            --prefix="${PWD}/clc-tools" \
++            --buildtype=release \
++            -Dplatforms= \
++            -Dgallium-drivers= \
++            -Dvulkan-drivers= \
++            -Dglx=disabled \
++            -Degl=disabled \
++            -Dgles1=disabled \
++            -Dgles2=disabled \
++            -Dopengl=false \
++            -Dmesa-clc=enabled \
++            -Dinstall-mesa-clc=true \
++            -Dmesa-clc-bundle-headers=enabled \
++            -Dllvm=enabled \
++            -Dgallium-rusticl=false \
++            -Dpanfrost-rust=false \
++            -Dbuild-tests=false
++          ninja -C build-clc install
++          ls -lh "${PWD}/clc-tools/bin/"
++
++      - name: Configure Mesa (panfrost + panvk Bifrost v7, GLVND, no runtime LLVM, LTO + Cortex-A73/A53)
++        shell: bash
++        run: |
++          set -euo pipefail
++          export PATH="${PWD}/clc-tools/bin:${PATH}"
++          export CC="ccache gcc"
++          export CXX="ccache g++"
 +          meson setup build \
 +            --prefix=/usr/local \
 +            --buildtype="${MESA_BUILDTYPE}" \
++            -Db_lto=true \
++            -Dallow-broken-lto=true \
++            -Dc_args="-march=armv8-a+crc+crypto -mtune=cortex-a73.cortex-a53" \
++            -Dcpp_args="-march=armv8-a+crc+crypto -mtune=cortex-a73.cortex-a53" \
 +            -Dplatforms=wayland,x11 \
 +            -Dgallium-drivers=panfrost \
 +            -Dvulkan-drivers=panfrost \
 +            -Dglx=dri \
 +            -Degl=enabled \
 +            -Dgles2=enabled \
++            -Dglvnd=enabled \
 +            -Dvideo-codecs= \
-+            -Dllvm=enabled \
++            -Dmesa-clc=system \
++            -Dllvm=disabled \
 +            -Dgallium-rusticl=false \
 +            -Dpanfrost-rust=false \
 +            -Dbuild-tests=true
@@ -178,13 +215,26 @@ index 0000000..4705486
 +          set -euo pipefail
 +          meson test -C build --suite panfrost --print-errorlogs
 +
-+      - name: Stage install tree and create release tarball
++      - name: Stage install tree, verify GLVND/no-LLVM, and create release tarball
 +        shell: bash
 +        run: |
 +          set -euo pipefail
 +          rm -rf stage dist
 +          mkdir -p stage dist
 +          DESTDIR="${PWD}/stage" ninja -C build install
++          test -f stage/usr/local/share/glvnd/egl_vendor.d/50_mesa.json
++          for forbidden in libEGL.so libGLESv1_CM.so libGLESv2.so libGL.so libGLdispatch.so; do
++            if compgen -G "stage/usr/local/lib/aarch64-linux-gnu/${forbidden}*" >/dev/null; then
++              echo "ERROR: non-GLVND ${forbidden}* present in stage tree" >&2
++              exit 1
++            fi
++          done
++          while IFS= read -r sofile; do
++            if readelf -d "${sofile}" 2>/dev/null | grep -qE 'NEEDED.*lib(LLVM|clang)'; then
++              echo "ERROR: ${sofile} links against LLVM/Clang at runtime" >&2
++              exit 1
++            fi
++          done < <(find stage/usr/local/lib/aarch64-linux-gnu -type f -name '*.so*')
 +          tar -C stage -cJf dist/mesa-panvk-bifrost-v7-arm64.tar.xz .
 +          (cd dist && sha256sum mesa-panvk-bifrost-v7-arm64.tar.xz > SHA256SUMS)
 +          ls -lh dist/

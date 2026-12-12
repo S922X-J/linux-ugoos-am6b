@@ -1,0 +1,309 @@
+From 0fa6bea75f0a8bb414f97a217026edc8d672bf9a Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Fri, 11 Dec 2026 22:54:03 -0500
+Subject: [PATCH] ci: add S922X-J panvk Bifrost v7 native arm64 workflow
+
+Replace upstream Mesa's retired macos-11 workflow (.github/workflows/macos.yml)
+with a native ubuntu-24.04-arm GitHub Actions workflow
+(.github/workflows/build-panvk-arm64.yml) for S922X-J/mesa:
+
+- Installs Ubuntu Noble arm64 build deps including llvm-18/clang-18/
+  libllvmspirvlib-18-dev/libclc-18-dev (required by panfrost/panvk mesa_clc)
+  and meson >= 1.7.0 (Mesa 27.0-devel minimum).
+- Builds -Dgallium-drivers=panfrost -Dvulkan-drivers=panfrost
+  -Dplatforms=wayland,x11 -Dglx=dri -Degl=enabled -Dgles2=enabled
+  -Dvideo-codecs= -Dllvm=enabled -Dgallium-rusticl=false
+  -Dpanfrost-rust=false -Dbuild-tests=true with ccache and subproject caching.
+- Runs meson test -C build --suite panfrost --print-errorlogs.
+- Packages DESTDIR install tree as mesa-panvk-bifrost-v7-arm64.tar.xz +
+  SHA256SUMS, uploads workflow artifacts, and publishes GitHub Releases on
+  v* tags.
+
+Verification: Validated YAML syntax via YAML.safe_load and clean zero-fuzz
+git apply --check --whitespace=error-all against upstream Mesa 8314cf0c2f04;
+live ubuntu-24.04-arm runner execution pending push to S922X-J/mesa.
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ .github/workflows/build-panvk-arm64.yml | 185 ++++++++++++++++++++++++
+ .github/workflows/macos.yml             |  60 --------
+ 2 files changed, 185 insertions(+), 60 deletions(-)
+ create mode 100644 .github/workflows/build-panvk-arm64.yml
+ delete mode 100644 .github/workflows/macos.yml
+
+diff --git a/.github/workflows/build-panvk-arm64.yml b/.github/workflows/build-panvk-arm64.yml
+new file mode 100644
+index 0000000..4705486
+--- /dev/null
++++ b/.github/workflows/build-panvk-arm64.yml
+@@ -0,0 +1,204 @@
++name: Build Mesa Panfrost + panvk Bifrost v7 (arm64)
++
++on:
++  workflow_dispatch:
++    inputs:
++      buildtype:
++        description: "Meson buildtype"
++        type: choice
++        default: release
++        options:
++          - release
++          - debugoptimized
++  push:
++    tags:
++      - "v*"
++    branches:
++      - panvk-bifrost-v7
++  pull_request:
++    branches:
++      - panvk-bifrost-v7
++
++concurrency:
++  group: mesa-panvk-${{ github.ref }}
++  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
++
++permissions:
++  contents: write
++
++jobs:
++  build:
++    name: Mesa panfrost + panvk (ubuntu-24.04-arm)
++    runs-on: ubuntu-24.04-arm
++    timeout-minutes: 90
++    env:
++      MESA_BUILDTYPE: ${{ inputs.buildtype || 'release' }}
++      CCACHE_DIR: ${{ github.workspace }}/.ccache
++      CCACHE_MAXSIZE: "2G"
++
++    steps:
++      - name: Checkout S922X-J/mesa
++        uses: actions/checkout@v4
++        with:
++          fetch-depth: 1
++
++      - name: Install Ubuntu Noble arm64 build dependencies
++        shell: bash
++        run: |
++          set -euo pipefail
++          sudo apt-get update
++          sudo apt-get install -y --no-install-recommends \
++            bison \
++            build-essential \
++            ccache \
++            flex \
++            glslang-tools \
++            libclang-18-dev \
++            libclang-cpp18-dev \
++            libclc-18-dev \
++            libdisplay-info-dev \
++            libdrm-dev \
++            libelf-dev \
++            libexpat1-dev \
++            libllvmspirvlib-18-dev \
++            libspirv-tools-dev \
++            libvulkan-dev \
++            libwayland-bin \
++            libwayland-dev \
++            libwayland-egl-backend-dev \
++            libx11-dev \
++            libx11-xcb-dev \
++            libxcb-dri3-dev \
++            libxcb-glx0-dev \
++            libxcb-present-dev \
++            libxcb-randr0-dev \
++            libxcb-shm0-dev \
++            libxcb-sync-dev \
++            libxcb-xfixes0-dev \
++            libxext-dev \
++            libxfixes-dev \
++            libxrandr-dev \
++            libxshmfence-dev \
++            libxxf86vm-dev \
++            libzstd-dev \
++            llvm-18-dev \
++            llvm-dev \
++            ninja-build \
++            pkg-config \
++            python3-mako \
++            python3-packaging \
++            python3-pip \
++            python3-yaml \
++            spirv-tools \
++            wayland-protocols \
++            zlib1g-dev
++          # Mesa 27.0-devel requires meson >= 1.7.0 (Noble apt ships 1.3.x).
++          sudo pip3 install --break-system-packages 'meson>=1.7.0'
++          meson --version
++
++      - name: Restore ccache and Meson subproject downloads
++        uses: actions/cache@v4
++        with:
++          path: |
++            .ccache
++            subprojects/packagecache
++          key: mesa-panvk-arm64-${{ hashFiles('meson.build', 'subprojects/*.wrap') }}
++          restore-keys: |
++            mesa-panvk-arm64-
++
++      - name: Configure Mesa (panfrost + panvk Bifrost v7)
++        shell: bash
++        run: |
++          set -euo pipefail
++          export CC="ccache gcc"
++          export CXX="ccache g++"
++          meson setup build \
++            --prefix=/usr/local \
++            --buildtype="${MESA_BUILDTYPE}" \
++            -Dplatforms=wayland,x11 \
++            -Dgallium-drivers=panfrost \
++            -Dvulkan-drivers=panfrost \
++            -Dglx=dri \
++            -Degl=enabled \
++            -Dgles2=enabled \
++            -Dvideo-codecs= \
++            -Dllvm=enabled \
++            -Dgallium-rusticl=false \
++            -Dpanfrost-rust=false \
++            -Dbuild-tests=true
++
++      - name: Compile Mesa panfrost and panvk
++        shell: bash
++        run: |
++          set -euo pipefail
++          ninja -C build
++          ccache -s
++
++      - name: Run Panfrost/Bifrost/panvk unit tests
++        shell: bash
++        run: |
++          set -euo pipefail
++          meson test -C build --suite panfrost --print-errorlogs
++
++      - name: Stage install tree and create release tarball
++        shell: bash
++        run: |
++          set -euo pipefail
++          rm -rf stage dist
++          mkdir -p stage dist
++          DESTDIR="${PWD}/stage" ninja -C build install
++          tar -C stage -cJf dist/mesa-panvk-bifrost-v7-arm64.tar.xz .
++          (cd dist && sha256sum mesa-panvk-bifrost-v7-arm64.tar.xz > SHA256SUMS)
++          ls -lh dist/
++          cat dist/SHA256SUMS
++
++      - name: Upload Mesa panvk arm64 artifact
++        uses: actions/upload-artifact@v4
++        with:
++          name: mesa-panvk-bifrost-v7-arm64
++          path: |
++            dist/mesa-panvk-bifrost-v7-arm64.tar.xz
++            dist/SHA256SUMS
++          if-no-files-found: error
++          retention-days: 14
++
++      - name: Publish GitHub Release on v* tag
++        if: startsWith(github.ref, 'refs/tags/v')
++        uses: softprops/action-gh-release@v2
++        with:
++          files: |
++            dist/mesa-panvk-bifrost-v7-arm64.tar.xz
++            dist/SHA256SUMS
++          body: |
++            ## Mesa Panfrost + panvk Bifrost v7 (Mali-G52 / arm64)
++
++            Native Ubuntu 24.04 (arm64) build of `S922X-J/mesa` (`panvk-bifrost-v7`)
++            with `panfrost` UAPI `1.7` (`PANFROST_BO_CONTIG` contiguous scanout BOs,
++            native 64-bit `DRIVER_SYNCOBJ_TIMELINE`, AFBC-before-LINEAR WSI priority,
++            `VK_KHR_global_priority`, and default Bifrost `v7` enablement).
++
++            ### Install on Armbian Noble (Ugoos AM6B+)
++            ```sh
++            sudo tar -C / -xJf mesa-panvk-bifrost-v7-arm64.tar.xz
++            sudo ldconfig
++            VK_ICD_FILENAMES=/usr/local/share/vulkan/icd.d/panfrost_icd.aarch64.json vulkaninfo --summary
++            ```
++
++      - name: Publish rolling nightly prerelease
++        if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
++        env:
++          GH_TOKEN: ${{ github.token }}
++        shell: bash
++        run: |
++          set -euo pipefail
++          TITLE="Nightly (Mesa panvk Bifrost v7 arm64)"
++          NOTES=$(cat <<EOF
++          Rolling nightly Mesa Panfrost + panvk Bifrost v7 (Mali-G52 / arm64) build.
++
++          - **Branch:** \`panvk-bifrost-v7\`
++          - **Buildtype:** \`${MESA_BUILDTYPE}\`
++          - **Commit:** \`${GITHUB_SHA}\`
++          EOF
++          )
++          gh release create nightly --prerelease --target "${GITHUB_SHA}" --title "${TITLE}" --notes "${NOTES}" dist/mesa-panvk-bifrost-v7-arm64.tar.xz dist/SHA256SUMS \
++            || (gh release edit nightly --prerelease --target "${GITHUB_SHA}" --title "${TITLE}" --notes "${NOTES}" && gh release upload nightly --clobber dist/mesa-panvk-bifrost-v7-arm64.tar.xz dist/SHA256SUMS)
+diff --git a/.github/workflows/macos.yml b/.github/workflows/macos.yml
+deleted file mode 100644
+index f6605ef..0000000
+--- a/.github/workflows/macos.yml
++++ /dev/null
+@@ -1,60 +0,0 @@
+-name: macOS-CI
+-on: push
+-
+-permissions:
+-  contents: read
+-
+-jobs:
+-  macOS-CI:
+-    strategy:
+-      matrix:
+-        glx_option: ['dri']
+-    runs-on: macos-11
+-    env:
+-      GALLIUM_DUMP_CPU: true
+-      MESON_EXEC: /Users/runner/Library/Python/3.11/bin/meson
+-    steps:
+-    - name: Checkout
+-      uses: actions/checkout@v3
+-    - name: Install Dependencies
+-      run: |
+-        cat > Brewfile <<EOL
+-        brew "bison"
+-        brew "expat"
+-        brew "gettext"
+-        brew "libx11"
+-        brew "libxcb"
+-        brew "libxdamage"
+-        brew "libxext"
+-        brew "molten-vk"
+-        brew "ninja"
+-        brew "pkg-config"
+-        brew "python@3.10"
+-        EOL
+-
+-        brew update
+-        brew bundle --verbose
+-    - name: Install Mako and meson
+-      run: pip3 install --user mako meson
+-    - name: Configure
+-      run: |
+-        cat > native_config <<EOL
+-        [binaries]
+-        llvm-config = '/usr/local/opt/llvm/bin/llvm-config'
+-        EOL
+-        $MESON_EXEC . build --native-file=native_config -Dmoltenvk-dir=$(brew --prefix molten-vk) -Dbuild-tests=true -Dgallium-drivers=swrast,zink -Dglx=${{ matrix.glx_option }}
+-    - name: Build
+-      run: $MESON_EXEC compile -C build
+-    - name: Test
+-      run: $MESON_EXEC test -C build --print-errorlogs
+-    - name: Install
+-      run: $MESON_EXEC install -C build --destdir $PWD/install
+-    - name: 'Upload Artifact'
+-      if: always()
+-      uses: actions/upload-artifact@v3
+-      with:
+-        name: macos-${{ matrix.glx_option }}-result
+-        path: |
+-          build/meson-logs/
+-          install/
+-        retention-days: 5

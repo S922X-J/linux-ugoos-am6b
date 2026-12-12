@@ -176,7 +176,7 @@ new file mode 100644
 index 0000000..8d34b60
 --- /dev/null
 +++ b/.github/workflows/build-am6b-plus.yml
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,262 @@
 +name: Build Ugoos AM6B+ Armbian Image
 +
 +on:
@@ -419,6 +419,26 @@ index 0000000..8d34b60
 +            1. Mount the FAT32 `BOOT` partition.
 +            2. Copy your SSH public key(s) into `authorized_keys` at the root of the `BOOT` partition.
 +            3. Boot the AM6B+; `am6b-boot-ssh-key.service` imports `/boot/authorized_keys` into `/root/.ssh/authorized_keys` before `ssh.service` starts.
++
++      - name: Publish rolling nightly prerelease
++        if: steps.pathcheck.outputs.should_build == 'true' && github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
++        env:
++          GH_TOKEN: ${{ github.token }}
++        shell: bash
++        run: |
++          set -euo pipefail
++          TITLE="Nightly (Armbian Ugoos AM6B+)"
++          NOTES=$(cat <<EOF
++          Rolling nightly Armbian USB image for Ugoos AM6B+ (S922X-J).
++
++          - **Release:** \`${AM6B_RELEASE}\` (arm64)
++          - **Kernel:** \`S922X-J/linux\` (\`${AM6B_KERNEL_BRANCH}\`)
++          - **Commit:** \`${GITHUB_SHA}\`
++          - **Headless SSH:** Place your SSH public key(s) in \`authorized_keys\` on the FAT32 \`BOOT\` partition.
++          EOF
++          )
++          gh release create nightly --prerelease --target "${GITHUB_SHA}" --title "${TITLE}" --notes "${NOTES}" dist/*.img.xz dist/SHA256SUMS \
++            || (gh release edit nightly --prerelease --target "${GITHUB_SHA}" --title "${TITLE}" --notes "${NOTES}" && gh release upload nightly --clobber dist/*.img.xz dist/SHA256SUMS)
 diff --git a/.github/workflows/data-jira-ticket.yml b/.github/workflows/data-jira-ticket.yml
 deleted file mode 100644
 index 628efb4..0000000

@@ -1,0 +1,425 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Fri, 11 Dec 2026 22:51:53 -0500
+Subject: [PATCH] panfrost, panvk: Bifrost v7 AFBC scanout, priority, and CTS
+ fixes
+
+Fix five Bifrost v7 (Mali-G52, 0x7212) issues blocking AFBC swapchains,
+Wayland compositor GPU preemption, and deqp-vk 1.3 CTS conformance:
+
+1. AFBC modifier negotiation (pan_format.h, panvk_image.c):
+   - Place 32x8|SPARSE|SPLIT|YTR ahead of 32x8|SPARSE|SPLIT in
+     PAN_SUPPORTED_MODIFIERS so YTR-capable formats (ABGR8888,
+     ABGR2101010/XBGR2101010) prefer YTR.
+   - Set iusage.wsi for VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT so
+     direct Wayland compositor scanout images can select 32x8 AFBC
+     superblocks without demotion.
+   - Skip DRM_FORMAT_MOD_LINEAR during pass 0 (optimal_only) of
+     panvk_image_get_mod_from_list() when an explicit modifier list is
+     provided, so non-YTR AFBC (e.g. XRGB8888 on meson-drm OSD1) wins in
+     pass 1 instead of silently falling back to uncompressed LINEAR.
+
+2. VK_KHR_global_priority via panfrost >= 1.5 JM contexts
+   (jm/panvk_queue.h, jm/panvk_vX_gpu_queue.c, panvk_physical_device.c,
+   panvk_vX_device.c):
+   - Allocate a per-queue JM context via DRM_IOCTL_PANFROST_JM_CTX_CREATE
+     (returning VK_ERROR_NOT_PERMITTED_KHR on EPERM/EACCES), pass
+     jm_ctx_handle in drm_panfrost_submit, destroy it on queue teardown,
+     and stop clamping JM priorities to MEDIUM when panfrost >= 1.5.
+
+3. Prevent calibrated_timestamps & present_timing CTS failures on v7
+   (panvk_vX_physical_device.c):
+   - Gate KHR_calibrated_timestamps, EXT_calibrated_timestamps, and
+     EXT_present_timing (plus presentTiming/presentAtRelativeTime/
+     presentAtAbsoluteTime features) on PAN_ARCH >= 10, since JM GPUs do
+     not implement VK_QUERY_TYPE_TIMESTAMP (timestampPeriod == 0,
+     timestampValidBits == 0).
+
+4. Wire PANFROST_JD_REQ_CYCLE_COUNT for VK_KHR_shader_clock on JM
+   (jm/panvk_cmd_buffer.h, jm/panvk_vX_cmd_draw.c,
+   jm/panvk_vX_cmd_dispatch.c, jm/panvk_vX_gpu_queue.c):
+   - Track batch->needs_cycle_count from shader info->has_shader_clk_instr
+     (set when Bifrost emits LD_GCLK) in prepare_draw() and cmd_dispatch()
+     and OR PANFROST_JD_REQ_CYCLE_COUNT into both vtc_jc and frag_jc
+     requirements so panfrost starts the GPU cycle counter.
+
+5. Enable Bifrost v7 enumeration without PAN_I_WANT_A_BROKEN_VULKAN_DRIVER
+   (panvk_physical_device.c):
+   - Move case 7 out of the opt-in rejection block while keeping the
+     standard vk_warn_non_conformant_implementation("panvk") warning
+     intact until official Khronos CTS submission completes.
+
+Verification:
+- Verified against upstream Mesa 8314cf0c2f04.
+- Live AM6B+ Mesa build, Wayland/VK_KHR_display AFBC scanout, and
+  deqp-vk 1.3 CTS runs are pending.
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ src/panfrost/lib/pan_format.h                 |  4 +-
+ src/panfrost/vulkan/jm/panvk_cmd_buffer.h     |  1 +
+ src/panfrost/vulkan/jm/panvk_queue.h          |  1 +
+ .../vulkan/jm/panvk_vX_cmd_dispatch.c         |  2 +
+ src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c    |  3 +
+ src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c   | 75 ++++++++++++++++---
+ src/panfrost/vulkan/panvk_image.c             |  8 +-
+ src/panfrost/vulkan/panvk_physical_device.c   | 11 ++-
+ src/panfrost/vulkan/panvk_vX_device.c         |  8 +-
+ .../vulkan/panvk_vX_physical_device.c         | 14 ++--
+ 10 files changed, 97 insertions(+), 30 deletions(-)
+
+diff --git a/src/panfrost/lib/pan_format.h b/src/panfrost/lib/pan_format.h
+index 362ad33..bc60127 100644
+--- a/src/panfrost/lib/pan_format.h
++++ b/src/panfrost/lib/pan_format.h
+@@ -27,11 +27,11 @@
+    static const uint64_t __name[] = {                                          \
+       DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_32x8 |                \
+                               AFBC_FORMAT_MOD_SPARSE),                         \
+-      DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_32x8 |                \
+-                              AFBC_FORMAT_MOD_SPARSE | AFBC_FORMAT_MOD_SPLIT), \
+       DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_32x8 |                \
+                               AFBC_FORMAT_MOD_SPARSE | AFBC_FORMAT_MOD_SPLIT | \
+                               AFBC_FORMAT_MOD_YTR),                            \
++      DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_32x8 |                \
++                              AFBC_FORMAT_MOD_SPARSE | AFBC_FORMAT_MOD_SPLIT), \
+                                                                                \
+       DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_16x16 |               \
+                               AFBC_FORMAT_MOD_TILED | AFBC_FORMAT_MOD_SC |     \
+diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+index 3842f5d..d08c91b 100644
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+@@ -59,6 +59,7 @@ struct panvk_batch {
+    } tiler;
+    struct pan_tls_info tlsinfo;
+    unsigned wls_total_size;
++   bool needs_cycle_count;
+    bool issued;
+ };
+ 
+diff --git a/src/panfrost/vulkan/jm/panvk_queue.h b/src/panfrost/vulkan/jm/panvk_queue.h
+index 52bcc2a..aed0d97 100644
+--- a/src/panfrost/vulkan/jm/panvk_queue.h
++++ b/src/panfrost/vulkan/jm/panvk_queue.h
+@@ -19,6 +19,7 @@
+ struct panvk_gpu_queue {
+    struct vk_queue vk;
+    uint32_t sync;
++   uint32_t jm_ctx_handle;
+ };
+ 
+ VK_DEFINE_HANDLE_CASTS(panvk_gpu_queue, vk.base, VkQueue, VK_OBJECT_TYPE_QUEUE)
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+index 634e828..f7b70c5 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+@@ -74,6 +74,8 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+    panvk_per_arch(cmd_close_batch)(cmdbuf);
+    struct panvk_batch *batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
+ 
++   batch->needs_cycle_count |= cs->info.has_shader_clk_instr;
++
+    const struct panvk_shader_desc_info *cs_desc_info =
+       &cmdbuf->state.compute.shader->desc_info;
+    struct panvk_descriptor_state *desc_state =
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 0d2dcc9..ec19713 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -1205,6 +1205,9 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
+       batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
+    }
+ 
++   batch->needs_cycle_count |=
++      vs->info.has_shader_clk_instr || (fs && fs->info.has_shader_clk_instr);
++
+    if (fs_user_dirty(cmdbuf)) {
+       result = panvk_cmd_prepare_draw_link_shaders(cmdbuf);
+       if (result != VK_SUCCESS)
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+index 006264b..4f7fb6b 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -9,6 +9,8 @@
+  * SPDX-License-Identifier: MIT
+  */
+ 
++#include <errno.h>
++
+ #include "genxml/gen_macros.h"
+ 
+ #include "decode.h"
+@@ -70,6 +72,7 @@ panvk_queue_submit_jc(struct panvk_gpu_queue *queue,
+       .bo_handle_count = nr_bos,
+       .jc = jc,
+       .requirements = requirements,
++      .jm_ctx_handle = queue->jm_ctx_handle,
+    };
+ 
+    if (sync_ops) {
+@@ -150,11 +153,15 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                          unsigned nr_in_fences)
+ {
+    struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
++   const uint32_t extra_reqs =
++      (batch->needs_cycle_count && dev->kmod.dev->props.gpu_can_query_timestamp)
++         ? PANFROST_JD_REQ_CYCLE_COUNT
++         : 0;
+ 
+    panvk_queue_prepare_batch(queue, cmdbuf, batch);
+ 
+    if (batch->vtc_jc.first_job) {
+-      panvk_queue_submit_jc(queue, cmdbuf, batch->vtc_jc.first_job, 0,
++      panvk_queue_submit_jc(queue, cmdbuf, batch->vtc_jc.first_job, extra_reqs,
+                             bos, nr_bos, in_fences, nr_in_fences, NULL, 0);
+    }
+ 
+@@ -164,8 +171,8 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+       unsigned nr_frag_in = batch->vtc_jc.first_job ? 1 : nr_in_fences;
+ 
+       panvk_queue_submit_jc(queue, cmdbuf, batch->frag_jc.first_job,
+-                            PANFROST_JD_REQ_FS, bos, nr_bos, frag_in,
+-                            nr_frag_in, NULL, 0);
++                            PANFROST_JD_REQ_FS | extra_reqs, bos, nr_bos,
++                            frag_in, nr_frag_in, NULL, 0);
+    }
+ 
+    if (PANVK_DEBUG(TRACE))
+@@ -190,13 +197,17 @@ panvk_queue_submit_batch_sync_ops(struct panvk_gpu_queue *queue,
+ 
+    panvk_queue_prepare_batch(queue, cmdbuf, batch);
+ 
++   const uint32_t extra_reqs =
++      (batch->needs_cycle_count && dev->kmod.dev->props.gpu_can_query_timestamp)
++         ? PANFROST_JD_REQ_CYCLE_COUNT
++         : 0;
+    const uint64_t jcs[2] = {
+       batch->vtc_jc.first_job,
+       batch->frag_jc.first_job,
+    };
+    const uint32_t reqs[2] = {
+-      0,
+-      PANFROST_JD_REQ_FS,
++      extra_reqs,
++      PANFROST_JD_REQ_FS | extra_reqs,
+    };
+    bool first_in_batch = true;
+ 
+@@ -671,21 +682,38 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+    return VK_SUCCESS;
+ }
+ 
++static enum drm_panfrost_jm_ctx_priority
++global_priority_to_panfrost_priority(VkQueueGlobalPriorityKHR priority)
++{
++   switch (priority) {
++   case VK_QUEUE_GLOBAL_PRIORITY_LOW_KHR:
++      return PANFROST_JM_CTX_PRIORITY_LOW;
++   case VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_KHR:
++      return PANFROST_JM_CTX_PRIORITY_MEDIUM;
++   case VK_QUEUE_GLOBAL_PRIORITY_HIGH_KHR:
++      return PANFROST_JM_CTX_PRIORITY_HIGH;
++   default:
++      UNREACHABLE("Invalid global priority");
++   }
++}
++
+ VkResult
+ panvk_per_arch(create_gpu_queue)(struct panvk_device *device,
+                                  const VkDeviceQueueCreateInfo *create_info,
+                                  uint32_t queue_idx,
+                                  struct vk_queue **out_queue)
+ {
+-   ASSERTED const VkDeviceQueueGlobalPriorityCreateInfoKHR *priority_info =
++   const VkDeviceQueueGlobalPriorityCreateInfoKHR *priority_info =
+       vk_find_struct_const(create_info->pNext,
+                            DEVICE_QUEUE_GLOBAL_PRIORITY_CREATE_INFO_KHR);
+-   ASSERTED const VkQueueGlobalPriorityKHR priority =
++   const VkQueueGlobalPriorityKHR priority =
+       priority_info ? priority_info->globalPriority
+                     : VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_KHR;
++   const bool has_jm_ctx =
++      pan_kmod_driver_version_at_least(&device->kmod.dev->driver, 1, 5);
+ 
+-   /* XXX: Panfrost kernel module doesn't support priorities so far */
+-   assert(priority == VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_KHR);
++   if (!has_jm_ctx)
++      assert(priority == VK_QUEUE_GLOBAL_PRIORITY_MEDIUM_KHR);
+ 
+    struct panvk_gpu_queue *queue = vk_zalloc(&device->vk.alloc, sizeof(*queue), 8,
+                                          VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
+@@ -704,10 +732,31 @@ panvk_per_arch(create_gpu_queue)(struct panvk_device *device,
+       goto err_finish_queue;
+    }
+ 
++   if (has_jm_ctx) {
++      struct drm_panfrost_jm_ctx_create jm_ctx_create = {
++         .priority = global_priority_to_panfrost_priority(priority),
++      };
++
++      ret = pan_kmod_ioctl(device->drm_fd, DRM_IOCTL_PANFROST_JM_CTX_CREATE,
++                           &jm_ctx_create);
++      if (ret) {
++         if (errno == EPERM || errno == EACCES)
++            result = panvk_error(device, VK_ERROR_NOT_PERMITTED_KHR);
++         else
++            result = panvk_error(device, VK_ERROR_OUT_OF_HOST_MEMORY);
++         goto err_destroy_sync;
++      }
++
++      queue->jm_ctx_handle = jm_ctx_create.handle;
++   }
++
+    queue->vk.driver_submit = panvk_per_arch(gpu_queue_submit);
+    *out_queue = &queue->vk;
+    return VK_SUCCESS;
+ 
++err_destroy_sync:
++   pan_kmod_sync_destroy(device->kmod.dev, queue->sync);
++
+ err_finish_queue:
+    vk_queue_finish(&queue->vk);
+ 
+@@ -721,6 +770,14 @@ void panvk_per_arch(destroy_gpu_queue)(struct vk_queue *vk_queue)
+    struct panvk_gpu_queue *queue = container_of(vk_queue, struct panvk_gpu_queue, vk);
+    struct panvk_device *dev = to_panvk_device(vk_queue->base.device);
+ 
++   if (queue->jm_ctx_handle) {
++      struct drm_panfrost_jm_ctx_destroy jm_ctx_destroy = {
++         .handle = queue->jm_ctx_handle,
++      };
++      pan_kmod_ioctl(dev->drm_fd, DRM_IOCTL_PANFROST_JM_CTX_DESTROY,
++                     &jm_ctx_destroy);
++   }
++
+    vk_queue_finish(&queue->vk);
+    pan_kmod_sync_destroy(dev->kmod.dev, queue->sync);
+    vk_free(&dev->vk.alloc, queue);
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index e1ae24c..3989198 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -75,7 +75,9 @@ get_iusage(struct panvk_image *image, const VkImageCreateInfo *create_info)
+    iusage.host_copy =
+       !!(image->vk.usage & VK_IMAGE_USAGE_2_HOST_TRANSFER_BIT_KHR);
+    iusage.legacy_scanout = wsi_info && wsi_info->scanout;
+-   iusage.wsi = wsi_info != NULL;
++   iusage.wsi =
++      wsi_info != NULL ||
++      create_info->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+ 
+    return iusage;
+ }
+@@ -304,6 +306,10 @@ panvk_image_get_mod_from_list(struct panvk_image *image,
+ 
+    for (unsigned pass = 0; pass < 2; pass++) {
+       for (unsigned i = 0; i < ARRAY_SIZE(supported_mods); ++i) {
++         if (pass == 0 && mod_count > 0 &&
++             supported_mods[i] == DRM_FORMAT_MOD_LINEAR)
++            continue;
++
+          if (!panvk_image_can_use_mod(image, iusage, supported_mods[i],
+                                       pass == 0))
+             continue;
+diff --git a/src/panfrost/vulkan/panvk_physical_device.c b/src/panfrost/vulkan/panvk_physical_device.c
+index a241ad6..a562449 100644
+--- a/src/panfrost/vulkan/panvk_physical_device.c
++++ b/src/panfrost/vulkan/panvk_physical_device.c
+@@ -401,7 +401,6 @@ panvk_physical_device_init(struct panvk_physical_device *device,
+ 
+    switch (arch) {
+    case 6:
+-   case 7:
+    case 11:
+    case 14:
+       if (!os_get_option("PAN_I_WANT_A_BROKEN_VULKAN_DRIVER")) {
+@@ -413,6 +412,7 @@ panvk_physical_device_init(struct panvk_physical_device *device,
+       }
+       break;
+ 
++   case 7:
+    case 10:
+    case 12:
+    case 13:
+@@ -518,11 +518,10 @@ panvk_fill_global_priority(const struct panvk_physical_device *physical_device,
+       enum pan_kmod_group_allow_priority_flags prio_mask =
+          physical_device->kmod.dev->props.allowed_group_priorities_mask;
+ 
+-      /* Non-medium priority context is not hooked-up in the JM backend, even
+-       * though the panfrost kmod advertize it. Manually filter non-medium
+-       * priority for now.
+-       */
+-      if (arch < 10)
++      /* Non-medium priority context requires panfrost >= 1.5 JM contexts. */
++      if (arch < 10 &&
++          !pan_kmod_driver_version_at_least(&physical_device->kmod.dev->driver,
++                                            1, 5))
+          prio_mask &= PAN_KMOD_GROUP_ALLOW_PRIORITY_MEDIUM;
+ 
+       if (prio_mask & PAN_KMOD_GROUP_ALLOW_PRIORITY_LOW)
+diff --git a/src/panfrost/vulkan/panvk_vX_device.c b/src/panfrost/vulkan/panvk_vX_device.c
+index b428348..d4a18cf 100644
+--- a/src/panfrost/vulkan/panvk_vX_device.c
++++ b/src/panfrost/vulkan/panvk_vX_device.c
+@@ -307,11 +307,9 @@ check_global_priority(const struct panvk_physical_device *phys_dev,
+       enum pan_kmod_group_allow_priority_flags allowed_prio_mask =
+          phys_dev->kmod.dev->props.allowed_group_priorities_mask;
+ 
+-      /* Non-medium priority context is not hooked-up in the JM backend, even
+-       * though the panfrost kmod advertize it. Manually filter non-medium
+-       * priority for now.
+-       */
+-      if (arch < 10)
++      /* Non-medium priority context requires panfrost >= 1.5 JM contexts. */
++      if (arch < 10 &&
++          !pan_kmod_driver_version_at_least(&phys_dev->kmod.dev->driver, 1, 5))
+          allowed_prio_mask &= PAN_KMOD_GROUP_ALLOW_PRIORITY_MEDIUM;
+ 
+       if (requested_prio & allowed_prio_mask)
+diff --git a/src/panfrost/vulkan/panvk_vX_physical_device.c b/src/panfrost/vulkan/panvk_vX_physical_device.c
+index 175991b..eb297ec 100644
+--- a/src/panfrost/vulkan/panvk_vX_physical_device.c
++++ b/src/panfrost/vulkan/panvk_vX_physical_device.c
+@@ -48,7 +48,7 @@ panvk_per_arch(get_physical_device_extensions)(
+       .KHR_bind_memory2 = true,
+       .KHR_buffer_device_address = true,
+       .KHR_calibrated_timestamps =
+-         device->kmod.dev->props.gpu_can_query_timestamp,
++         PAN_ARCH >= 10 && device->kmod.dev->props.gpu_can_query_timestamp,
+       .KHR_compute_shader_derivatives = PAN_ARCH >= 9,
+       .KHR_cooperative_matrix = PAN_ARCH >= 11,
+       .KHR_copy_commands2 = true,
+@@ -146,7 +146,7 @@ panvk_per_arch(get_physical_device_extensions)(
+       .EXT_border_color_swizzle = true,
+       .EXT_buffer_device_address = true,
+       .EXT_calibrated_timestamps =
+-         device->kmod.dev->props.gpu_can_query_timestamp,
++         PAN_ARCH >= 10 && device->kmod.dev->props.gpu_can_query_timestamp,
+       .EXT_conditional_rendering = PAN_ARCH >= 10,
+       .EXT_color_write_enable = true,
+       .EXT_conservative_rasterization = PAN_ARCH >= 11,
+@@ -198,8 +198,8 @@ panvk_per_arch(get_physical_device_extensions)(
+       .EXT_pipeline_creation_feedback = true,
+       .EXT_pipeline_robustness = true,
+ #ifdef PANVK_USE_WSI_PLATFORM
+-	  .EXT_present_timing =
+-         device->kmod.dev->props.gpu_can_query_timestamp,
++      .EXT_present_timing =
++         PAN_ARCH >= 10 && device->kmod.dev->props.gpu_can_query_timestamp,
+ #endif
+       .EXT_private_data = true,
+       .EXT_primitive_topology_list_restart = true,
+@@ -788,9 +788,9 @@ panvk_per_arch(get_physical_device_features)(
+ 
+ #ifdef PANVK_USE_WSI_PLATFORM
+       /* VK_EXT_present_timing */
+-      .presentTiming = true,
+-      .presentAtRelativeTime = true,
+-      .presentAtAbsoluteTime = true,
++      .presentTiming = PAN_ARCH >= 10,
++      .presentAtRelativeTime = PAN_ARCH >= 10,
++      .presentAtAbsoluteTime = PAN_ARCH >= 10,
+ #endif
+ 
+       /* VK_EXT_rasterization_order_attachment_access */

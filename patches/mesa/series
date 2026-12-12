@@ -1,0 +1,5 @@
+0001-drm-uapi-panfrost_drm.h-sync-with-panfrost-1.7-UAPI.patch
+0002-panfrost-kmod-panvk-allocate-contiguous-scanout-BOs.patch
+0003-panvk-jm-wire-native-DRM-timeline-syncobjs-on-panfro.patch
+0004-panfrost-panvk-Bifrost-v7-AFBC-scanout-priority-and-.patch
+0005-ci-add-S922X-J-panvk-bifrost-v7-arm64-workflow.patch

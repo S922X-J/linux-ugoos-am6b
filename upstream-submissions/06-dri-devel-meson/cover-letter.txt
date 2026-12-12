@@ -1,0 +1,56 @@
+Subject: [PATCH] drm/meson: add 10-bit ABGR2101010 and XBGR2101010 OSD1 AFBC support
+
+To: Neil Armstrong <neil.armstrong@linaro.org>
+To: Maarten Lankhorst <maarten.lankhorst@linux.intel.com>
+To: Maxime Ripard <mripard@kernel.org>
+To: Thomas Zimmermann <tzimmermann@suse.de>
+To: David Airlie <airlied@gmail.com>
+To: Simona Vetter <simona@ffwll.ch>
+Cc: Kevin Hilman <khilman@baylibre.com>
+Cc: Jerome Brunet <jbrunet@baylibre.com>
+Cc: Martin Blumenstingl <martin.blumenstingl@googlemail.com>
+Cc: dri-devel@lists.freedesktop.org
+Cc: linux-amlogic@lists.infradead.org
+Cc: linux-arm-kernel@lists.infradead.org
+Cc: linux-kernel@vger.kernel.org
+
+Base: Linux v7.2.11 (a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea)
+Target tree: drm-misc/drm-misc-next
+
+Summary
+-------
+Enables standard DRM_FORMAT_ABGR2101010 and DRM_FORMAT_XBGR2101010 10-bit
+primary OSD1 scanout on Amlogic G12A/G12B (e.g. S922X-J) strictly through
+the hardware Arm Mali AFBC 1.2 decoder (MAFBC_FMT_RGBA1010102 /
+OSD_MALI_COLOR_MODE_RGBA1010102 / OSD1_MALI_ORDER_ABGR), rejecting
+DRM_FORMAT_MOD_LINEAR in both format_mod_supported() and atomic_check()
+because the G12A/G12B linear OSD1 MIF has no 10-bit RGB unpack mode.
+
+No new DRM UAPI is introduced (only existing standard DRM fourcc formats
+and AFBC modifiers already exposed by meson-drm). Single-patch submission:
+no separate cover letter email is needed with `b4 send` / `git send-email`;
+extra verification/AI notes live below `---` in the patch.
+
+AI / Generated-Content Disclosure (Documentation/process/generated-content.rst)
+-------------------------------------------------------------------------------
+- Tool/Model: Antigravity (gemini-4-neon-high)
+- Scope: Audited drivers/gpu/drm/meson/{meson_osd_afbcd,meson_plane,meson_viu}.c
+  against existing MAFBC_FMT_RGBA1010102 / OSD_MALI_COLOR_MODE_RGBA1010102
+  register definitions, authored the 10-bit AFBC-only format wiring, and
+  verified zero-fuzz apply and checkpatch cleanliness.
+- Observed verification: Clean zero-fuzz apply on Linux v7.2.11
+  (a2de78ee6ed8), arm64 W=1 compile clean, scripts/checkpatch.pl --strict
+  0 warnings / 0 checks (only expected missing human Signed-off-by:).
+- Not yet verified / limitations: Live 10-bit XBGR2101010/ABGR2101010 AFBC
+  scanout (VPU_MAFBC_FORMAT_SPECIFIER_S0 == MAFBC_FMT_RGBA1010102 and visual
+  R/B channel check) on AM6B+ (G12B S922X-J) is pending hardware validation
+  (Gates M2a/M2d/M2e). Not tested on G12A/SM1 boards other than G12B.
+
+Human Sign-Off Checklist
+------------------------
+[ ] Review every line of 0001-drm-meson-add-10-bit-ABGR2101010-and-XBGR2101010-OSD.patch
+[ ] Run live AM6B+ Gates M2a (modetest XB30/AB30) and M2d/M2e (10-bit AFBC OSD1 scanout + R/B check)
+[ ] Rebase onto drm-misc/drm-misc-next and run `make ARCH=arm64 W=1 drivers/gpu/drm/meson/`
+[ ] Update below-`---` testing notes with observed silicon results
+[ ] Certify DCO with `git commit -s` (`Signed-off-by:`)
+[ ] Run `scripts/checkpatch.pl --strict` (0 errors) and `b4 send --dry-run`

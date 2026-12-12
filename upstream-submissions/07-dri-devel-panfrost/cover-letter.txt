@@ -1,0 +1,105 @@
+Subject: [PATCH 0/2] drm/panfrost: add PANFROST_BO_CONTIG and native timeline syncobj support (UAPI 1.7)
+
+To: Boris Brezillon <boris.brezillon@collabora.com>
+To: Rob Herring <robh@kernel.org>
+To: Steven Price <steven.price@arm.com>
+To: "Adrián Larumbe" <adrian.larumbe@collabora.com>
+To: Maarten Lankhorst <maarten.lankhorst@linux.intel.com>
+To: Maxime Ripard <mripard@kernel.org>
+To: Thomas Zimmermann <tzimmermann@suse.de>
+To: David Airlie <airlied@gmail.com>
+To: Simona Vetter <simona@ffwll.ch>
+Cc: Sumit Semwal <sumit.semwal@linaro.org>
+Cc: "Christian König" <christian.koenig@amd.com>
+Cc: dri-devel@lists.freedesktop.org
+Cc: linux-media@vger.kernel.org
+Cc: linaro-mm-sig@lists.linaro.org
+Cc: linux-kernel@vger.kernel.org
+
+Base: Linux v7.2.11 (a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea)
+Target tree: drm-misc/drm-misc-next
+
+Summary
+-------
+Bumps panfrost DRM UAPI from 1.6 to 1.7 with two atomic, bisectable
+patches enabling direct KMS/Wayland Vulkan scanout and native 64-bit
+timeline semaphores on Bifrost/Midgard/Valhall JM GPUs (tested target:
+Arm Mali-G52 MP6 / Amlogic S922X-J):
+
+- Patch 1/2 (`drm/panfrost: add PANFROST_BO_CONTIG for contiguous scanout BOs`):
+  Adds PANFROST_BO_CONTIG (flag bit 8 in drm_panfrost_create_bo, mutually
+  exclusive with PANFROST_BO_HEAP) backed by physically contiguous DMA/CMA
+  memory (`dma_alloc_wc` / `dma_alloc_noncoherent`) with a dedicated
+  non-shmem `drm_gem_object_funcs` table, single-segment `dma_get_sgtable()`,
+  `PANFROST_MADV_DONTNEED` rejection (`-EINVAL`), and `QUERY_BO_INFO`
+  reporting. Unblocks PRIME scanout import on split-SoC platforms without a
+  display IOMMU (e.g. `meson-drm`, where `drm_gem_dma_prime_import_sg_table()`
+  requires `sgt->nents == 1`).
+
+- Patch 2/2 (`drm/panfrost: add native DRIVER_SYNCOBJ_TIMELINE support in SUBMIT`):
+  Advertises `DRIVER_SYNCOBJ_TIMELINE`, extends `struct drm_panfrost_submit`
+  at the tail with an optional versioned `struct drm_panfrost_sync_op` array
+  (`syncs`, `sync_count`, `sync_stride`, modeled on `panthor`) with full
+  64-bit timeline waits (`drm_syncobj_find_fence()` +
+  `drm_sched_job_add_dependency()`) and infallible pre-allocated signal
+  chains (`dma_fence_chain_alloc()` + `drm_syncobj_add_point()`), and bumps
+  panfrost DRM minor version from 1.6 to 1.7.
+
+Note: Patch 1 and Patch 2 are cleanly decoupled; if `dri-devel` reviewers
+prefer discussing DMA/CMA scanout allocation (`PANFROST_BO_CONTIG`)
+separately from native timeline syncobjs (`DRIVER_SYNCOBJ_TIMELINE`), each
+can be submitted as an independent series with its own minor version bump.
+
+Open-Source Userspace Requirement (Documentation/gpu/drm-uapi.rst)
+------------------------------------------------------------------
+Corresponding open-source Mesa `panvk` patches targeting canonical upstream
+`gitlab.freedesktop.org/mesa/mesa` are prepared in sibling kit
+`upstream-submissions/08-mesa-panvk/` (`0001`–`0003`):
+- `0001`: sync `include/drm-uapi/panfrost_drm.h` with panfrost 1.7 UAPI
+- `0002`: wire `PAN_KMOD_BO_FLAG_CONTIG` / `PANFROST_BO_CONTIG` for WSI and
+  exported DMA-BUF image allocations with transparent shmem fallback
+- `0003`: wire native `VK_DEVICE_TIMELINE_MODE_ASSISTED` and
+  `drm_panfrost_sync_op` waits/signals on `panfrost >= 1.7`
+
+Per `Documentation/gpu/drm-uapi.rst`, the Mesa MR must be opened against
+canonical upstream `mesa/mesa` and reviewed in parallel, and this kernel
+series must merge into `drm-misc-next` before the Mesa UAPI patches land.
+
+AI / Generated-Content Disclosure (Documentation/process/generated-content.rst)
+-------------------------------------------------------------------------------
+- Tool/Model: Antigravity (gemini-4-neon-high)
+- Scope: Authored and audited the contiguous DMA/CMA GEM path,
+  `drm_panfrost_sync_op` wait/signal submit plumbing, and 2-patch series
+  split against `v7.2.11` (`panfrost_drv.c`, `panfrost_gem.c`,
+  `panfrost_gem.h`, `panfrost_mmu.c`, `include/uapi/drm/panfrost_drm.h`).
+- Observed verification:
+  - Both patches apply sequentially with zero fuzz (`git apply --check
+    --whitespace=error-all`) on Linux v7.2.11 (`a2de78ee6ed8`).
+  - Combined tree compiled for `arm64` with `W=1` (0 warnings).
+  - `scripts/checkpatch.pl --strict`: 0 warnings, 0 checks on both patches
+    (only expected missing human `Signed-off-by:`).
+  - Paired Mesa `panfrost` + `panvk` userspace build and unit test suite
+    (`meson test --suite panfrost`: 11/11 OK, 0 Fail) verified in native
+    `ubuntu-24.04-arm` CI (`S922X-J/mesa` run `48930040581`).
+- Not yet verified / open review items:
+  - Live AM6B+ (Mali-G52 MP6, `0x7212`) runtime tests (`PANFROST_BO_CONTIG`
+    PRIME scanout into `meson-drm`, `deqp-vk` `timeline_semaphore` CTS,
+    CMA soak) are pending hardware validation (Gates M1–M4).
+  - Individual per-patch `W=1` bisect compile of Patch 1 alone (prior to
+    Patch 2) should be run on `drm-misc-next` before sending.
+  - Review note for Patch 1 (`panfrost_gem_contig_mmap()`): the `!map_wc`
+    (`PANFROST_BO_WB_MMAP | PANFROST_BO_CONTIG`) branch calls
+    `dma_mmap_pages(..., virt_to_page(bo->contig_vaddr))`, which assumes a
+    linearly mapped `dma_alloc_noncoherent()` allocation (true on non-IOMMU
+    `dma-direct` platforms like Amlogic G12B, but on IOMMU-backed hosts
+    `dma_alloc_pages()` / `dma_free_pages()` storing `struct page *` may be
+    preferable — discuss with panfrost maintainers during RFC/v1).
+
+Human Sign-Off Checklist
+------------------------
+[ ] Review every line of 0001 and 0002 (and decide RFC vs v1 for `virt_to_page` / `dma_alloc_pages`)
+[ ] Run live AM6B+ Gates M1-M4 (`scripts/panvk-bench-verify.sh`) and record observed results
+[ ] Rebase onto `drm-misc/drm-misc-next` and verify `make ARCH=arm64 W=1 drivers/gpu/drm/panfrost/` on BOTH Patch 1 and Patch 2
+[ ] Open canonical upstream `mesa/mesa` MR from `08-mesa-panvk/` and add MR URL to this cover letter
+[ ] Certify DCO with `git commit -s` (`Signed-off-by:`) on both patches
+[ ] Run `scripts/checkpatch.pl --strict` (0 errors) and `b4 send --dry-run`

@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Fri, 11 Dec 2026 22:51:53 -0500
+Subject: [PATCH 7/8] panvk/jm: set PANFROST_JD_REQ_CYCLE_COUNT for
+ VK_KHR_shader_clock
+
+Track batch->needs_cycle_count from shader info->has_shader_clk_instr
+(set when Bifrost emits LD_GCLK) in prepare_draw() and cmd_dispatch()
+and OR PANFROST_JD_REQ_CYCLE_COUNT into both vtc_jc and frag_jc
+requirements so the panfrost kernel driver enables the GPU cycle
+counter for shaders using VK_KHR_shader_clock.
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ src/panfrost/vulkan/jm/panvk_cmd_buffer.h      |  1 +
+ src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c |  2 ++
+ src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c     |  3 +++
+ src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c    | 18 +++++++++++++-----
+ 4 files changed, 19 insertions(+), 5 deletions(-)
+
+diff --git a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+index 3842f5d..d08c91b 100644
+--- a/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
++++ b/src/panfrost/vulkan/jm/panvk_cmd_buffer.h
+@@ -59,6 +59,7 @@ struct panvk_batch {
+    } tiler;
+    struct pan_tls_info tlsinfo;
+    unsigned wls_total_size;
++   bool needs_cycle_count;
+    bool issued;
+ };
+ 
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+index 634e828..f7b70c5 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_dispatch.c
+@@ -74,6 +74,8 @@ cmd_dispatch(struct panvk_cmd_buffer *cmdbuf, struct panvk_dispatch_info *info)
+    panvk_per_arch(cmd_close_batch)(cmdbuf);
+    struct panvk_batch *batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
+ 
++   batch->needs_cycle_count |= cs->info.has_shader_clk_instr;
++
+    const struct panvk_shader_desc_info *cs_desc_info =
+       &cmdbuf->state.compute.shader->desc_info;
+    struct panvk_descriptor_state *desc_state =
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+index 0d2dcc9..ec19713 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_cmd_draw.c
+@@ -1205,6 +1205,9 @@ prepare_draw(struct panvk_cmd_buffer *cmdbuf, struct panvk_draw_data *draw)
+       batch = panvk_per_arch(cmd_open_batch)(cmdbuf);
+    }
+ 
++   batch->needs_cycle_count |=
++      vs->info.has_shader_clk_instr || (fs && fs->info.has_shader_clk_instr);
++
+    if (fs_user_dirty(cmdbuf)) {
+       result = panvk_cmd_prepare_draw_link_shaders(cmdbuf);
+       if (result != VK_SUCCESS)
+diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+index b1209de..4f7fb6b 100644
+--- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
++++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
+@@ -153,11 +153,15 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+                          unsigned nr_in_fences)
+ {
+    struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
++   const uint32_t extra_reqs =
++      (batch->needs_cycle_count && dev->kmod.dev->props.gpu_can_query_timestamp)
++         ? PANFROST_JD_REQ_CYCLE_COUNT
++         : 0;
+ 
+    panvk_queue_prepare_batch(queue, cmdbuf, batch);
+ 
+    if (batch->vtc_jc.first_job) {
+-      panvk_queue_submit_jc(queue, cmdbuf, batch->vtc_jc.first_job, 0,
++      panvk_queue_submit_jc(queue, cmdbuf, batch->vtc_jc.first_job, extra_reqs,
+                             bos, nr_bos, in_fences, nr_in_fences, NULL, 0);
+    }
+ 
+@@ -167,8 +171,8 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+       unsigned nr_frag_in = batch->vtc_jc.first_job ? 1 : nr_in_fences;
+ 
+       panvk_queue_submit_jc(queue, cmdbuf, batch->frag_jc.first_job,
+-                            PANFROST_JD_REQ_FS, bos, nr_bos, frag_in,
+-                            nr_frag_in, NULL, 0);
++                            PANFROST_JD_REQ_FS | extra_reqs, bos, nr_bos,
++                            frag_in, nr_frag_in, NULL, 0);
+    }
+ 
+    if (PANVK_DEBUG(TRACE))
+@@ -193,13 +197,17 @@ panvk_queue_submit_batch_sync_ops(struct panvk_gpu_queue *queue,
+ 
+    panvk_queue_prepare_batch(queue, cmdbuf, batch);
+ 
++   const uint32_t extra_reqs =
++      (batch->needs_cycle_count && dev->kmod.dev->props.gpu_can_query_timestamp)
++         ? PANFROST_JD_REQ_CYCLE_COUNT
++         : 0;
+    const uint64_t jcs[2] = {
+       batch->vtc_jc.first_job,
+       batch->frag_jc.first_job,
+    };
+    const uint32_t reqs[2] = {
+-      0,
+-      PANFROST_JD_REQ_FS,
++      extra_reqs,
++      PANFROST_JD_REQ_FS | extra_reqs,
+    };
+    bool first_in_batch = true;
+ 

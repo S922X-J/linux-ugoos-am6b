@@ -1,0 +1,431 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Fri, 11 Dec 2026 22:23:42 -0500
+Subject: [PATCH 2/2] drm/panfrost: add native DRIVER_SYNCOBJ_TIMELINE support
+ in SUBMIT
+
+Advertise DRIVER_SYNCOBJ_TIMELINE and extend struct drm_panfrost_submit
+at the tail with an optional versioned array of struct
+drm_panfrost_sync_op (syncs, sync_count, sync_stride), modeled on
+panthor's binary/timeline sync_op descriptor while preserving full ABI
+compatibility with existing 40-byte and 48-byte callers via drm_ioctl()
+trailing-zero handling:
+
+- Validate each sync_op (handle type, wait/signal direction, and non-zero
+  timeline point rules) and copy variable-stride entries safely with
+  copy_struct_from_user().
+- Resolve full 64-bit timeline wait points via drm_syncobj_find_fence()
+  and attach them with drm_sched_job_add_dependency() (avoiding the
+  32-bit point truncation of drm_sched_job_add_syncobj_dependency()).
+- Pre-resolve all signal drm_syncobj handles and pre-allocate
+  dma_fence_chain nodes before panfrost_job_push() so post-push
+  signaling via drm_syncobj_add_point() and drm_syncobj_replace_fence()
+  is infallible.
+- Bump panfrost DRM UAPI minor version from 1.6 to 1.7 (exposing both
+  PANFROST_BO_CONTIG and DRIVER_SYNCOBJ_TIMELINE).
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ drivers/gpu/drm/panfrost/panfrost_drv.c | 247 +++++++++++++++++++++++-
+ include/uapi/drm/panfrost_drm.h         |  56 ++++++
+ 2 files changed, 298 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/gpu/drm/panfrost/panfrost_drv.c b/drivers/gpu/drm/panfrost/panfrost_drv.c
+index 70c92a697877..420a9f7bf73e 100644
+--- a/drivers/gpu/drm/panfrost/panfrost_drv.c
++++ b/drivers/gpu/drm/panfrost/panfrost_drv.c
+@@ -7,11 +7,13 @@
+ #include <asm/arch_timer.h>
+ #endif
+ 
++#include <linux/dma-fence-chain.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/pagemap.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
++#include <linux/uaccess.h>
+ #include <drm/panfrost_drm.h>
+ #include <drm/drm_debugfs.h>
+ #include <drm/drm_drv.h>
+@@ -285,12 +287,222 @@ panfrost_copy_in_sync(struct drm_device *dev,
+ 	return ret;
+ }
+ 
++#define PANFROST_SYNC_OP_VALID_FLAGS	(DRM_PANFROST_SYNC_OP_HANDLE_TYPE_MASK | \
++					 DRM_PANFROST_SYNC_OP_SIGNAL)
++
++struct panfrost_sync_signal {
++	struct drm_syncobj *syncobj;
++	struct dma_fence_chain *chain;
++	u64 point;
++};
++
++static bool panfrost_sync_op_is_signal(const struct drm_panfrost_sync_op *op)
++{
++	return !!(op->flags & DRM_PANFROST_SYNC_OP_SIGNAL);
++}
++
++static int panfrost_check_sync_op(const struct drm_panfrost_sync_op *op)
++{
++	u32 handle_type;
++
++	if (op->flags & ~PANFROST_SYNC_OP_VALID_FLAGS)
++		return -EINVAL;
++
++	handle_type = op->flags & DRM_PANFROST_SYNC_OP_HANDLE_TYPE_MASK;
++	if (handle_type != DRM_PANFROST_SYNC_OP_HANDLE_TYPE_SYNCOBJ &&
++	    handle_type != DRM_PANFROST_SYNC_OP_HANDLE_TYPE_TIMELINE_SYNCOBJ)
++		return -EINVAL;
++
++	if (handle_type == DRM_PANFROST_SYNC_OP_HANDLE_TYPE_SYNCOBJ &&
++	    op->timeline_value != 0)
++		return -EINVAL;
++
++	if (handle_type == DRM_PANFROST_SYNC_OP_HANDLE_TYPE_TIMELINE_SYNCOBJ &&
++	    panfrost_sync_op_is_signal(op) && op->timeline_value == 0)
++		return -EINVAL;
++
++	return 0;
++}
++
++static int
++panfrost_copy_sync_ops(const struct drm_panfrost_submit *args,
++		       struct drm_panfrost_sync_op **out_ops)
++{
++	struct drm_panfrost_sync_op *ops;
++	int ret = 0;
++
++	*out_ops = NULL;
++	if (!args->sync_count)
++		return 0;
++
++	if (!args->syncs || args->sync_stride < sizeof(*ops))
++		return -EINVAL;
++
++	ops = kvmalloc_array(args->sync_count, sizeof(*ops), GFP_KERNEL);
++	if (!ops)
++		return -ENOMEM;
++
++	if (args->sync_stride == sizeof(*ops)) {
++		if (copy_from_user(ops, u64_to_user_ptr(args->syncs),
++				   (unsigned long)sizeof(*ops) * args->sync_count))
++			ret = -EFAULT;
++	} else {
++		void __user *in_ptr = u64_to_user_ptr(args->syncs);
++		u32 i;
++
++		for (i = 0; i < args->sync_count; i++) {
++			ret = copy_struct_from_user(&ops[i], sizeof(*ops),
++						    in_ptr, args->sync_stride);
++			if (ret)
++				break;
++			in_ptr += args->sync_stride;
++		}
++	}
++
++	if (ret) {
++		kvfree(ops);
++		return ret;
++	}
++
++	*out_ops = ops;
++	return 0;
++}
++
++static void
++panfrost_free_sync_signals(struct panfrost_sync_signal *signals,
++			   u32 signal_count)
++{
++	u32 i;
++
++	if (!signals)
++		return;
++
++	for (i = 0; i < signal_count; i++) {
++		dma_fence_chain_free(signals[i].chain);
++		if (signals[i].syncobj)
++			drm_syncobj_put(signals[i].syncobj);
++	}
++	kvfree(signals);
++}
++
++static int
++panfrost_prepare_sync_signals(struct drm_file *file,
++			      const struct drm_panfrost_sync_op *ops,
++			      u32 sync_count,
++			      struct panfrost_sync_signal **out_signals,
++			      u32 *out_signal_count)
++{
++	struct panfrost_sync_signal *signals = NULL;
++	u32 i, sig_idx = 0, sig_count = 0;
++	int ret;
++
++	*out_signals = NULL;
++	*out_signal_count = 0;
++
++	for (i = 0; i < sync_count; i++) {
++		ret = panfrost_check_sync_op(&ops[i]);
++		if (ret)
++			return ret;
++
++		if (panfrost_sync_op_is_signal(&ops[i]))
++			sig_count++;
++	}
++
++	if (!sig_count)
++		return 0;
++
++	signals = kvcalloc(sig_count, sizeof(*signals), GFP_KERNEL);
++	if (!signals)
++		return -ENOMEM;
++
++	for (i = 0; i < sync_count; i++) {
++		struct panfrost_sync_signal *sig;
++
++		if (!panfrost_sync_op_is_signal(&ops[i]))
++			continue;
++
++		sig = &signals[sig_idx++];
++		sig->syncobj = drm_syncobj_find(file, ops[i].handle);
++		if (!sig->syncobj) {
++			ret = -ENOENT;
++			goto err_free;
++		}
++
++		sig->point = ops[i].timeline_value;
++		if (sig->point) {
++			sig->chain = dma_fence_chain_alloc();
++			if (!sig->chain) {
++				ret = -ENOMEM;
++				goto err_free;
++			}
++		}
++	}
++
++	*out_signals = signals;
++	*out_signal_count = sig_count;
++	return 0;
++
++err_free:
++	panfrost_free_sync_signals(signals, sig_idx);
++	return ret;
++}
++
++static int
++panfrost_add_sync_deps(struct drm_file *file,
++		       const struct drm_panfrost_sync_op *ops,
++		       u32 sync_count,
++		       struct panfrost_job *job)
++{
++	u32 i;
++
++	for (i = 0; i < sync_count; i++) {
++		struct dma_fence *fence;
++		int ret;
++
++		if (panfrost_sync_op_is_signal(&ops[i]))
++			continue;
++
++		ret = drm_syncobj_find_fence(file, ops[i].handle,
++					     ops[i].timeline_value, 0, &fence);
++		if (ret)
++			return ret;
++
++		ret = drm_sched_job_add_dependency(&job->base, fence);
++		if (ret)
++			return ret;
++	}
++
++	return 0;
++}
++
++static void
++panfrost_signal_syncs(struct panfrost_sync_signal *signals,
++		      u32 signal_count,
++		      struct dma_fence *fence)
++{
++	u32 i;
++
++	for (i = 0; i < signal_count; i++) {
++		if (signals[i].chain) {
++			drm_syncobj_add_point(signals[i].syncobj,
++					      signals[i].chain,
++					      fence, signals[i].point);
++			signals[i].chain = NULL;
++		} else {
++			drm_syncobj_replace_fence(signals[i].syncobj, fence);
++		}
++	}
++}
++
+ static int panfrost_ioctl_submit(struct drm_device *dev, void *data,
+ 		struct drm_file *file)
+ {
+ 	struct panfrost_device *pfdev = to_panfrost_device(dev);
+ 	struct panfrost_file_priv *file_priv = file->driver_priv;
+ 	struct drm_panfrost_submit *args = data;
++	struct drm_panfrost_sync_op *sync_ops = NULL;
++	struct panfrost_sync_signal *sync_signals = NULL;
++	u32 sync_signal_count = 0;
+ 	struct drm_syncobj *sync_out = NULL;
+ 	struct panfrost_jm_ctx *jm_ctx;
+ 	struct panfrost_job *job;
+@@ -305,10 +517,21 @@ static int panfrost_ioctl_submit(struct drm_device *dev, void *data,
+ 	if (args->requirements & ~JOB_REQUIREMENTS)
+ 		return -EINVAL;
+ 
++	ret = panfrost_copy_sync_ops(args, &sync_ops);
++	if (ret)
++		return ret;
++
++	ret = panfrost_prepare_sync_signals(file, sync_ops, args->sync_count,
++					    &sync_signals, &sync_signal_count);
++	if (ret)
++		goto out_free_sync_ops;
++
+ 	if (args->out_sync > 0) {
+ 		sync_out = drm_syncobj_find(file, args->out_sync);
+-		if (!sync_out)
+-			return -ENODEV;
++		if (!sync_out) {
++			ret = -ENODEV;
++			goto out_free_signals;
++		}
+ 	}
+ 
+ 	jm_ctx = panfrost_jm_ctx_from_handle(file, args->jm_ctx_handle);
+@@ -345,6 +568,10 @@ static int panfrost_ioctl_submit(struct drm_device *dev, void *data,
+ 	if (ret)
+ 		goto out_cleanup_job;
+ 
++	ret = panfrost_add_sync_deps(file, sync_ops, args->sync_count, job);
++	if (ret)
++		goto out_cleanup_job;
++
+ 	ret = panfrost_lookup_bos(dev, file, args, job);
+ 	if (ret)
+ 		goto out_cleanup_job;
+@@ -353,10 +580,13 @@ static int panfrost_ioctl_submit(struct drm_device *dev, void *data,
+ 	if (ret)
+ 		goto out_cleanup_job;
+ 
+-	/* Update the return sync object for the job */
++	/* Update the return sync objects for the job */
+ 	if (sync_out)
+ 		drm_syncobj_replace_fence(sync_out, job->render_done_fence);
+ 
++	panfrost_signal_syncs(sync_signals, sync_signal_count,
++			      job->render_done_fence);
++
+ out_cleanup_job:
+ 	if (ret)
+ 		drm_sched_job_cleanup(&job->base);
+@@ -367,6 +597,10 @@ static int panfrost_ioctl_submit(struct drm_device *dev, void *data,
+ out_put_syncout:
+ 	if (sync_out)
+ 		drm_syncobj_put(sync_out);
++out_free_signals:
++	panfrost_free_sync_signals(sync_signals, sync_signal_count);
++out_free_sync_ops:
++	kvfree(sync_ops);
+ 
+ 	return ret;
+ }
+@@ -942,9 +1176,12 @@ static void panfrost_debugfs_init(struct drm_minor *minor)
+  * - 1.6 - adds PANFROST_BO_MAP_WB, PANFROST_IOCTL_SYNC_BO,
+  *	   PANFROST_IOCTL_QUERY_BO_INFO and
+  *	   DRM_PANFROST_PARAM_SELECTED_COHERENCY
++ * - 1.7 - adds PANFROST_BO_CONTIG for contiguous DMA/CMA scanout BOs and
++ *	   DRIVER_SYNCOBJ_TIMELINE sync_op support in SUBMIT
+  */
+ static const struct drm_driver panfrost_drm_driver = {
+-	.driver_features	= DRIVER_RENDER | DRIVER_GEM | DRIVER_SYNCOBJ,
++	.driver_features	= DRIVER_RENDER | DRIVER_GEM | DRIVER_SYNCOBJ |
++				  DRIVER_SYNCOBJ_TIMELINE,
+ 	.open			= panfrost_open,
+ 	.postclose		= panfrost_postclose,
+ 	.show_fdinfo		= panfrost_show_fdinfo,
+@@ -954,7 +1191,7 @@ static const struct drm_driver panfrost_drm_driver = {
+ 	.name			= "panfrost",
+ 	.desc			= "panfrost DRM",
+ 	.major			= 1,
+-	.minor			= 6,
++	.minor			= 7,
+ 
+ 	.gem_create_object	= panfrost_gem_create_object,
+ 	.gem_prime_import	= panfrost_gem_prime_import,
+diff --git a/include/uapi/drm/panfrost_drm.h b/include/uapi/drm/panfrost_drm.h
+index 1f49c451fcdb..28e30ed42706 100644
+--- a/include/uapi/drm/panfrost_drm.h
++++ b/include/uapi/drm/panfrost_drm.h
+@@ -51,6 +51,48 @@ extern "C" {
+ 
+ #define PANFROST_JD_REQ_FS (1 << 0)
+ #define PANFROST_JD_REQ_CYCLE_COUNT (1 << 1)
++
++/**
++ * enum drm_panfrost_sync_op_flags - Synchronization operation flags.
++ */
++enum drm_panfrost_sync_op_flags {
++	/** @DRM_PANFROST_SYNC_OP_HANDLE_TYPE_MASK: Synchronization handle type mask. */
++	DRM_PANFROST_SYNC_OP_HANDLE_TYPE_MASK = 0xff,
++
++	/** @DRM_PANFROST_SYNC_OP_HANDLE_TYPE_SYNCOBJ: Binary syncobj handle. */
++	DRM_PANFROST_SYNC_OP_HANDLE_TYPE_SYNCOBJ = 0,
++
++	/**
++	 * @DRM_PANFROST_SYNC_OP_HANDLE_TYPE_TIMELINE_SYNCOBJ: Timeline syncobj
++	 * handle.
++	 */
++	DRM_PANFROST_SYNC_OP_HANDLE_TYPE_TIMELINE_SYNCOBJ = 1,
++
++	/** @DRM_PANFROST_SYNC_OP_WAIT: Wait operation. */
++	DRM_PANFROST_SYNC_OP_WAIT = 0 << 31,
++
++	/** @DRM_PANFROST_SYNC_OP_SIGNAL: Signal operation. */
++	DRM_PANFROST_SYNC_OP_SIGNAL = (int)(1u << 31),
++};
++
++/**
++ * struct drm_panfrost_sync_op - Synchronization operation.
++ */
++struct drm_panfrost_sync_op {
++	/** @flags: Combination of enum drm_panfrost_sync_op_flags values. */
++	__u32 flags;
++
++	/** @handle: Syncobj handle. */
++	__u32 handle;
++
++	/**
++	 * @timeline_value: Timeline point. Must be zero when
++	 * (flags & DRM_PANFROST_SYNC_OP_HANDLE_TYPE_MASK) !=
++	 * DRM_PANFROST_SYNC_OP_HANDLE_TYPE_TIMELINE_SYNCOBJ.
++	 */
++	__u64 timeline_value;
++};
++
+ /**
+  * struct drm_panfrost_submit - ioctl argument for submitting commands to the 3D
+  * engine.
+@@ -99,6 +141,20 @@ struct drm_panfrost_submit {
+ 	 * @pad: Padding field. Must be zero.
+ 	 */
+ 	__u32 pad;
++	/**
++	 * @syncs: Optional pointer to an array of struct drm_panfrost_sync_op
++	 * for binary and timeline syncobj waits and signals.
++	 */
++	__u64 syncs;
++	/**
++	 * @sync_count: Number of entries in @syncs.
++	 */
++	__u32 sync_count;
++	/**
++	 * @sync_stride: Size in bytes of each entry in @syncs (must be at least
++	 * sizeof(struct drm_panfrost_sync_op) when @sync_count is non-zero).
++	 */
++	__u32 sync_stride;
+ };
+ 
+ /**

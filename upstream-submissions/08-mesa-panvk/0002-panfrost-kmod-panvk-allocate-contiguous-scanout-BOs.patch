@@ -1,0 +1,213 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Fri, 11 Dec 2026 22:48:56 -0500
+Subject: [PATCH 2/8] panfrost/kmod, panvk: allocate contiguous scanout BOs
+
+Wire up PANFROST_BO_CONTIG (panfrost UAPI >= 1.7) in pan_kmod,
+panfrost_kmod, and panvk so WSI swapchains and exported DMA-BUF image
+allocations get physically contiguous DMA/CMA backing memory that
+imports cleanly into non-IOMMU split-SoC display drivers such as
+meson-drm (drm_gem_dma_prime_import_sg_table requires sgt->nents == 1):
+
+- Add PAN_KMOD_BO_FLAG_CONTIG in pan_kmod.h and advertise it in
+  panfrost_dev_query_props() when panfrost >= 1.7.
+- Translate PAN_KMOD_BO_FLAG_CONTIG <-> PANFROST_BO_CONTIG in
+  to_panfrost_bo_flags() and panfrost_kmod_bo_import_handle().
+- Skip PANFROST_MADV_DONTNEED / WILLNEED in
+  panfrost_kmod_bo_make_{evictable,unevictable}() for contiguous BOs
+  (which are permanently pinned and reject DONTNEED with -EINVAL).
+- Add PANVK_DEBUG=no_contig escape hatch and strip
+  PAN_KMOD_BO_FLAG_CONTIG in panvk_device_adjust_bo_flags() when
+  unsupported or disabled.
+- Request PAN_KMOD_BO_FLAG_CONTIG in panvk_AllocateMemory() for
+  WSI_MEMORY_ALLOCATE_INFO_MESA and non-buffer DMA_BUF_BIT_EXT exports,
+  falling back transparently to shmem if CMA allocation fails.
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ src/panfrost/lib/kmod/pan_kmod.h          |  5 +++
+ src/panfrost/lib/kmod/panfrost_kmod.c     | 19 +++++++++++
+ src/panfrost/vulkan/panvk_device.h        |  5 +++
+ src/panfrost/vulkan/panvk_device_memory.c | 39 +++++++++++++++++------
+ src/panfrost/vulkan/panvk_instance.c      |  1 +
+ src/panfrost/vulkan/panvk_instance.h      |  1 +
+ 6 files changed, 60 insertions(+), 10 deletions(-)
+
+diff --git a/src/panfrost/lib/kmod/pan_kmod.h b/src/panfrost/lib/kmod/pan_kmod.h
+index a332962..a76e40d 100644
+--- a/src/panfrost/lib/kmod/pan_kmod.h
++++ b/src/panfrost/lib/kmod/pan_kmod.h
+@@ -130,6 +130,11 @@ enum pan_kmod_bo_flags {
+     * the KMD to force non-coherent mappings on IO coherent setup.
+     */
+    PAN_KMOD_BO_FLAG_IO_COHERENT = BITFIELD_BIT(7),
++
++   /* Request physically contiguous DMA/CMA backing memory so exported buffers
++    * can be imported directly by display controllers without an IOMMU.
++    */
++   PAN_KMOD_BO_FLAG_CONTIG = BITFIELD_BIT(8),
+ };
+ 
+ /* Allowed group priority flags. */
+diff --git a/src/panfrost/lib/kmod/panfrost_kmod.c b/src/panfrost/lib/kmod/panfrost_kmod.c
+index 4091bf3..9145eb7 100644
+--- a/src/panfrost/lib/kmod/panfrost_kmod.c
++++ b/src/panfrost/lib/kmod/panfrost_kmod.c
+@@ -155,6 +155,10 @@ panfrost_kmod_bo_import_handle(struct pan_kmod_dev *dev, uint32_t handle,
+          goto err_free_bo;
+       }
+ 
++      if (pan_kmod_driver_version_at_least(&dev->driver, 1, 7) &&
++          (args.create_flags & PANFROST_BO_CONTIG))
++         flags |= PAN_KMOD_BO_FLAG_CONTIG;
++
+       /* FIXME: If the BO comes from a different subsystem
+        * (args.extra_flags & DRM_PANTHOR_BO_IS_IMPORTED), we should normally
+        * add extra DMA_BUF_IOCTL_SYNC calls around CPU accesses to ensure the
+@@ -333,6 +337,9 @@ panfrost_dev_query_props(struct pan_kmod_dev *dev)
+          selected_coherency != DRM_PANFROST_GPU_COHERENCY_NONE;
+    }
+ 
++   if (pan_kmod_driver_version_at_least(&dev->driver, 1, 7))
++      props->supported_bo_flags |= PAN_KMOD_BO_FLAG_CONTIG;
++
+    props->pgsize_bitmap = PAN_PGSIZE_4K | PAN_PGSIZE_2M;
+    props->supports_madvise = true;
+ }
+@@ -426,6 +433,11 @@ to_panfrost_bo_flags(struct pan_kmod_dev *dev, uint32_t flags)
+       panfrost_flags |= PANFROST_BO_WB_MMAP;
+    }
+ 
++   if (flags & PAN_KMOD_BO_FLAG_CONTIG) {
++      assert(!(flags & PAN_KMOD_BO_FLAG_ALLOC_ON_FAULT));
++      panfrost_flags |= PANFROST_BO_CONTIG;
++   }
++
+    return panfrost_flags;
+ }
+ 
+@@ -614,6 +626,10 @@ panfrost_kmod_flush_bo_map_syncs(struct pan_kmod_dev *dev)
+ static void
+ panfrost_kmod_bo_make_evictable(struct pan_kmod_bo *bo)
+ {
++   /* Contiguous CMA scanout BOs are permanently pinned and reject DONTNEED. */
++   if (bo->flags & PAN_KMOD_BO_FLAG_CONTIG)
++      return;
++
+    struct drm_panfrost_madvise req = {
+       .handle = bo->handle,
+       .madv = PANFROST_MADV_DONTNEED,
+@@ -625,6 +641,9 @@ panfrost_kmod_bo_make_evictable(struct pan_kmod_bo *bo)
+ static bool
+ panfrost_kmod_bo_make_unevictable(struct pan_kmod_bo *bo)
+ {
++   if (bo->flags & PAN_KMOD_BO_FLAG_CONTIG)
++      return true;
++
+    struct drm_panfrost_madvise req = {
+       .handle = bo->handle,
+       .madv = PANFROST_MADV_WILLNEED,
+diff --git a/src/panfrost/vulkan/panvk_device.h b/src/panfrost/vulkan/panvk_device.h
+index 2ee2e8b..0deb94b 100644
+--- a/src/panfrost/vulkan/panvk_device.h
++++ b/src/panfrost/vulkan/panvk_device.h
+@@ -194,6 +194,11 @@ panvk_device_adjust_bo_flags(const struct panvk_device *device,
+          PAN_KMOD_BO_FLAG_GPU_UNCACHED))
+       bo_flags &= ~PAN_KMOD_BO_FLAG_GPU_UNCACHED;
+ 
++   if (!(device->kmod.dev->props.supported_bo_flags &
++         PAN_KMOD_BO_FLAG_CONTIG) ||
++       PANVK_DEBUG(NO_CONTIG))
++      bo_flags &= ~PAN_KMOD_BO_FLAG_CONTIG;
++
+    return bo_flags;
+ }
+ 
+diff --git a/src/panfrost/vulkan/panvk_device_memory.c b/src/panfrost/vulkan/panvk_device_memory.c
+index baf3db2..fc3e157 100644
+--- a/src/panfrost/vulkan/panvk_device_memory.c
++++ b/src/panfrost/vulkan/panvk_device_memory.c
+@@ -107,6 +107,14 @@ panvk_AllocateMemory(VkDevice _device,
+          goto err_destroy_mem;
+       }
+    } else {
++      const VkMemoryDedicatedAllocateInfo *dedicated_info =
++         vk_find_struct_const(pAllocateInfo->pNext,
++                              MEMORY_DEDICATED_ALLOCATE_INFO);
++
++      const struct wsi_memory_allocate_info *wsi_info =
++         vk_find_struct_const(pAllocateInfo->pNext,
++                              WSI_MEMORY_ALLOCATE_INFO_MESA);
++
+       uint32_t bo_flags = 0;
+ 
+       /* We don't do cached on exported buffers to keep the pre-WB_MMAP
+@@ -116,23 +124,34 @@ panvk_AllocateMemory(VkDevice _device,
+           (type->propertyFlags & VK_MEMORY_PROPERTY_HOST_CACHED_BIT))
+          bo_flags |= PAN_KMOD_BO_FLAG_WB_MMAP;
+ 
++      /* Request physically contiguous DMA/CMA backing for WSI and exported
++       * DMA-BUF image allocations so split-SoC display controllers without an
++       * IOMMU (e.g. meson-drm) can import them directly.
++       */
++      const bool is_dmabuf_export =
++         export_info &&
++         (export_info->handleTypes &
++          VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT);
++      if ((wsi_info || is_dmabuf_export) &&
++          (!dedicated_info || dedicated_info->buffer == VK_NULL_HANDLE))
++         bo_flags |= PAN_KMOD_BO_FLAG_CONTIG;
++
+       bo_flags = panvk_device_adjust_bo_flags(device, bo_flags);
+-      mem->bo = pan_kmod_bo_alloc(device->kmod.dev,
+-                                  can_be_exported ? NULL : device->kmod.vm,
++
++      struct pan_kmod_vm *exclusive_vm =
++         can_be_exported ? NULL : device->kmod.vm;
++      mem->bo = pan_kmod_bo_alloc(device->kmod.dev, exclusive_vm,
+                                   pAllocateInfo->allocationSize, bo_flags);
++      if (!mem->bo && (bo_flags & PAN_KMOD_BO_FLAG_CONTIG)) {
++         mem->bo = pan_kmod_bo_alloc(device->kmod.dev, exclusive_vm,
++                                     pAllocateInfo->allocationSize,
++                                     bo_flags & ~PAN_KMOD_BO_FLAG_CONTIG);
++      }
+       if (!mem->bo) {
+          result = panvk_error(device, VK_ERROR_OUT_OF_DEVICE_MEMORY);
+          goto err_destroy_mem;
+       }
+ 
+-      const VkMemoryDedicatedAllocateInfo *dedicated_info =
+-         vk_find_struct_const(pAllocateInfo->pNext,
+-                              MEMORY_DEDICATED_ALLOCATE_INFO);
+-
+-      const struct wsi_memory_allocate_info *wsi_info =
+-         vk_find_struct_const(pAllocateInfo->pNext,
+-                              WSI_MEMORY_ALLOCATE_INFO_MESA);
+-
+       if (dedicated_info && dedicated_info->image) {
+          VK_FROM_HANDLE(panvk_image, image, dedicated_info->image);
+          if (image->wsi_swapchain_image) {
+diff --git a/src/panfrost/vulkan/panvk_instance.c b/src/panfrost/vulkan/panvk_instance.c
+index b519885..3475a09 100644
+--- a/src/panfrost/vulkan/panvk_instance.c
++++ b/src/panfrost/vulkan/panvk_instance.c
+@@ -54,6 +54,7 @@ static const struct debug_control panvk_debug_options[] = {
+    {"no_extended_va_range", PANVK_DEBUG_NO_EXTENDED_VA_RANGE},
+    {"hsr_prepass", PANVK_DEBUG_HSR_PREPASS},
+    {"no_crc", PANVK_DEBUG_NO_CRC},
++   {"no_contig", PANVK_DEBUG_NO_CONTIG},
+    {NULL, 0},
+ };
+ 
+diff --git a/src/panfrost/vulkan/panvk_instance.h b/src/panfrost/vulkan/panvk_instance.h
+index 4b9a528..4611d78 100644
+--- a/src/panfrost/vulkan/panvk_instance.h
++++ b/src/panfrost/vulkan/panvk_instance.h
+@@ -35,6 +35,7 @@ enum panvk_debug_flags {
+    PANVK_DEBUG_NO_EXTENDED_VA_RANGE = 1 << 17,
+    PANVK_DEBUG_HSR_PREPASS = 1 << 18,
+    PANVK_DEBUG_NO_CRC = 1 << 19,
++   PANVK_DEBUG_NO_CONTIG = 1 << 20,
+ };
+ 
+ extern uint64_t panvk_debug;

@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Fri, 11 Dec 2026 22:51:50 -0500
+Subject: [PATCH 4/8] panfrost, panvk: fix AFBC modifier negotiation for WSI
+ scanout
+
+Ensure Vulkan WSI and DRM-format-modifier images negotiate hardware AFBC
+compression rather than silently falling back to linear on split-SoC
+display controllers (such as meson-drm OSD1):
+
+- Order 32x8|SPARSE|SPLIT|YTR ahead of 32x8|SPARSE|SPLIT in
+  PAN_SUPPORTED_MODIFIERS so YTR-capable formats (ABGR8888,
+  ABGR2101010/XBGR2101010) prefer YTR.
+- Mark VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT images with iusage.wsi so
+  Wayland compositor direct-scanout surfaces can select 32x8 AFBC
+  superblocks without demotion.
+- Defer DRM_FORMAT_MOD_LINEAR out of pass 0 (optimal_only) in
+  panvk_image_get_mod_from_list() when an explicit modifier list is
+  supplied, letting non-YTR AFBC (e.g. XRGB8888) win in pass 1 instead
+  of falling back to uncompressed LINEAR.
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ src/panfrost/lib/pan_format.h     | 4 ++--
+ src/panfrost/vulkan/panvk_image.c | 8 +++++++-
+ 2 files changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/src/panfrost/lib/pan_format.h b/src/panfrost/lib/pan_format.h
+index 362ad33..bc60127 100644
+--- a/src/panfrost/lib/pan_format.h
++++ b/src/panfrost/lib/pan_format.h
+@@ -27,11 +27,11 @@
+    static const uint64_t __name[] = {                                          \
+       DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_32x8 |                \
+                               AFBC_FORMAT_MOD_SPARSE),                         \
+-      DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_32x8 |                \
+-                              AFBC_FORMAT_MOD_SPARSE | AFBC_FORMAT_MOD_SPLIT), \
+       DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_32x8 |                \
+                               AFBC_FORMAT_MOD_SPARSE | AFBC_FORMAT_MOD_SPLIT | \
+                               AFBC_FORMAT_MOD_YTR),                            \
++      DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_32x8 |                \
++                              AFBC_FORMAT_MOD_SPARSE | AFBC_FORMAT_MOD_SPLIT), \
+                                                                                \
+       DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_16x16 |               \
+                               AFBC_FORMAT_MOD_TILED | AFBC_FORMAT_MOD_SC |     \
+diff --git a/src/panfrost/vulkan/panvk_image.c b/src/panfrost/vulkan/panvk_image.c
+index e1ae24c..3989198 100644
+--- a/src/panfrost/vulkan/panvk_image.c
++++ b/src/panfrost/vulkan/panvk_image.c
+@@ -75,7 +75,9 @@ get_iusage(struct panvk_image *image, const VkImageCreateInfo *create_info)
+    iusage.host_copy =
+       !!(image->vk.usage & VK_IMAGE_USAGE_2_HOST_TRANSFER_BIT_KHR);
+    iusage.legacy_scanout = wsi_info && wsi_info->scanout;
+-   iusage.wsi = wsi_info != NULL;
++   iusage.wsi =
++      wsi_info != NULL ||
++      create_info->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT;
+ 
+    return iusage;
+ }
+@@ -304,6 +306,10 @@ panvk_image_get_mod_from_list(struct panvk_image *image,
+ 
+    for (unsigned pass = 0; pass < 2; pass++) {
+       for (unsigned i = 0; i < ARRAY_SIZE(supported_mods); ++i) {
++         if (pass == 0 && mod_count > 0 &&
++             supported_mods[i] == DRM_FORMAT_MOD_LINEAR)
++            continue;
++
+          if (!panvk_image_can_use_mod(image, iusage, supported_mods[i],
+                                       pass == 0))
+             continue;

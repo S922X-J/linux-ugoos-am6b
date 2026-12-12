@@ -1,0 +1,8 @@
+0001-drm-uapi-panfrost_drm.h-sync-with-panfrost-1.7-UAPI.patch
+0002-panfrost-kmod-panvk-allocate-contiguous-scanout-BOs.patch
+0003-panvk-jm-wire-native-DRM-timeline-syncobjs-on-panfro.patch
+0004-panfrost-panvk-fix-AFBC-modifier-negotiation-for-WSI.patch
+0005-panvk-jm-wire-VK_KHR_global_priority-to-panfrost-1.5.patch
+0006-panvk-gate-calibrated_timestamps-and-EXT_present_tim.patch
+0007-panvk-jm-set-PANFROST_JD_REQ_CYCLE_COUNT-for-VK_KHR_.patch
+0008-panvk-enable-Bifrost-v7-without-PAN_I_WANT_A_BROKEN_.patch

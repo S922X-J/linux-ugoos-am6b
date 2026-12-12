@@ -36,7 +36,7 @@ new file mode 100644
 index 0000000..4705486
 --- /dev/null
 +++ b/.github/workflows/build-panvk-arm64.yml
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,203 @@
 +name: Build Mesa Panfrost + panvk Bifrost v7 (arm64)
 +
 +on:
@@ -100,7 +100,6 @@ index 0000000..4705486
 +            libelf-dev \
 +            libexpat1-dev \
 +            libllvmspirvlib-18-dev \
-+            libspirv-tools-dev \
 +            libvulkan-dev \
 +            libwayland-bin \
 +            libwayland-dev \

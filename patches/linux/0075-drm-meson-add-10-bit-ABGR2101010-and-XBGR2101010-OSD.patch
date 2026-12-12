@@ -1,0 +1,232 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Fri, 11 Dec 2026 22:21:17 -0500
+Subject: [PATCH] drm/meson: add 10-bit ABGR2101010 and XBGR2101010 OSD1 AFBC
+ support
+
+Amlogic G12A/G12B (including S922X-J) integrates an Arm Mali AFBC 1.2
+decoder whose format enum (MAFBC_FMT_RGBA1010102) and OSD1 Mali unpack
+mode (OSD_MALI_COLOR_MODE_RGBA1010102) are already defined in meson-drm,
+but the primary OSD1 plane only exposed 8-bit RGB formats.
+
+Wire up DRM_FORMAT_ABGR2101010 and DRM_FORMAT_XBGR2101010 on G12A/G12B
+primary OSD1 so panfrost/panvk can scan out 10-bit HDR UI and subtitle
+surfaces directly into the VPU/Core 2A pipeline:
+
+- Expose ABGR2101010 and XBGR2101010 on VPU_COMPATIBLE_G12A primary
+  planes (leaving GXBB/GXL/GXM format lists unchanged).
+- Reject DRM_FORMAT_MOD_LINEAR for ABGR2101010/XBGR2101010 in
+  meson_plane_format_mod_supported() and meson_plane_atomic_check():
+  G12A/G12B linear OSD1 MIF (OSD_MALI_SRC_EN=0) only implements up to
+  8-bpc block modes, so 10-bit RGB on OSD1 is hardware-supported
+  strictly through the Mali AFBC decoder path.
+- Map ABGR2101010 and XBGR2101010 in meson_g12a_afbcd_{pixel_fmt,bpp,
+  fmt_to_blk_mode}(), meson_g12a_afbcd_line_stride() (32 bpp),
+  meson_viu_g12a_enable_osd1_afbc() (OSD1_MALI_ORDER_ABGR so R/B are not
+  swapped), and OSD_REPLACE_EN alpha handling in
+  meson_plane_atomic_update().
+
+Verification:
+- Compile-checked for arm64 with W=1 against Linux v7.2.11 + patches
+  0001..0074 and verified with checkpatch.pl --strict.
+- Live 10-bit AFBC scanout on AM6B+ (S922X-J) silicon is pending
+  hardware validation.
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ drivers/gpu/drm/meson/meson_osd_afbcd.c |  8 +++
+ drivers/gpu/drm/meson/meson_plane.c     | 69 ++++++++++++++++++++-----
+ drivers/gpu/drm/meson/meson_viu.c       |  2 +
+ 3 files changed, 65 insertions(+), 14 deletions(-)
+
+diff --git a/drivers/gpu/drm/meson/meson_osd_afbcd.c b/drivers/gpu/drm/meson/meson_osd_afbcd.c
+index 0cdbe899402f..1be743e9efbc 100644
+--- a/drivers/gpu/drm/meson/meson_osd_afbcd.c
++++ b/drivers/gpu/drm/meson/meson_osd_afbcd.c
+@@ -215,6 +215,9 @@ static int meson_g12a_afbcd_pixel_fmt(u64 modifier, uint32_t format)
+ 	case DRM_FORMAT_XBGR8888:
+ 	case DRM_FORMAT_ABGR8888:
+ 		return MAFBC_FMT_RGBA8888;
++	case DRM_FORMAT_XBGR2101010:
++	case DRM_FORMAT_ABGR2101010:
++		return MAFBC_FMT_RGBA1010102;
+ 	case DRM_FORMAT_RGB888:
+ 		/* YTR is forbidden for non XBGR formats */
+ 		if (modifier & AFBC_FORMAT_MOD_YTR)
+@@ -239,6 +242,8 @@ static int meson_g12a_afbcd_bpp(uint32_t format)
+ 	case DRM_FORMAT_ARGB8888:
+ 	case DRM_FORMAT_XBGR8888:
+ 	case DRM_FORMAT_ABGR8888:
++	case DRM_FORMAT_XBGR2101010:
++	case DRM_FORMAT_ABGR2101010:
+ 		return 32;
+ 	case DRM_FORMAT_RGB888:
+ 		return 24;
+@@ -259,6 +264,9 @@ static int meson_g12a_afbcd_fmt_to_blk_mode(u64 modifier, uint32_t format)
+ 	case DRM_FORMAT_XBGR8888:
+ 	case DRM_FORMAT_ABGR8888:
+ 		return OSD_MALI_COLOR_MODE_RGBA8888;
++	case DRM_FORMAT_XBGR2101010:
++	case DRM_FORMAT_ABGR2101010:
++		return OSD_MALI_COLOR_MODE_RGBA1010102;
+ 	case DRM_FORMAT_RGB888:
+ 		return OSD_MALI_COLOR_MODE_RGB888;
+ 	case DRM_FORMAT_RGB565:
+diff --git a/drivers/gpu/drm/meson/meson_plane.c b/drivers/gpu/drm/meson/meson_plane.c
+index 2d88fe87a11a..af1acdf3fa4e 100644
+--- a/drivers/gpu/drm/meson/meson_plane.c
++++ b/drivers/gpu/drm/meson/meson_plane.c
+@@ -72,6 +72,12 @@ struct meson_plane {
+ 
+ #define FRAC_16_16(mult, div)    (((mult) << 16) / (div))
+ 
++#define MESON_MOD_AFBC_VALID_BITS (AFBC_FORMAT_MOD_BLOCK_SIZE_16x16 |	\
++				   AFBC_FORMAT_MOD_BLOCK_SIZE_32x8 |	\
++				   AFBC_FORMAT_MOD_YTR |		\
++				   AFBC_FORMAT_MOD_SPARSE |		\
++				   AFBC_FORMAT_MOD_SPLIT)
++
+ static int meson_plane_atomic_check(struct drm_plane *plane,
+ 				    struct drm_atomic_commit *state)
+ {
+@@ -82,6 +88,21 @@ static int meson_plane_atomic_check(struct drm_plane *plane,
+ 	if (!new_plane_state->crtc)
+ 		return 0;
+ 
++	/*
++	 * G12A/G12B linear OSD1 MIF has no 10-bit RGB unpack mode; 10-bit
++	 * ABGR2101010/XBGR2101010 is only supported through the Mali AFBC
++	 * decoder path.
++	 */
++	if (new_plane_state->fb) {
++		u32 format = new_plane_state->fb->format->format;
++		u64 modifier = new_plane_state->fb->modifier;
++
++		if ((format == DRM_FORMAT_ABGR2101010 ||
++		     format == DRM_FORMAT_XBGR2101010) &&
++		    !plane->funcs->format_mod_supported(plane, format, modifier))
++			return -EINVAL;
++	}
++
+ 	crtc_state = drm_atomic_get_crtc_state(state,
+ 					       new_plane_state->crtc);
+ 	if (IS_ERR(crtc_state))
+@@ -99,12 +120,6 @@ static int meson_plane_atomic_check(struct drm_plane *plane,
+ 						   false, true);
+ }
+ 
+-#define MESON_MOD_AFBC_VALID_BITS (AFBC_FORMAT_MOD_BLOCK_SIZE_16x16 |	\
+-				   AFBC_FORMAT_MOD_BLOCK_SIZE_32x8 |	\
+-				   AFBC_FORMAT_MOD_YTR |		\
+-				   AFBC_FORMAT_MOD_SPARSE |		\
+-				   AFBC_FORMAT_MOD_SPLIT)
+-
+ /* Takes a fixed 16.16 number and converts it to integer. */
+ static inline int64_t fixed16_to_int(int64_t value)
+ {
+@@ -124,6 +139,8 @@ static u32 meson_g12a_afbcd_line_stride(struct meson_drm *priv)
+ 	case DRM_FORMAT_ARGB8888:
+ 	case DRM_FORMAT_XBGR8888:
+ 	case DRM_FORMAT_ABGR8888:
++	case DRM_FORMAT_XBGR2101010:
++	case DRM_FORMAT_ABGR2101010:
+ 		line_stride = ((priv->viu.osd1_width << 5) + 127) >> 7;
+ 		break;
+ 	}
+@@ -236,12 +253,14 @@ static void meson_plane_atomic_update(struct drm_plane *plane,
+ 	switch (fb->format->format) {
+ 	case DRM_FORMAT_XRGB8888:
+ 	case DRM_FORMAT_XBGR8888:
+-		/* For XRGB, replace the pixel's alpha by 0xFF */
++	case DRM_FORMAT_XBGR2101010:
++		/* For XRGB/XBGR, replace the pixel's alpha by 0xFF */
+ 		priv->viu.osd1_ctrl_stat2 |= OSD_REPLACE_EN;
+ 		break;
+ 	case DRM_FORMAT_ARGB8888:
+ 	case DRM_FORMAT_ABGR8888:
+-		/* For ARGB, use the pixel's alpha */
++	case DRM_FORMAT_ABGR2101010:
++		/* For ARGB/ABGR, use the pixel's alpha */
+ 		priv->viu.osd1_ctrl_stat2 &= ~OSD_REPLACE_EN;
+ 		break;
+ 	}
+@@ -436,8 +455,15 @@ static bool meson_plane_format_mod_supported(struct drm_plane *plane,
+ 	if (modifier == DRM_FORMAT_MOD_INVALID)
+ 		return false;
+ 
+-	if (modifier == DRM_FORMAT_MOD_LINEAR)
+-		return true;
++	if (modifier == DRM_FORMAT_MOD_LINEAR) {
++		switch (format) {
++		case DRM_FORMAT_ABGR2101010:
++		case DRM_FORMAT_XBGR2101010:
++			return false;
++		default:
++			return true;
++		}
++	}
+ 
+ 	if (!meson_vpu_is_compatible(priv, VPU_COMPATIBLE_GXM) &&
+ 	    !meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A))
+@@ -481,6 +507,17 @@ static const uint32_t supported_drm_formats[] = {
+ 	DRM_FORMAT_RGB565,
+ };
+ 
++static const u32 supported_drm_formats_g12a[] = {
++	DRM_FORMAT_ARGB8888,
++	DRM_FORMAT_ABGR8888,
++	DRM_FORMAT_XRGB8888,
++	DRM_FORMAT_XBGR8888,
++	DRM_FORMAT_ABGR2101010,
++	DRM_FORMAT_XBGR2101010,
++	DRM_FORMAT_RGB888,
++	DRM_FORMAT_RGB565,
++};
++
+ static const uint64_t format_modifiers_afbc_gxm[] = {
+ 	DRM_FORMAT_MOD_ARM_AFBC(AFBC_FORMAT_MOD_BLOCK_SIZE_16x16 |
+ 				AFBC_FORMAT_MOD_SPARSE |
+@@ -534,6 +571,8 @@ int meson_plane_create(struct meson_drm *priv)
+ {
+ 	struct meson_plane *meson_plane;
+ 	struct drm_plane *plane;
++	const u32 *formats = supported_drm_formats;
++	unsigned int num_formats = ARRAY_SIZE(supported_drm_formats);
+ 	const uint64_t *format_modifiers = format_modifiers_default;
+ 	int ret;
+ 
+@@ -545,15 +584,17 @@ int meson_plane_create(struct meson_drm *priv)
+ 	meson_plane->priv = priv;
+ 	plane = &meson_plane->base;
+ 
+-	if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_GXM))
++	if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_GXM)) {
+ 		format_modifiers = format_modifiers_afbc_gxm;
+-	else if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A))
++	} else if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A)) {
++		formats = supported_drm_formats_g12a;
++		num_formats = ARRAY_SIZE(supported_drm_formats_g12a);
+ 		format_modifiers = format_modifiers_afbc_g12a;
++	}
+ 
+ 	ret = drm_universal_plane_init(priv->drm, plane, 0xFF,
+ 					&meson_plane_funcs,
+-					supported_drm_formats,
+-					ARRAY_SIZE(supported_drm_formats),
++					formats, num_formats,
+ 					format_modifiers,
+ 					DRM_PLANE_TYPE_PRIMARY, "meson_primary_plane");
+ 	if (ret) {
+diff --git a/drivers/gpu/drm/meson/meson_viu.c b/drivers/gpu/drm/meson/meson_viu.c
+index 932ec0af114e..aa6a818d017c 100644
+--- a/drivers/gpu/drm/meson/meson_viu.c
++++ b/drivers/gpu/drm/meson/meson_viu.c
+@@ -370,6 +370,8 @@ void meson_viu_g12a_enable_osd1_afbc(struct meson_drm *priv)
+ 	switch (priv->afbcd.format) {
+ 	case DRM_FORMAT_XBGR8888:
+ 	case DRM_FORMAT_ABGR8888:
++	case DRM_FORMAT_XBGR2101010:
++	case DRM_FORMAT_ABGR2101010:
+ 		afbc_order = OSD1_MALI_ORDER_ABGR;
+ 		break;
+ 	}

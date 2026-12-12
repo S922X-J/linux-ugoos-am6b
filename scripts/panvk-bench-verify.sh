@@ -170,11 +170,11 @@ curl -fsSL "$SHA_URL" -o "$TMPD/SHA256SUMS"
 (cd "$TMPD" && sha256sum -c SHA256SUMS)
 tar -C / -xJf "$TMPD/mesa-panvk-bifrost-v7-arm64.tar.xz"
 ldconfig
-# Ensure zero-env-var Vulkan ICD discovery on Debian/Ubuntu loaders that only scan /usr/share/vulkan/icd.d
-if [ -f /usr/local/share/vulkan/icd.d/panfrost_icd.aarch64.json ]; then
-    mkdir -p /usr/share/vulkan/icd.d
-    ln -sfn /usr/local/share/vulkan/icd.d/panfrost_icd.aarch64.json /usr/share/vulkan/icd.d/panfrost_icd.aarch64.json
-fi
+# Remove any stale /usr/share/vulkan/icd.d symlink: Debian/Ubuntu Vulkan loaders
+# already scan /usr/local/share/vulkan/icd.d, so a duplicate symlink enumerates
+# GPU0 + GPU1 twice.
+rm -f /usr/share/vulkan/icd.d/panfrost_icd.aarch64.json \
+      /usr/share/vulkan/icd.d/00-s922x-j-panfrost_icd.aarch64.json
 echo "Installed Mesa panvk nightly successfully."
 EOF
     else
@@ -183,10 +183,8 @@ set -euo pipefail
 TARBALL="$1"
 tar -C / -xJf "$TARBALL"
 ldconfig
-if [ -f /usr/local/share/vulkan/icd.d/panfrost_icd.aarch64.json ]; then
-    mkdir -p /usr/share/vulkan/icd.d
-    ln -sfn /usr/local/share/vulkan/icd.d/panfrost_icd.aarch64.json /usr/share/vulkan/icd.d/panfrost_icd.aarch64.json
-fi
+rm -f /usr/share/vulkan/icd.d/panfrost_icd.aarch64.json \
+      /usr/share/vulkan/icd.d/00-s922x-j-panfrost_icd.aarch64.json
 echo "Installed Mesa panvk tarball from $TARBALL."
 EOF
     fi

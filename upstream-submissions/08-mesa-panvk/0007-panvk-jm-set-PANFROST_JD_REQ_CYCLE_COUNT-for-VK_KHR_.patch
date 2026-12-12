@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Steve Hay <github@stevenhay.com>
 Date: Fri, 11 Dec 2026 22:51:53 -0500
-Subject: [PATCH 7/8] panvk/jm: set PANFROST_JD_REQ_CYCLE_COUNT for
+Subject: [PATCH] panvk/jm: set PANFROST_JD_REQ_CYCLE_COUNT for
  VK_KHR_shader_clock
 
 Track batch->needs_cycle_count from shader info->has_shader_clk_instr
@@ -58,10 +58,10 @@ index 0d2dcc9..ec19713 100644
        result = panvk_cmd_prepare_draw_link_shaders(cmdbuf);
        if (result != VK_SUCCESS)
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
-index b1209de..4f7fb6b 100644
+index f42b18c..cf90510 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
-@@ -153,11 +153,15 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -167,11 +167,15 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
                           unsigned nr_in_fences)
  {
     struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
@@ -78,7 +78,7 @@ index b1209de..4f7fb6b 100644
                              bos, nr_bos, in_fences, nr_in_fences, NULL, 0);
     }
  
-@@ -167,8 +171,8 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -181,8 +185,8 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
        unsigned nr_frag_in = batch->vtc_jc.first_job ? 1 : nr_in_fences;
  
        panvk_queue_submit_jc(queue, cmdbuf, batch->frag_jc.first_job,
@@ -89,7 +89,7 @@ index b1209de..4f7fb6b 100644
     }
  
     if (PANVK_DEBUG(TRACE))
-@@ -193,13 +197,17 @@ panvk_queue_submit_batch_sync_ops(struct panvk_gpu_queue *queue,
+@@ -207,13 +211,17 @@ panvk_queue_submit_batch_sync_ops(struct panvk_gpu_queue *queue,
  
     panvk_queue_prepare_batch(queue, cmdbuf, batch);
  

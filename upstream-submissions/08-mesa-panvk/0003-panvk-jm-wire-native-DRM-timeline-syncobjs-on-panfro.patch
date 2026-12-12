@@ -20,18 +20,24 @@ back to Mesa's emulated vk_sync_timeline wait threads:
   post-loop SYNC_FILE panvk_queue_transfer_sync() syscalls), handle
   0-JC wait/signal-only submits via vk_drm_syncobj_copy_payloads(), and
   wait on &queue->sync for PANVK_DEBUG=trace|sync.
+- In panvk_queue_prepare_batch(), wait on queue->sync before resetting
+  job headers and tiler descriptors when batch->issued is true so
+  pipelined SIMULTANEOUS_USE_BIT / timeline command-buffer reuse cannot
+  race with in-flight GPU completion writes (exception_status) and
+  trigger DATA_INVALID_FAULT (normal distinct-CB frames have
+  batch->issued == false and incur zero wait).
 
 Assisted-by: Antigravity:gemini-4-neon-high
 ---
- src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c | 537 ++++++++++++++++----
+ src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c | 551 ++++++++++++++++----
  src/panfrost/vulkan/panvk_physical_device.c |   4 +-
- 2 files changed, 433 insertions(+), 108 deletions(-)
+ 2 files changed, 447 insertions(+), 108 deletions(-)
 
 diff --git a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
-index cd203fa..006264b 100644
+index cd203fa..e6a0d3c 100644
 --- a/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
 +++ b/src/panfrost/vulkan/jm/panvk_vX_gpu_queue.c
-@@ -27,22 +27,95 @@
+@@ -27,22 +27,109 @@
  #include "vk_drm_syncobj.h"
  #include "vk_framebuffer.h"
  
@@ -131,8 +137,22 @@ index cd203fa..006264b 100644
 +
     /* Reset the batch if it's already been issued */
     if (batch->issued) {
++      /* Mali JM hardware mutates job descriptor headers (exception_status)
++       * and tiler descriptors in-place during execution. Wait for prior work
++       * on this queue (JM exposes a single GPU queue per device) to complete
++       * before resetting descriptors on the CPU; otherwise pipelined reuse
++       * (e.g. SIMULTANEOUS_USE_BIT or back-to-back submits without a host
++       * vkQueueWaitIdle) races with the in-flight job and triggers
++       * DATA_INVALID_FAULT.
++       */
++      ASSERTED int ret = pan_kmod_sync_wait(dev->kmod.dev, &queue->sync, 1,
++                                            INT64_MAX,
++                                            DRM_SYNCOBJ_WAIT_FLAGS_WAIT_ALL,
++                                            NULL);
++      assert(!ret);
++
        util_dynarray_foreach(&batch->jobs, void *, job)
-@@ -67,84 +140,128 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -67,84 +154,128 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
     /* Flush pending synchronization requests before submitting the job, to
      * make sure things are GPU-visible. */
     pan_kmod_flush_bo_map_syncs(dev->kmod.dev);
@@ -322,7 +342,7 @@ index cd203fa..006264b 100644
     }
  
     if (PANVK_DEBUG(TRACE))
-@@ -153,6 +270,58 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
+@@ -153,6 +284,58 @@ panvk_queue_submit_batch(struct panvk_gpu_queue *queue,
     batch->issued = true;
  }
  
@@ -381,7 +401,7 @@ index cd203fa..006264b 100644
  static void
  panvk_queue_transfer_sync(struct panvk_gpu_queue *queue, uint32_t syncobj)
  {
-@@ -235,17 +404,144 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+@@ -235,17 +418,144 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
  {
     struct panvk_gpu_queue *queue = container_of(vk_queue, struct panvk_gpu_queue, vk);
     struct panvk_device *dev = to_panvk_device(queue->vk.base.device);
@@ -534,7 +554,7 @@ index cd203fa..006264b 100644
     }
  
     for (uint32_t j = 0; j < submit->command_buffer_count; ++j) {
-@@ -253,6 +549,36 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+@@ -253,6 +563,36 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
           container_of(submit->command_buffers[j], struct panvk_cmd_buffer, vk);
  
        list_for_each_entry(struct panvk_batch, batch, &cmdbuf->batches, node) {
@@ -571,7 +591,7 @@ index cd203fa..006264b 100644
           /* FIXME: should be done at the batch level */
           unsigned nr_bos = panvk_pool_num_bos(&cmdbuf->desc_pool) +
                             panvk_pool_num_bos(&cmdbuf->varying_pool) +
-@@ -297,20 +623,40 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
+@@ -297,20 +637,40 @@ panvk_per_arch(gpu_queue_submit)(struct vk_queue *vk_queue, struct vk_queue_subm
              }
           }
  
@@ -622,7 +642,7 @@ index cd203fa..006264b 100644
     }
  
     /* Transfer the out fence to signal semaphores */
-@@ -385,26 +731,3 @@ panvk_per_arch(gpu_queue_check_status)(struct vk_queue *vk_queue)
+@@ -385,26 +745,3 @@ panvk_per_arch(gpu_queue_check_status)(struct vk_queue *vk_queue)
  {
     return VK_SUCCESS;
  }

@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Sat, 12 Dec 2026 13:36:20 -0500
+Subject: [PATCH 77/77] arm64: dts: amlogic: ugoos-am6b-plus: add opt-in 846
+ MHz GPU turbo OPP
+
+On Amlogic G12B (S922X-J), the Mali-G52 MP6 clock mux (g12a_mali_0/1_sel)
+includes CLKID_GP0_PLL alongside the fixed fclk_div* parents (whose
+highest standard OPP is fclk_div2p5 = 800 MHz). On the Ugoos AM6B+,
+MIPI DSI is disabled and audio clocks run off HIFI_PLL / MPLL0..2,
+leaving GP0_PLL free for an exact integer 846 MHz setting
+(24 MHz xtal * M=141 / OD=4 = 846,000,000 Hz, +5.75% over 800 MHz).
+
+Configure CLKID_GP0_PLL to 846 MHz on &mali and add opp-846000000 at
+800 mV (matching fixed vdd_ee) marked turbo-mode in &gpu_opp_table so
+panfrost keeps the stock 800 MHz cap by default and only enables
+846 MHz when explicitly opted in via panfrost.devfreq_turbo=1 for A/B
+benchmarking and 1-hour thermal/stability soak testing.
+
+Verification:
+- Verified DTB build (DTC W=1, 0 new warnings), make CHECK_DTBS=y
+  amlogic/meson-g12b-ugoos-am6b-plus.dtb (0 new warnings),
+  checkpatch.pl --strict, test-patch-series.py, and test-am6b-dts.py.
+- Live AM6B+ 846 MHz GP0_PLL clock lock + 1-hour soak on vdd_ee=800 mV
+  are pending hardware run.
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ .../boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts    | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts b/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
+index ffc4a9c52423..c2f92a7a8f29 100644
+--- a/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
++++ b/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
+@@ -521,8 +521,18 @@ &ir {
+ 	linux,rc-map-name = "rc-khadas";
+ };
+ 
++&gpu_opp_table {
++	opp-846000000 {
++		opp-hz = /bits/ 64 <846000000>;
++		opp-microvolt = <800000>;
++		turbo-mode;
++	};
++};
++
+ &mali {
+ 	mali-supply = <&vdd_ee>;
++	assigned-clocks = <&clkc CLKID_GP0_PLL>;
++	assigned-clock-rates = <846000000>;
+ };
+ 
+ &pwm_ab {

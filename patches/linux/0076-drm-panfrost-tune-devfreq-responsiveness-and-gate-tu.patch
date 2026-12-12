@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Sat, 12 Dec 2026 13:36:20 -0500
+Subject: [PATCH 76/77] drm/panfrost: tune devfreq responsiveness and gate
+ turbo-mode OPPs
+
+Panfrost's default simple_ondemand devfreq settings poll every 50 ms
+(~3 frames at 60 Hz) with upthreshold=45 and downdifferential=5, paired
+with a 50 ms runtime PM autosuspend delay. Under interactive UI,
+emulator, and 24/30/60 Hz bursty GPU workloads this leaves the GPU at
+low OPPs for multiple frames and triggers mid-stream runtime-PM
+suspend/resume hiccups.
+
+Improve responsiveness and make every tuning parameter cleanly
+A/B-testable via read-only module parameters:
+- Lower default polling_ms from 50 ms to 16 ms (~1 frame at 60 Hz),
+  upthreshold from 45% to 30%, and raise downdifferential from 5% to
+  10% (devfreq_polling_ms, devfreq_upthreshold,
+  devfreq_downdifferential).
+- Raise default runtime PM autosuspend delay from 50 ms to 250 ms
+  (autosuspend_delay_ms).
+- Add opt-in devfreq_turbo module parameter (default false): disable
+  any DT turbo-mode OPPs during panfrost_devfreq_init() unless
+  panfrost.devfreq_turbo=1 is passed, so optional overdrive OPPs (such
+  as G12B GP0_PLL 846 MHz) can be A/B benchmarked and soak-tested
+  before enabling by default.
+
+Verification:
+- Verified with aarch64 GCC 16.2 W=1 build (0 errors, 0 warnings),
+  checkpatch.pl --strict, and test-patch-series.py.
+- Live AM6B+ A/B 1% low / avg FPS benchmark plus 846 MHz 1-hour soak
+  are pending hardware run.
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ drivers/gpu/drm/panfrost/panfrost_devfreq.c | 57 +++++++++++++++++++--
+ drivers/gpu/drm/panfrost/panfrost_drv.c     | 11 +++-
+ 2 files changed, 62 insertions(+), 6 deletions(-)
+
+diff --git a/drivers/gpu/drm/panfrost/panfrost_devfreq.c b/drivers/gpu/drm/panfrost/panfrost_devfreq.c
+index b51c30778811..8a23ee346611 100644
+--- a/drivers/gpu/drm/panfrost/panfrost_devfreq.c
++++ b/drivers/gpu/drm/panfrost/panfrost_devfreq.c
+@@ -4,6 +4,8 @@
+ #include <linux/clk.h>
+ #include <linux/devfreq.h>
+ #include <linux/devfreq_cooling.h>
++#include <linux/minmax.h>
++#include <linux/moduleparam.h>
+ #include <linux/nvmem-consumer.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_opp.h>
+@@ -84,9 +86,29 @@ static int panfrost_devfreq_get_dev_status(struct device *dev,
+ 	return 0;
+ }
+ 
++static unsigned int devfreq_polling_ms = 16;
++module_param(devfreq_polling_ms, uint, 0444);
++MODULE_PARM_DESC(devfreq_polling_ms,
++		 "GPU devfreq polling interval in milliseconds (default: 16)");
++
++static unsigned int devfreq_upthreshold = 30;
++module_param(devfreq_upthreshold, uint, 0444);
++MODULE_PARM_DESC(devfreq_upthreshold,
++		 "GPU simple_ondemand upthreshold percent (default: 30)");
++
++static unsigned int devfreq_downdifferential = 10;
++module_param(devfreq_downdifferential, uint, 0444);
++MODULE_PARM_DESC(devfreq_downdifferential,
++		 "GPU simple_ondemand downdifferential percent (default: 10)");
++
++static bool devfreq_turbo;
++module_param(devfreq_turbo, bool, 0444);
++MODULE_PARM_DESC(devfreq_turbo,
++		 "Enable turbo-mode GPU OPPs (e.g. GP0_PLL overdrive) (default: N)");
++
+ static struct devfreq_dev_profile panfrost_devfreq_profile = {
+ 	.timer = DEVFREQ_TIMER_DELAYED,
+-	.polling_ms = 50, /* ~3 frames */
++	.polling_ms = 16, /* ~1 frame at 60 Hz */
+ 	.target = panfrost_devfreq_target,
+ 	.get_dev_status = panfrost_devfreq_get_dev_status,
+ };
+@@ -159,6 +181,25 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
+ 	}
+ 	pfdevfreq->opp_of_table_added = true;
+ 
++	if (!devfreq_turbo) {
++		unsigned long opp_freq = 0;
++
++		while (true) {
++			opp = dev_pm_opp_find_freq_ceil(dev, &opp_freq);
++			if (IS_ERR(opp))
++				break;
++			if (dev_pm_opp_is_turbo(opp)) {
++				dev_pm_opp_put(opp);
++				dev_pm_opp_disable(dev, opp_freq);
++			} else {
++				dev_pm_opp_put(opp);
++			}
++			if (opp_freq == ULONG_MAX)
++				break;
++			opp_freq++;
++		}
++	}
++
+ 	spin_lock_init(&pfdevfreq->lock);
+ 
+ 	panfrost_devfreq_reset(pfdevfreq);
+@@ -199,11 +240,17 @@ int panfrost_devfreq_init(struct panfrost_device *pfdev)
+ 	dev_pm_opp_put(opp);
+ 
+ 	/*
+-	 * Setup default thresholds for the simple_ondemand governor.
+-	 * The values are chosen based on experiments.
++	 * Setup default thresholds for the simple_ondemand governor with
++	 * single-frame polling responsiveness and hysteresis to avoid
++	 * frame-time spikes on interactive/gaming workloads.
+ 	 */
+-	pfdevfreq->gov_data.upthreshold = 45;
+-	pfdevfreq->gov_data.downdifferential = 5;
++	panfrost_devfreq_profile.polling_ms =
++		clamp_t(unsigned int, devfreq_polling_ms, 1U, 1000U);
++	pfdevfreq->gov_data.upthreshold =
++		clamp_t(unsigned int, devfreq_upthreshold, 1U, 100U);
++	pfdevfreq->gov_data.downdifferential =
++		clamp_t(unsigned int, devfreq_downdifferential, 0U,
++			pfdevfreq->gov_data.upthreshold - 1U);
+ 
+ 	devfreq = devm_devfreq_add_device(dev, &panfrost_devfreq_profile,
+ 					  DEVFREQ_GOV_SIMPLE_ONDEMAND,
+diff --git a/drivers/gpu/drm/panfrost/panfrost_drv.c b/drivers/gpu/drm/panfrost/panfrost_drv.c
+index b05908ae72af..7afc7585d8fd 100644
+--- a/drivers/gpu/drm/panfrost/panfrost_drv.c
++++ b/drivers/gpu/drm/panfrost/panfrost_drv.c
+@@ -8,6 +8,7 @@
+ #endif
+ 
+ #include <linux/dma-fence-chain.h>
++#include <linux/minmax.h>
+ #include <linux/module.h>
+ #include <linux/of.h>
+ #include <linux/pagemap.h>
+@@ -34,6 +35,11 @@
+ static bool unstable_ioctls;
+ module_param_unsafe(unstable_ioctls, bool, 0600);
+ 
++static unsigned int autosuspend_delay_ms = 250;
++module_param(autosuspend_delay_ms, uint, 0444);
++MODULE_PARM_DESC(autosuspend_delay_ms,
++		 "GPU runtime PM autosuspend delay in milliseconds (default: 250)");
++
+ static int panfrost_ioctl_query_timestamp(struct panfrost_device *pfdev,
+ 					  u64 *arg)
+ {
+@@ -1238,7 +1244,10 @@ static int panfrost_probe(struct platform_device *pdev)
+ 	pm_runtime_set_active(pfdev->base.dev);
+ 	pm_runtime_mark_last_busy(pfdev->base.dev);
+ 	pm_runtime_enable(pfdev->base.dev);
+-	pm_runtime_set_autosuspend_delay(pfdev->base.dev, 50); /* ~3 frames */
++	pm_runtime_set_autosuspend_delay(pfdev->base.dev,
++					 clamp_t(unsigned int,
++						 autosuspend_delay_ms,
++						 0U, 10000U));
+ 	pm_runtime_use_autosuspend(pfdev->base.dev);
+ 
+ 	/*

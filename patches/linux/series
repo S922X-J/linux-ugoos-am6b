@@ -73,3 +73,5 @@
 0073-media-meson-vdec-add-MPEG-4-Part-2-decoder.patch
 0074-drm-meson-add-10-bit-ABGR2101010-and-XBGR2101010-OSD.patch
 0075-drm-panfrost-add-contiguous-scanout-BO-flag-and-time.patch
+0076-drm-panfrost-tune-devfreq-responsiveness-and-gate-tu.patch
+0077-arm64-dts-amlogic-ugoos-am6b-plus-add-opt-in-846-MHz.patch

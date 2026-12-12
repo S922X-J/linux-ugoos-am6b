@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Steve Hay <github@stevenhay.com>
 Date: Fri, 11 Dec 2026 21:35:58 -0500
-Subject: [PATCH] media: meson: vdec: add MPEG-4 Part 2 decoder
+Subject: [PATCH 73/77] media: meson: vdec: add MPEG-4 Part 2 decoder
 
 Add clean-room MPEG-4 Part 2 (V4L2_PIX_FMT_MPEG4, gxl_mpeg4_5.bin)
 hardware decode support on VDEC_1 for GXL, GXLX, GXM, G12A/G12B, and
@@ -16,32 +16,43 @@ init protocol is reverse-engineered):
   allocate all 8 x 3 = 24 canvas IDs once in codec_mpeg4_start(),
   program AV_SCRATCH_0..3 and AV_SCRATCH_G..J before MPSR = 1, bind
   pre-CAPTURE sessions safely to the 64 KiB workspace scratch tail so
-  Frame 0 never aliases Canvas 0 (OSD1), drop discarded dummy-probe
-  timestamps cleanly from sess->timestamps / esparser_queued_bufs, and
-  reprogram the same 24 canvas IDs in-place in DMC_CAV_LUT on resume()
-  without overwriting AV_SCRATCH_3 (MP4_RATE).
+  Frame 0 never aliases Canvas 0 (OSD1), initialize all MPEG-4 VDEC_1
+  scratch/control registers cleanly, and add an optional
+  codec_ops->start_capture() hook invoked when CAPTURE starts streaming
+  during STATUS_INIT so real CAPTURE canvases are programmed in-place
+  in DMC_CAV_LUT before Frame 0 decodes (preventing Frame-0 I-frame
+  drops and dummy-canvas reference corruption). Also resume paused
+  single-instance STATUS_NEEDS_RESUME sessions on V4L2_DEC_CMD_START
+  when CAPTURE buffers already satisfy the detected format.
 - Support both V4L2_PIX_FMT_NV12M and V4L2_PIX_FMT_YUV420M capture
   formats, inverted-bitmask MREG_BUFFERIN recycle (~(1U << buf_idx)),
   MREG_FATAL_ERROR abort handling, standard and extended PAR decoding,
-  interlaced field reporting, B-frame duplicate-offset FIFO fallback,
-  and dynamic resolution changes via amvdec_src_change().
+  interlaced field reporting, monotonic-offset / FIFO timestamp
+  fallback, dynamic resolution changes via amvdec_src_change(), bounded
+  OUTPUT/ESPARSER pacing (<= 2 OUTPUT + <= 3 VIFIFO packets in flight)
+  so single-threaded drain loops never exhaust the fixed 8-canvas pool,
+  and a non-blocking codec_mpeg4_drain() EOS path emitting
+  V4L2_BUF_FLAG_LAST and V4L2_EVENT_EOS reliably on V4L2_DEC_CMD_STOP.
 
 Verification:
-- Verified aarch64 GCC 16.2 W=1 build (0 errors, 0 warnings) and live
-  AM6B+ VIDIOC_ENUM_FMT advertisement (MPG4 with dyn-resolution; H263
-  absent) plus gxl_mpeg4_5.bin register handshake (inverted MREG_BUFFERIN
-  recycle accepted with 0 fatal errors).
-- WIP / known issue: end-to-end ffmpeg -c:v mpeg4_v4l2m2m CAPTURE
-  dequeue/EOS drain still stalls at 0 delivered frames and requires a
-  dedicated follow-up fix.
+- Phase 2 verified VIDIOC_ENUM_FMT advertisement and gxl_mpeg4_5.bin
+  inverted MREG_BUFFERIN register handshake on live AM6B+.
+- Phase 3B paced ffmpeg -re -c:v mpeg4_v4l2m2m live-verified 200/200
+  frames with 0 dmesg errors on AM6B+; unpaced bounded-in-flight pacing
+  and non-blocking drain verified with aarch64 GCC 16.2 W=1 build,
+  checkpatch.pl --strict, and test-patch-series.py, pending live AM6B+
+  unpaced re-verification.
 
 Assisted-by: Antigravity:gemini-4-neon-high
 ---
  drivers/staging/media/meson/vdec/Makefile     |   2 +-
- .../staging/media/meson/vdec/codec_mpeg4.c    | 559 ++++++++++++++++++
+ .../staging/media/meson/vdec/codec_mpeg4.c    | 821 ++++++++++++++++++
  .../staging/media/meson/vdec/codec_mpeg4.h    |  13 +
- .../staging/media/meson/vdec/vdec_platform.c  |  62 ++
- 4 files changed, 635 insertions(+), 1 deletion(-)
+ drivers/staging/media/meson/vdec/esparser.c   |  25 +
+ drivers/staging/media/meson/vdec/vdec.c       |  60 +-
+ drivers/staging/media/meson/vdec/vdec.h       |  13 +
+ .../staging/media/meson/vdec/vdec_platform.c  |  77 ++
+ 7 files changed, 1008 insertions(+), 3 deletions(-)
  create mode 100644 drivers/staging/media/meson/vdec/codec_mpeg4.c
  create mode 100644 drivers/staging/media/meson/vdec/codec_mpeg4.h
 
@@ -59,22 +70,26 @@ index 16f848e456b9..c7573ca2a0a4 100644
  obj-$(CONFIG_VIDEO_MESON_VDEC) += meson-vdec.o
 diff --git a/drivers/staging/media/meson/vdec/codec_mpeg4.c b/drivers/staging/media/meson/vdec/codec_mpeg4.c
 new file mode 100644
-index 000000000000..b9a52c14e60d
+index 000000000000..dcd068131834
 --- /dev/null
 +++ b/drivers/staging/media/meson/vdec/codec_mpeg4.c
-@@ -0,0 +1,559 @@
+@@ -0,0 +1,821 @@
 +// SPDX-License-Identifier: GPL-2.0+
 +/*
 + * Clean-room MPEG-4 Part 2 and H.263 decoder for Amlogic Meson VDEC_1.
 + */
 +
 +#include <linux/delay.h>
++#include <linux/interrupt.h>
++#include <linux/jiffies.h>
 +#include <linux/sizes.h>
++#include <linux/workqueue.h>
 +#include <media/v4l2-mem2mem.h>
 +#include <media/videobuf2-dma-contig.h>
 +
 +#include "codec_mpeg4.h"
 +#include "dos_regs.h"
++#include "esparser.h"
 +#include "vdec_helpers.h"
 +
 +/* 1 MiB firmware workspace + 64 KiB scratch tail for dummy pre-CAPTURE canvases */
@@ -114,25 +129,108 @@ index 000000000000..b9a52c14e60d
 +#define MREG_FATAL_ERROR	AV_SCRATCH_L
 +
 +struct codec_mpeg4 {
++	struct amvdec_session *sess;
++	struct delayed_work eos_work;
 +	void *workspace_vaddr;
 +	dma_addr_t workspace_paddr;
 +	u8 canvases[MP4_NUM_BUFFERS][3];
 +	u32 width;
 +	u32 height;
 +	u32 last_offset;
++	u32 eos_last_seq;
++	u32 eos_last_vififo;
++	u8 eos_idle_polls;
 +	unsigned long fw_held_mask;
 +	bool has_last_offset;
 +	bool using_dummy_canvases;
++	bool stopping;
 +};
 +
 +static const u8 mpeg4_eos_sequence[SZ_1K] = {
 +	0x00, 0x00, 0x01, 0xb1,
 +};
 +
-+static const u8 *codec_mpeg4_eos_sequence(u32 *len)
++static void codec_mpeg4_eos_work(struct work_struct *work)
 +{
-+	*len = ARRAY_SIZE(mpeg4_eos_sequence);
-+	return mpeg4_eos_sequence;
++	struct codec_mpeg4 *mpeg4 =
++		container_of(work, struct codec_mpeg4, eos_work.work);
++	struct amvdec_session *sess = mpeg4->sess;
++	struct amvdec_core *core;
++	struct vb2_v4l2_buffer *vbuf;
++	u32 seq, vififo, rdy, bufin, bufout, mpsr;
++	bool has_recycle;
++	unsigned int i;
++
++	if (!sess || READ_ONCE(mpeg4->stopping))
++		return;
++
++	if (!mutex_trylock(&sess->lock)) {
++		if (!READ_ONCE(mpeg4->stopping))
++			queue_delayed_work(system_dfl_wq, &mpeg4->eos_work,
++					   msecs_to_jiffies(20));
++		return;
++	}
++
++	if (READ_ONCE(mpeg4->stopping) || READ_ONCE(sess->eos_sent) ||
++	    !READ_ONCE(sess->should_stop) || !sess->streamon_cap ||
++	    READ_ONCE(sess->status) == STATUS_STOPPED)
++		goto out_unlock;
++
++	core = sess->core;
++	seq = sess->sequence_cap;
++	vififo = amvdec_read_dos(core, VLD_MEM_VIFIFO_LEVEL);
++	rdy = v4l2_m2m_num_dst_bufs_ready(sess->m2m_ctx);
++	bufin = amvdec_read_dos(core, MREG_BUFFERIN);
++
++	mutex_lock(&sess->bufs_recycle_lock);
++	has_recycle = !list_empty(&sess->bufs_recycle);
++	mutex_unlock(&sess->bufs_recycle_lock);
++
++	if (seq != mpeg4->eos_last_seq || vififo != mpeg4->eos_last_vififo ||
++	    (sess->last_irq_jiffies &&
++	     time_is_after_jiffies64(sess->last_irq_jiffies +
++				     msecs_to_jiffies(200))) ||
++	    rdy == 0 || has_recycle || bufin != 0) {
++		mpeg4->eos_last_seq = seq;
++		mpeg4->eos_last_vififo = vififo;
++		mpeg4->eos_idle_polls = 0;
++		mod_delayed_work(system_dfl_wq, &mpeg4->eos_work,
++				 msecs_to_jiffies(200));
++		goto out_unlock;
++	}
++
++	if (++mpeg4->eos_idle_polls < 2) {
++		mod_delayed_work(system_dfl_wq, &mpeg4->eos_work,
++				 msecs_to_jiffies(200));
++		goto out_unlock;
++	}
++
++	bufout = amvdec_read_dos(core, MREG_BUFFEROUT);
++	mpsr = amvdec_read_dos(core, MPSR);
++	if (vififo > SZ_1K || atomic_read(&sess->esparser_queued_bufs) > 2)
++		dev_warn(core->dev,
++			 "MPEG4 EOS fallback: seq=%u q=%d vififo=%u rdy=%u mpsr=%u in=0x%x out=0x%x\n",
++			 seq, atomic_read(&sess->esparser_queued_bufs), vififo,
++			 rdy, mpsr, bufin, bufout);
++
++	amvdec_write_dos(core, ASSIST_MBOX1_MASK, 0);
++	amvdec_write_dos(core, MPSR, 0);
++	usleep_range(10, 20);
++	synchronize_irq(core->irq);
++
++	vbuf = v4l2_m2m_dst_buf_remove(sess->m2m_ctx);
++	if (vbuf) {
++		for (i = 0; i < vbuf->vb2_buf.num_planes; i++)
++			vb2_set_plane_payload(&vbuf->vb2_buf, i, 0);
++		vbuf->field = V4L2_FIELD_NONE;
++		vbuf->sequence = sess->sequence_cap++;
++		vbuf->flags |= V4L2_BUF_FLAG_LAST;
++		v4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_DONE);
++	}
++	amvdec_queue_eos_event(sess);
++
++out_unlock:
++	mutex_unlock(&sess->lock);
 +}
 +
 +static int codec_mpeg4_can_recycle(struct amvdec_core *core)
@@ -151,6 +249,11 @@ index 000000000000..b9a52c14e60d
 +		struct codec_mpeg4 *mpeg4 = sess->priv;
 +
 +		clear_bit(buf_idx, &mpeg4->fw_held_mask);
++		if (READ_ONCE(sess->should_stop) &&
++		    !READ_ONCE(sess->eos_sent) &&
++		    !READ_ONCE(mpeg4->stopping))
++			mod_delayed_work(system_dfl_wq, &mpeg4->eos_work,
++					 msecs_to_jiffies(200));
 +	}
 +
 +	amvdec_write_dos(core, MREG_BUFFERIN, ~(1U << buf_idx));
@@ -274,6 +377,50 @@ index 000000000000..b9a52c14e60d
 +	return 0;
 +}
 +
++static void codec_mpeg4_init_regs(struct amvdec_session *sess,
++				  struct codec_mpeg4 *mpeg4)
++{
++	struct amvdec_core *core = sess->core;
++	int i;
++
++	/*
++	 * Firmware latches AV_SCRATCH_0..3 (bufs 0..3) and AV_SCRATCH_G..J
++	 * (bufs 4..7) once at startup and later reuses AV_SCRATCH_3 as
++	 * MP4_RATE. Program all 8 fixed canvas triples before MPSR = 1 and
++	 * reprogram DMC_CAV_LUT in-place on resume().
++	 */
++	for (i = 0; i < 4; i++) {
++		u32 val0 = (mpeg4->canvases[i][2] << 16) |
++			   (mpeg4->canvases[i][1] << 8) |
++			   mpeg4->canvases[i][0];
++		u32 val1 = (mpeg4->canvases[i + 4][2] << 16) |
++			   (mpeg4->canvases[i + 4][1] << 8) |
++			   mpeg4->canvases[i + 4][0];
++
++		amvdec_write_dos(core, AV_SCRATCH_0 + i * 4, val0);
++		amvdec_write_dos(core, AV_SCRATCH_G + i * 4, val1);
++	}
++
++	amvdec_write_dos(core, MPEG1_2_REG, 0);
++	amvdec_write_dos(core, M4_CONTROL_REG, 0);
++	amvdec_write_dos(core, AV_SCRATCH_4, 0);
++	amvdec_write_dos(core, MP4_PIC_RATIO, 0);
++	amvdec_write_dos(core, MP4_ERR_COUNT, 0);
++	amvdec_write_dos(core, MP4_VOP_TIME_INC, 0);
++	amvdec_write_dos(core, MP4_OFFSET_REG, 0);
++	amvdec_write_dos(core, MP4_VOS_INFO, 0);
++	amvdec_write_dos(core, MREG_FATAL_ERROR, 0);
++	amvdec_write_dos(core, MEM_OFFSET_REG,
++			 mpeg4->workspace_paddr - DCAC_BUFF_START_IP);
++	amvdec_write_dos(core, PSCALE_CTRL, 0);
++	amvdec_write_dos(core, MP4_NOT_CODED_CNT, 0);
++	amvdec_write_dos(core, MREG_BUFFERIN, 0);
++	amvdec_write_dos(core, MREG_BUFFEROUT, 0);
++	amvdec_write_dos(core, MDEC_PIC_DC_THRESH, 0x404038aa);
++	amvdec_write_dos(core, MP4_PIC_WH, (sess->width << 16) | sess->height);
++	amvdec_write_dos(core, MP4_SYS_RATE, 0);
++}
++
 +static int codec_mpeg4_start(struct amvdec_session *sess)
 +{
 +	struct amvdec_core *core = sess->core;
@@ -283,6 +430,9 @@ index 000000000000..b9a52c14e60d
 +	mpeg4 = kzalloc_obj(*mpeg4);
 +	if (!mpeg4)
 +		return -ENOMEM;
++
++	mpeg4->sess = sess;
++	INIT_DELAYED_WORK(&mpeg4->eos_work, codec_mpeg4_eos_work);
 +
 +	mpeg4->workspace_vaddr = dma_alloc_coherent(core->dev, SIZE_WORKSPACE,
 +						    &mpeg4->workspace_paddr,
@@ -304,34 +454,7 @@ index 000000000000..b9a52c14e60d
 +	if (ret)
 +		goto free_canvases;
 +
-+	/*
-+	 * Firmware latches AV_SCRATCH_0..3 (bufs 0..3) and AV_SCRATCH_G..J
-+	 * (bufs 4..7) once at startup and later reuses AV_SCRATCH_3 as
-+	 * MP4_RATE. Program all 8 fixed canvas triples before MPSR = 1 and
-+	 * reprogram DMC_CAV_LUT in-place on resume().
-+	 */
-+	for (i = 0; i < 4; i++) {
-+		u32 val0 = (mpeg4->canvases[i][2] << 16) |
-+			   (mpeg4->canvases[i][1] << 8) |
-+			   mpeg4->canvases[i][0];
-+		u32 val1 = (mpeg4->canvases[i + 4][2] << 16) |
-+			   (mpeg4->canvases[i + 4][1] << 8) |
-+			   mpeg4->canvases[i + 4][0];
-+
-+		amvdec_write_dos(core, AV_SCRATCH_0 + i * 4, val0);
-+		amvdec_write_dos(core, AV_SCRATCH_G + i * 4, val1);
-+	}
-+
-+	amvdec_write_dos(core, MREG_FATAL_ERROR, 0);
-+	amvdec_write_dos(core, MEM_OFFSET_REG,
-+			 mpeg4->workspace_paddr - DCAC_BUFF_START_IP);
-+	amvdec_write_dos(core, PSCALE_CTRL, 0);
-+	amvdec_write_dos(core, MP4_NOT_CODED_CNT, 0);
-+	amvdec_write_dos(core, MREG_BUFFERIN, 0);
-+	amvdec_write_dos(core, MREG_BUFFEROUT, 0);
-+	amvdec_write_dos(core, MDEC_PIC_DC_THRESH, 0x404038aa);
-+	amvdec_write_dos(core, MP4_PIC_WH, (sess->width << 16) | sess->height);
-+	amvdec_write_dos(core, MP4_SYS_RATE, 0);
++	codec_mpeg4_init_regs(sess, mpeg4);
 +
 +	sess->keyframe_found = 1;
 +	sess->priv = mpeg4;
@@ -352,6 +475,10 @@ index 000000000000..b9a52c14e60d
 +{
 +	struct codec_mpeg4 *mpeg4 = sess->priv;
 +	struct amvdec_core *core = sess->core;
++
++	WRITE_ONCE(mpeg4->stopping, true);
++	synchronize_irq(core->irq);
++	cancel_delayed_work_sync(&mpeg4->eos_work);
 +
 +	if (mpeg4->workspace_vaddr)
 +		dma_free_coherent(core->dev, SIZE_WORKSPACE,
@@ -492,10 +619,13 @@ index 000000000000..b9a52c14e60d
 +	}
 +
 +	if (was_dummy) {
++		u32 dummy_idx = reg & MP4_BUF_IDX_MASK;
++
 +		codec_mpeg4_drop_dummy_ts(sess, offset);
-+		if (!mpeg4->using_dummy_canvases)
-+			codec_mpeg4_recycle(core, reg & MP4_BUF_IDX_MASK);
 +		amvdec_write_dos(core, MREG_BUFFEROUT, 0);
++		if (!mpeg4->using_dummy_canvases &&
++		    codec_mpeg4_can_recycle(core))
++			codec_mpeg4_recycle(core, dummy_idx);
 +		return IRQ_HANDLED;
 +	}
 +
@@ -523,16 +653,36 @@ index 000000000000..b9a52c14e60d
 +			V4L2_FIELD_INTERLACED_BT;
 +
 +	offset = amvdec_read_dos(core, MP4_OFFSET_REG);
-+	if (pic_type == MP4_PIC_TYPE_B && mpeg4->has_last_offset &&
-+	    offset == mpeg4->last_offset) {
-+		amvdec_dst_buf_done_idx(sess, buf_idx, (u32)-1, field,
-+					vbuf_flag);
-+	} else {
-+		mpeg4->last_offset = offset;
-+		mpeg4->has_last_offset = true;
-+		amvdec_dst_buf_done_idx(sess, buf_idx, offset, field,
-+					vbuf_flag);
++	{
++		u32 prev_seq = sess->sequence_cap;
++
++		if (mpeg4->has_last_offset &&
++		    (s32)(offset - mpeg4->last_offset) <= 0) {
++			amvdec_dst_buf_done_idx(sess, buf_idx, (u32)-1, field,
++						vbuf_flag);
++		} else {
++			mpeg4->last_offset = offset;
++			mpeg4->has_last_offset = true;
++			amvdec_dst_buf_done_idx(sess, buf_idx, offset, field,
++						vbuf_flag);
++		}
++
++		if (sess->sequence_cap == prev_seq) {
++			dev_warn_ratelimited(core->dev,
++					     "MPEG4 unqueued buf=%u reg=0x%x off=0x%x in=0x%x held=0x%lx\n",
++					     buf_idx, reg, offset,
++					     amvdec_read_dos(core, MREG_BUFFERIN),
++					     mpeg4->fw_held_mask);
++			codec_mpeg4_drop_dummy_ts(sess, offset);
++		}
 +	}
++
++	if (READ_ONCE(sess->should_stop) && !READ_ONCE(sess->eos_sent) &&
++	    !READ_ONCE(mpeg4->stopping))
++		mod_delayed_work(system_dfl_wq, &mpeg4->eos_work,
++				 msecs_to_jiffies(200));
++	else if (!READ_ONCE(sess->should_stop))
++		schedule_work(&sess->esparser_queue_work);
 +
 +	amvdec_write_dos(core, MREG_BUFFEROUT, 0);
 +	return IRQ_HANDLED;
@@ -543,12 +693,134 @@ index 000000000000..b9a52c14e60d
 +	return IRQ_WAKE_THREAD;
 +}
 +
++static void codec_mpeg4_start_capture(struct amvdec_session *sess)
++{
++	struct amvdec_core *core = sess->core;
++	struct codec_mpeg4 *mpeg4 = sess->priv;
++	u32 wp;
++
++	if (!mpeg4 || !mpeg4->using_dummy_canvases)
++		return;
++
++	if (v4l2_m2m_num_dst_bufs_ready(sess->m2m_ctx) < MP4_NUM_BUFFERS)
++		return;
++
++	amvdec_write_dos(core, ASSIST_MBOX1_MASK, 0);
++	amvdec_write_dos(core, MPSR, 0);
++	amvdec_write_dos(core, CPSR, 0);
++	usleep_range(10, 20);
++	synchronize_irq(core->irq);
++
++	if (READ_ONCE(sess->status) == STATUS_NEEDS_RESUME)
++		return;
++
++	if (!mpeg4->using_dummy_canvases) {
++		amvdec_write_dos(core, ASSIST_MBOX1_MASK, 1);
++		amvdec_write_dos(core, MPSR, 1);
++		return;
++	}
++
++	/*
++	 * Reset the VDEC_1 pipeline (preserving IMEM) and rewind VLD to byte 0
++	 * of VIFIFO while preserving VLD_MEM_VIFIFO_WP so Frame 0 decodes from
++	 * a clean PC=0 boot into the real CAPTURE canvases without interrupting
++	 * an in-flight dummy-canvas MDEC DMA.
++	 */
++	wp = amvdec_read_dos(core, VLD_MEM_VIFIFO_WP);
++	if (wp < sess->vififo_paddr ||
++	    wp > sess->vififo_paddr + sess->vififo_size)
++		wp = sess->vififo_paddr;
++
++	amvdec_write_dos(core, DOS_SW_RESET0,
++			 BIT(12) | BIT(11) | BIT(7) | BIT(6) |
++			 BIT(4) | BIT(3) | BIT(2));
++	amvdec_write_dos(core, DOS_SW_RESET0, 0);
++	amvdec_read_dos(core, DOS_SW_RESET0);
++	amvdec_write_dos(core, GCLK_EN, 0x3ff);
++	amvdec_clear_dos_bits(core, MDEC_PIC_DC_CTRL, BIT(31));
++
++	amvdec_write_dos(core, VLD_MEM_VIFIFO_CONTROL, 0);
++	amvdec_write_dos(core, VLD_MEM_VIFIFO_WRAP_COUNT, 0);
++	amvdec_write_dos(core, POWER_CTL_VLD, BIT(4));
++	amvdec_write_dos(core, VLD_MEM_VIFIFO_START_PTR, sess->vififo_paddr);
++	amvdec_write_dos(core, VLD_MEM_VIFIFO_CURR_PTR, sess->vififo_paddr);
++	amvdec_write_dos(core, VLD_MEM_VIFIFO_END_PTR,
++			 sess->vififo_paddr + sess->vififo_size - 8);
++	amvdec_write_dos_bits(core, VLD_MEM_VIFIFO_CONTROL, 1);
++	amvdec_clear_dos_bits(core, VLD_MEM_VIFIFO_CONTROL, 1);
++	amvdec_write_dos(core, VLD_MEM_VIFIFO_BUF_CNTL, MEM_BUFCTRL_MANUAL);
++	amvdec_write_dos(core, VLD_MEM_VIFIFO_WP, wp);
++	amvdec_write_dos_bits(core, VLD_MEM_VIFIFO_BUF_CNTL, 1);
++	amvdec_clear_dos_bits(core, VLD_MEM_VIFIFO_BUF_CNTL, 1);
++	amvdec_write_dos_bits(core, VLD_MEM_VIFIFO_CONTROL,
++			      (0x11 << MEM_FIFO_CNT_BIT) | MEM_FILL_ON_LEVEL |
++			      MEM_CTRL_FILL_EN | MEM_CTRL_EMPTY_EN);
++	amvdec_write_dos(core, DOS_GEN_CTRL0, 0);
++	amvdec_write_dos(core, VLD_MEM_VIFIFO_BUF_CNTL, 0);
++
++	memset(mpeg4->workspace_vaddr, 0, SZ_1M);
++	mpeg4->fw_held_mask = 0;
++	mpeg4->has_last_offset = false;
++
++	if (codec_mpeg4_config_canvases(sess, mpeg4)) {
++		amvdec_abort(sess);
++		return;
++	}
++
++	codec_mpeg4_init_regs(sess, mpeg4);
++
++	if (sess->pixfmt_cap == V4L2_PIX_FMT_NV12M)
++		amvdec_write_dos_bits(core, MDEC_PIC_DC_CTRL, BIT(17));
++	else
++		amvdec_clear_dos_bits(core, MDEC_PIC_DC_CTRL, BIT(17));
++
++	amvdec_write_dos(core, ASSIST_MBOX1_CLR_REG, 1);
++	amvdec_write_dos(core, ASSIST_MBOX1_MASK, 1);
++	amvdec_write_dos(core, MPSR, 1);
++	usleep_range(10, 20);
++	WRITE_ONCE(sess->status, STATUS_RUNNING);
++}
++
++static void codec_mpeg4_drain(struct amvdec_session *sess)
++{
++	struct amvdec_core *core = sess->core;
++	struct codec_mpeg4 *mpeg4 = sess->priv;
++
++	if (!mpeg4 || READ_ONCE(mpeg4->stopping) ||
++	    !READ_ONCE(sess->should_stop) ||
++	    !READ_ONCE(sess->draining_src) ||
++	    READ_ONCE(sess->status) != STATUS_RUNNING ||
++	    !sess->streamon_out || !sess->streamon_cap ||
++	    READ_ONCE(sess->eos_sent))
++		return;
++
++	if (!READ_ONCE(sess->eos_queued)) {
++		WRITE_ONCE(sess->eos_queued, true);
++		esparser_queue_eos(core, mpeg4_eos_sequence,
++				   ARRAY_SIZE(mpeg4_eos_sequence));
++	}
++
++	/*
++	 * Return without blocking so single-threaded callers (such as FFmpeg)
++	 * can dequeue and recycle CAPTURE buffers while VDEC_1 drains VIFIFO.
++	 * eos_work fires as a fallback if esparser_queued_bufs does not reach
++	 * zero after 200 ms of firmware inactivity with CAPTURE buffers ready.
++	 */
++	mpeg4->eos_last_seq = sess->sequence_cap;
++	mpeg4->eos_last_vififo = amvdec_read_dos(core, VLD_MEM_VIFIFO_LEVEL);
++	mpeg4->eos_idle_polls = 0;
++	mod_delayed_work(system_dfl_wq, &mpeg4->eos_work,
++			 msecs_to_jiffies(200));
++}
++
 +static void codec_mpeg4_resume(struct amvdec_session *sess)
 +{
 +	struct amvdec_core *core = sess->core;
 +	struct codec_mpeg4 *mpeg4 = sess->priv;
 +	struct amvdec_buffer *tmp, *n;
 +	bool was_paused = READ_ONCE(sess->status) == STATUS_NEEDS_RESUME;
++
++	WRITE_ONCE(sess->eos_queued, false);
 +
 +	/* Fast path with already-valid real canvases needs no reset */
 +	if (!was_paused && !mpeg4->using_dummy_canvases) {
@@ -619,7 +891,8 @@ index 000000000000..b9a52c14e60d
 +	.threaded_isr = codec_mpeg4_threaded_isr,
 +	.can_recycle = codec_mpeg4_can_recycle,
 +	.recycle = codec_mpeg4_recycle,
-+	.eos_sequence = codec_mpeg4_eos_sequence,
++	.drain = codec_mpeg4_drain,
++	.start_capture = codec_mpeg4_start_capture,
 +	.resume = codec_mpeg4_resume,
 +};
 diff --git a/drivers/staging/media/meson/vdec/codec_mpeg4.h b/drivers/staging/media/meson/vdec/codec_mpeg4.h
@@ -641,8 +914,229 @@ index 000000000000..90fec27c2483
 +extern struct amvdec_codec_ops codec_mpeg4_ops;
 +
 +#endif
+diff --git a/drivers/staging/media/meson/vdec/esparser.c b/drivers/staging/media/meson/vdec/esparser.c
+index 72ba1e45d827..15a7176aa02c 100644
+--- a/drivers/staging/media/meson/vdec/esparser.c
++++ b/drivers/staging/media/meson/vdec/esparser.c
+@@ -320,6 +320,31 @@ esparser_queue(struct amvdec_session *sess, struct vb2_v4l2_buffer *vbuf)
+ 		if (esparser_vififo_get_free_space(sess) < payload_size ||
+ 		    atomic_read(&sess->esparser_queued_bufs) >= (int)num_dst_bufs)
+ 			return -EAGAIN;
++	} else if (sess->fmt_out->max_esparser_queued &&
++		   !READ_ONCE(sess->draining_src)) {
++		u32 max_q = sess->fmt_out->max_esparser_queued;
++
++		/*
++		 * Fixed-canvas codecs bound VIFIFO occupancy so single-threaded
++		 * callers draining on STOP never exhaust the CAPTURE pool
++		 * before V4L2_BUF_FLAG_LAST arrives.
++		 */
++		if (sess->streamon_cap) {
++			num_dst_bufs =
++				v4l2_m2m_num_dst_bufs_ready(sess->m2m_ctx);
++			num_dst_bufs = num_dst_bufs > 3 ?
++				       min_t(u32, num_dst_bufs - 3, max_q) : 0;
++		} else {
++			num_dst_bufs = min_t(u32, max_q, 2);
++		}
++
++		if (esparser_vififo_get_free_space(sess) < payload_size)
++			return -EAGAIN;
++
++		if (atomic_read(&sess->esparser_queued_bufs) >= (int)num_dst_bufs &&
++		    !(sess->streamon_cap && num_dst_bufs > 0 &&
++		      sess->fmt_out->vdec_ops->vififo_level(sess) < SZ_4K))
++			return -EAGAIN;
+ 	} else if (esparser_vififo_get_free_space(sess) < payload_size) {
+ 		return -EAGAIN;
+ 	}
+diff --git a/drivers/staging/media/meson/vdec/vdec.c b/drivers/staging/media/meson/vdec/vdec.c
+index 1b0db7f81c63..2fa721eb4434 100644
+--- a/drivers/staging/media/meson/vdec/vdec.c
++++ b/drivers/staging/media/meson/vdec/vdec.c
+@@ -554,6 +554,15 @@ static int vdec_queue_setup(struct vb2_queue *q, unsigned int *num_buffers,
+ 			if (*num_planes != 1 ||
+ 			    sizes[0] < sess->src_buffer_size)
+ 				return -EINVAL;
++			if (sess->fmt_out->max_src_buffers) {
++				unsigned int cap = sess->fmt_out->max_src_buffers;
++				unsigned int q_num = vb2_get_num_buffers(q);
++
++				if (q_num >= cap)
++					return -ENOBUFS;
++				if (q_num + *num_buffers > cap)
++					*num_buffers = cap - q_num;
++			}
+ 			break;
+ 		case V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE:
+ 			switch (sess->pixfmt_cap) {
+@@ -594,6 +603,9 @@ static int vdec_queue_setup(struct vb2_queue *q, unsigned int *num_buffers,
+ 	case V4L2_BUF_TYPE_VIDEO_OUTPUT_MPLANE:
+ 		sizes[0] = sess->src_buffer_size;
+ 		*num_planes = 1;
++		if (sess->fmt_out->max_src_buffers &&
++		    *num_buffers > sess->fmt_out->max_src_buffers)
++			*num_buffers = sess->fmt_out->max_src_buffers;
+ 		break;
+ 	case V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE:
+ 		switch (sess->pixfmt_cap) {
+@@ -718,6 +730,14 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
+ 		return 0;
+ 	}
+ 
++	if (sess->status == STATUS_INIT &&
++	    q->type == V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE &&
++	    !sess->multi_instance && codec_ops->start_capture) {
++		codec_ops->start_capture(sess);
++		schedule_work(&sess->esparser_queue_work);
++		return 0;
++	}
++
+ 	if (sess->status == STATUS_RUNNING ||
+ 	    sess->status == STATUS_NEEDS_RESUME ||
+ 	    sess->status == STATUS_INIT) {
+@@ -795,6 +815,8 @@ static int vdec_start_streaming(struct vb2_queue *q, unsigned int count)
+ 
+ 	WRITE_ONCE(sess->should_stop, 0);
+ 	WRITE_ONCE(sess->need_last_buf, false);
++	WRITE_ONCE(sess->draining_src, false);
++	WRITE_ONCE(sess->eos_queued, false);
+ 	spin_lock_irqsave(&sess->ts_spinlock, flags);
+ 	WRITE_ONCE(sess->eos_sent, false);
+ 	spin_unlock_irqrestore(&sess->ts_spinlock, flags);
+@@ -1350,9 +1372,17 @@ vdec_decoder_cmd(struct file *file, void *fh, struct v4l2_decoder_cmd *cmd)
+ 		v4l2_m2m_clear_state(sess->m2m_ctx);
+ 		WRITE_ONCE(sess->should_stop, 0);
+ 		WRITE_ONCE(sess->need_last_buf, false);
++		WRITE_ONCE(sess->draining_src, false);
++		WRITE_ONCE(sess->eos_queued, false);
+ 		spin_lock_irqsave(&sess->ts_spinlock, flags);
+ 		WRITE_ONCE(sess->eos_sent, false);
+ 		spin_unlock_irqrestore(&sess->ts_spinlock, flags);
++		if (READ_ONCE(sess->status) == STATUS_NEEDS_RESUME &&
++		    !sess->multi_instance && codec_ops->resume &&
++		    sess->streamon_out && sess->streamon_cap) {
++			codec_ops->resume(sess);
++			WRITE_ONCE(sess->status, STATUS_RUNNING);
++		}
+ 		mutex_unlock(&sess->lock);
+ 		return 0;
+ 	}
+@@ -1385,22 +1415,48 @@ vdec_decoder_cmd(struct file *file, void *fh, struct v4l2_decoder_cmd *cmd)
+ 		mutex_unlock(&sess->lock);
+ 		return ret;
+ 	}
++	if (sess->fmt_out->max_esparser_queued) {
++		WRITE_ONCE(sess->draining_src, true);
++		schedule_work(&sess->esparser_queue_work);
++	}
+ 	mutex_unlock(&sess->lock);
+ 
+-	sess->should_stop = 1;
++	flush_work(&sess->esparser_queue_work);
++
++	mutex_lock(&sess->lock);
++	if (READ_ONCE(sess->status) == STATUS_STOPPED || !sess->priv ||
++	    !sess->streamon_out || !sess->streamon_cap) {
++		mutex_unlock(&sess->lock);
++		return 0;
++	}
++
++	WRITE_ONCE(sess->should_stop, 1);
+ 
+ 	v4l2_m2m_mark_stopped(sess->m2m_ctx);
+ 
+ 	if (codec_ops->drain) {
+-		vdec_wait_inactive(sess);
++		if (!sess->fmt_out->async_drain) {
++			mutex_unlock(&sess->lock);
++			vdec_wait_inactive(sess);
++			mutex_lock(&sess->lock);
++			if (READ_ONCE(sess->status) == STATUS_STOPPED ||
++			    !sess->priv || !sess->streamon_out ||
++			    !sess->streamon_cap) {
++				mutex_unlock(&sess->lock);
++				return 0;
++			}
++		}
+ 		codec_ops->drain(sess);
+ 	} else if (codec_ops->eos_sequence) {
+ 		u32 len;
+ 		const u8 *data = codec_ops->eos_sequence(&len);
+ 
+ 		esparser_queue_eos(sess->core, data, len);
++		mutex_unlock(&sess->lock);
+ 		vdec_wait_inactive(sess);
++		return ret;
+ 	}
++	mutex_unlock(&sess->lock);
+ 
+ 	return ret;
+ }
+diff --git a/drivers/staging/media/meson/vdec/vdec.h b/drivers/staging/media/meson/vdec/vdec.h
+index 159df550909c..21c46f5b9766 100644
+--- a/drivers/staging/media/meson/vdec/vdec.h
++++ b/drivers/staging/media/meson/vdec/vdec.h
+@@ -158,6 +158,7 @@ struct amvdec_ops {
+  * @recycle: optional call to tell the codec to recycle a dst buffer. Must go
+  *	     in pair with @can_recycle
+  * @drain: optional call if the codec has a custom way of draining
++ * @start_capture: optional call when CAPTURE starts streaming during STATUS_INIT
+  * @resume: optional call to resume after a resolution change
+  * @can_run: optional call to test if a multi-instance session can run now
+  * @run: optional call to program and start one AU on hardware
+@@ -176,6 +177,7 @@ struct amvdec_codec_ops {
+ 	int (*can_recycle)(struct amvdec_core *core);
+ 	void (*recycle)(struct amvdec_core *core, u32 buf_idx);
+ 	void (*drain)(struct amvdec_session *sess);
++	void (*start_capture)(struct amvdec_session *sess);
+ 	void (*resume)(struct amvdec_session *sess);
+ 	bool (*can_run)(struct amvdec_session *sess);
+ 	int (*run)(struct amvdec_session *sess);
+@@ -196,6 +198,10 @@ struct amvdec_codec_ops {
+  * @flags: enum flags associated with this pixfmt
+  * @vdec_ops: the VDEC operations that support this format
+  * @codec_ops: the codec operations that support this format
++ * @max_src_buffers: optional cap on OUTPUT queue buffers (0 = unlimited)
++ * @max_esparser_queued: optional cap on VIFIFO-queued packets (0 = unlimited)
++ * @async_drain: true if codec_ops->drain() drains asynchronously without
++ *		 waiting for firmware inactivity in V4L2_DEC_CMD_STOP
+  * @firmware_path: Path to the firmware that supports this format
+  * @pixfmts_cap: list of CAPTURE pixel formats available with pixfmt
+  */
+@@ -203,9 +209,12 @@ struct amvdec_format {
+ 	u32 pixfmt;
+ 	u32 min_buffers;
+ 	u32 max_buffers;
++	u32 max_src_buffers;
++	u32 max_esparser_queued;
+ 	u32 max_width;
+ 	u32 max_height;
+ 	u32 flags;
++	bool async_drain;
+ 
+ 	struct amvdec_ops *vdec_ops;
+ 	struct amvdec_codec_ops *codec_ops;
+@@ -277,6 +286,8 @@ enum amvdec_status {
+  * @dst_qbuf_seq: sequence counter incremented when a CAPTURE buffer is queued
+  * @eos_sent: true once V4L2_EVENT_EOS has been queued for this stream
+  * @need_last_buf: true when EOS occurred with no CAPTURE buffer ready for LAST
++ * @draining_src: true while draining final OUTPUT buffers into VIFIFO on STOP
++ * @eos_queued: true once the codec EOS sequence has been queued on STOP
+  * @is_internal_el: true for an internal Dolby Vision FEL enhancement-layer session
+  * @el_sess: companion internal EL session owned by this base-layer session
+  * @bl_sess: parent base-layer session for an internal EL session
+@@ -347,6 +358,8 @@ struct amvdec_session {
+ 	atomic_t dst_qbuf_seq;
+ 	bool eos_sent;
+ 	bool need_last_buf;
++	bool draining_src;
++	bool eos_queued;
+ 	bool is_internal_el;
+ 	struct amvdec_session *el_sess;
+ 	struct amvdec_session *bl_sess;
 diff --git a/drivers/staging/media/meson/vdec/vdec_platform.c b/drivers/staging/media/meson/vdec/vdec_platform.c
-index a067c3ab67c3..3ec4379485c0 100644
+index a067c3ab67c3..a90fba1cb9df 100644
 --- a/drivers/staging/media/meson/vdec/vdec_platform.c
 +++ b/drivers/staging/media/meson/vdec/vdec_platform.c
 @@ -10,6 +10,7 @@
@@ -653,7 +1147,7 @@ index a067c3ab67c3..3ec4379485c0 100644
  #include "codec_h264.h"
  #include "codec_hevc.h"
  #include "codec_vp9.h"
-@@ -123,6 +124,18 @@ static const struct amvdec_format vdec_formats_gxl[] = {
+@@ -123,6 +124,21 @@ static const struct amvdec_format vdec_formats_gxl[] = {
  		.firmware_path = "meson/vdec/gxl_mpeg12.bin",
  		.pixfmts_cap = { V4L2_PIX_FMT_NV12M, V4L2_PIX_FMT_YUV420M, 0 },
  		.flags = V4L2_FMT_FLAG_COMPRESSED,
@@ -661,6 +1155,9 @@ index a067c3ab67c3..3ec4379485c0 100644
 +		.pixfmt = V4L2_PIX_FMT_MPEG4,
 +		.min_buffers = 8,
 +		.max_buffers = 8,
++		.max_src_buffers = 2,
++		.max_esparser_queued = 3,
++		.async_drain = true,
 +		.max_width = 1920,
 +		.max_height = 1080,
 +		.vdec_ops = &vdec_1_ops,
@@ -672,7 +1169,7 @@ index a067c3ab67c3..3ec4379485c0 100644
  	},
  };
  
-@@ -173,6 +186,18 @@ static const struct amvdec_format vdec_formats_gxlx[] = {
+@@ -173,6 +189,21 @@ static const struct amvdec_format vdec_formats_gxlx[] = {
  		.firmware_path = "meson/vdec/gxl_mpeg12.bin",
  		.pixfmts_cap = { V4L2_PIX_FMT_NV12M, V4L2_PIX_FMT_YUV420M, 0 },
  		.flags = V4L2_FMT_FLAG_COMPRESSED,
@@ -680,6 +1177,9 @@ index a067c3ab67c3..3ec4379485c0 100644
 +		.pixfmt = V4L2_PIX_FMT_MPEG4,
 +		.min_buffers = 8,
 +		.max_buffers = 8,
++		.max_src_buffers = 2,
++		.max_esparser_queued = 3,
++		.async_drain = true,
 +		.max_width = 1920,
 +		.max_height = 1080,
 +		.vdec_ops = &vdec_1_ops,
@@ -691,7 +1191,7 @@ index a067c3ab67c3..3ec4379485c0 100644
  	},
  };
  
-@@ -235,6 +260,18 @@ static const struct amvdec_format vdec_formats_gxm[] = {
+@@ -235,6 +266,21 @@ static const struct amvdec_format vdec_formats_gxm[] = {
  		.firmware_path = "meson/vdec/gxl_mpeg12.bin",
  		.pixfmts_cap = { V4L2_PIX_FMT_NV12M, V4L2_PIX_FMT_YUV420M, 0 },
  		.flags = V4L2_FMT_FLAG_COMPRESSED,
@@ -699,6 +1199,9 @@ index a067c3ab67c3..3ec4379485c0 100644
 +		.pixfmt = V4L2_PIX_FMT_MPEG4,
 +		.min_buffers = 8,
 +		.max_buffers = 8,
++		.max_src_buffers = 2,
++		.max_esparser_queued = 3,
++		.async_drain = true,
 +		.max_width = 1920,
 +		.max_height = 1080,
 +		.vdec_ops = &vdec_1_ops,
@@ -710,7 +1213,7 @@ index a067c3ab67c3..3ec4379485c0 100644
  	},
  };
  
-@@ -299,6 +336,18 @@ static const struct amvdec_format vdec_formats_g12a[] = {
+@@ -299,6 +345,21 @@ static const struct amvdec_format vdec_formats_g12a[] = {
  		.firmware_path = "meson/vdec/gxl_mpeg12.bin",
  		.pixfmts_cap = { V4L2_PIX_FMT_NV12M, V4L2_PIX_FMT_YUV420M, 0 },
  		.flags = V4L2_FMT_FLAG_COMPRESSED,
@@ -718,6 +1221,9 @@ index a067c3ab67c3..3ec4379485c0 100644
 +		.pixfmt = V4L2_PIX_FMT_MPEG4,
 +		.min_buffers = 8,
 +		.max_buffers = 8,
++		.max_src_buffers = 2,
++		.max_esparser_queued = 3,
++		.async_drain = true,
 +		.max_width = 1920,
 +		.max_height = 1080,
 +		.vdec_ops = &vdec_1_ops,
@@ -729,7 +1235,7 @@ index a067c3ab67c3..3ec4379485c0 100644
  	},
  };
  
-@@ -349,6 +398,18 @@ static const struct amvdec_format vdec_formats_sm1[] = {
+@@ -349,6 +410,21 @@ static const struct amvdec_format vdec_formats_sm1[] = {
  		.firmware_path = "meson/vdec/gxl_mpeg12.bin",
  		.pixfmts_cap = { V4L2_PIX_FMT_NV12M, V4L2_PIX_FMT_YUV420M, 0 },
  		.flags = V4L2_FMT_FLAG_COMPRESSED,
@@ -737,6 +1243,9 @@ index a067c3ab67c3..3ec4379485c0 100644
 +		.pixfmt = V4L2_PIX_FMT_MPEG4,
 +		.min_buffers = 8,
 +		.max_buffers = 8,
++		.max_src_buffers = 2,
++		.max_esparser_queued = 3,
++		.async_drain = true,
 +		.max_width = 1920,
 +		.max_height = 1080,
 +		.vdec_ops = &vdec_1_ops,
@@ -748,7 +1257,7 @@ index a067c3ab67c3..3ec4379485c0 100644
  	},
  };
  
-@@ -395,6 +456,7 @@ MODULE_FIRMWARE("meson/vdec/gxbb_h264.bin");
+@@ -395,6 +471,7 @@ MODULE_FIRMWARE("meson/vdec/gxbb_h264.bin");
  MODULE_FIRMWARE("meson/vdec/gxl_h264.bin");
  MODULE_FIRMWARE("meson/vdec/gxl_hevc.bin");
  MODULE_FIRMWARE("meson/vdec/gxl_mpeg12.bin");

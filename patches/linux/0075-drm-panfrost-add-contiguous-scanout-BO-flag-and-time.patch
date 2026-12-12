@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Steve Hay <github@stevenhay.com>
 Date: Fri, 11 Dec 2026 22:23:42 -0500
-Subject: [PATCH] drm/panfrost: add contiguous scanout BO flag and timeline
- syncobj support
+Subject: [PATCH 75/77] drm/panfrost: add contiguous scanout BO flag and
+ timeline syncobj support
 
 Bump panfrost DRM UAPI from 1.6 to 1.7 with two Tier 1 enablers for
 Vulkan (panvk) on Bifrost/Midgard split-SoC platforms such as Amlogic
@@ -22,7 +22,9 @@ G12B (Mali-G52 MP6 + meson-drm):
    close so munmap never touches shmem page refcounts), export a
    contiguous single-range sg_table via dma_get_sgtable(), reject
    PANFROST_MADV_DONTNEED so contiguous BOs cannot enter the shmem
-   shrinker, and report PANFROST_BO_CONTIG in QUERY_BO_INFO.
+   shrinker, sync non-coherent dma_buf attachments from
+   panfrost_gem_sync() on coherent GPUs, and report PANFROST_BO_CONTIG
+   in QUERY_BO_INFO.
 
 2. Native DRIVER_SYNCOBJ_TIMELINE support in DRM_IOCTL_PANFROST_SUBMIT:
    Advertise DRIVER_SYNCOBJ_TIMELINE and extend struct
@@ -40,22 +42,25 @@ G12B (Mali-G52 MP6 + meson-drm):
    and drm_syncobj_replace_fence() is infallible.
 
 Verification:
-- Compile-checked for arm64 with W=1 against Linux v7.2.11 + patches
-  0001..0075 and verified with checkpatch.pl --strict.
-- Live panvk WSI direct-scanout and timeline syncobj runtime tests on
-  AM6B+ (S922X-J) silicon are pending hardware validation.
+- Phase 2 live-verified panfrost 1.7 PANFROST_BO_CONTIG + timeline
+  syncobj + PRIME meson-drm import on AM6B+ silicon.
+- Phase 3B panfrost_gem_sync() non-coherent attachment sync and DMA_BUF
+  namespace import verified with aarch64 GCC 16.2 W=1 build + modpost
+  (0 errors, 0 warnings), checkpatch.pl --strict, and
+  test-patch-series.py; runtime CPU-write scanout check is pending
+  hardware run.
 
 Assisted-by: Antigravity:gemini-4-neon-high
 ---
- drivers/gpu/drm/panfrost/panfrost_drv.c | 259 +++++++++++++++++++++++-
- drivers/gpu/drm/panfrost/panfrost_gem.c | 245 +++++++++++++++++++++-
+ drivers/gpu/drm/panfrost/panfrost_drv.c | 260 ++++++++++++++++++++-
+ drivers/gpu/drm/panfrost/panfrost_gem.c | 288 +++++++++++++++++++++++-
  drivers/gpu/drm/panfrost/panfrost_gem.h |   5 +
  drivers/gpu/drm/panfrost/panfrost_mmu.c |  15 +-
- include/uapi/drm/panfrost_drm.h         |  60 +++++-
- 5 files changed, 563 insertions(+), 21 deletions(-)
+ include/uapi/drm/panfrost_drm.h         |  60 ++++-
+ 5 files changed, 606 insertions(+), 22 deletions(-)
 
 diff --git a/drivers/gpu/drm/panfrost/panfrost_drv.c b/drivers/gpu/drm/panfrost/panfrost_drv.c
-index 784e36d72c2b..420a9f7bf73e 100644
+index 784e36d72c2b..b05908ae72af 100644
 --- a/drivers/gpu/drm/panfrost/panfrost_drv.c
 +++ b/drivers/gpu/drm/panfrost/panfrost_drv.c
 @@ -7,11 +7,13 @@
@@ -412,8 +417,14 @@ index 784e36d72c2b..420a9f7bf73e 100644
  
  	.gem_create_object	= panfrost_gem_create_object,
  	.gem_prime_import	= panfrost_gem_prime_import,
+@@ -1197,4 +1444,5 @@ module_platform_driver(panfrost_driver);
+ MODULE_AUTHOR("Panfrost Project Developers");
+ MODULE_DESCRIPTION("Panfrost DRM Driver");
+ MODULE_LICENSE("GPL v2");
++MODULE_IMPORT_NS("DMA_BUF");
+ MODULE_SOFTDEP("pre: governor_simpleondemand");
 diff --git a/drivers/gpu/drm/panfrost/panfrost_gem.c b/drivers/gpu/drm/panfrost/panfrost_gem.c
-index 3a7fce428898..5abc1d9a5026 100644
+index 3a7fce428898..12c84740576f 100644
 --- a/drivers/gpu/drm/panfrost/panfrost_gem.c
 +++ b/drivers/gpu/drm/panfrost/panfrost_gem.c
 @@ -4,6 +4,7 @@
@@ -718,7 +729,17 @@ index 3a7fce428898..5abc1d9a5026 100644
  	/* Round up heap allocations to 2MB to keep fault handling simple */
  	if (flags & PANFROST_BO_HEAP)
  		size = roundup(size, SZ_2M);
-@@ -574,9 +793,15 @@ panfrost_gem_sync(struct drm_gem_object *obj, u32 type, u32 offset, u32 size)
+@@ -544,7 +763,8 @@ panfrost_gem_sync(struct drm_gem_object *obj, u32 type, u32 offset, u32 size)
+ {
+ 	struct panfrost_gem_object *bo = to_panfrost_bo(obj);
+ 	struct drm_gem_shmem_object *shmem = &bo->base;
+-	const struct drm_device *dev = shmem->base.dev;
++	struct drm_device *dev = shmem->base.dev;
++	struct panfrost_device *pfdev = to_panfrost_device(dev);
+ 	struct sg_table *sgt;
+ 	struct scatterlist *sgl;
+ 	unsigned int count;
+@@ -574,9 +794,15 @@ panfrost_gem_sync(struct drm_gem_object *obj, u32 type, u32 offset, u32 size)
  	if (size == 0)
  		return 0;
  
@@ -737,6 +758,53 @@ index 3a7fce428898..5abc1d9a5026 100644
  
  	for_each_sgtable_dma_sg(sgt, sgl, count) {
  		if (size == 0)
+@@ -620,6 +846,46 @@ panfrost_gem_sync(struct drm_gem_object *obj, u32 type, u32 offset, u32 size)
+ 			dma_sync_single_for_cpu(dev->dev, paddr, len, DMA_FROM_DEVICE);
+ 	}
+ 
++	/*
++	 * On dma-coherent GPUs (such as Amlogic G12B), dma_sync_single_for_*()
++	 * against panfrost's own device is a no-op, yet a PANFROST_BO_CONTIG
++	 * scanout BO exported via PRIME may be attached to a non-coherent
++	 * display importer (such as meson-drm). Walk dma_buf attachments so
++	 * DRM_IOCTL_PANFROST_SYNC_BO also flushes/invalidates for non-coherent
++	 * importers.
++	 */
++	if (bo->is_contig && pfdev->coherent) {
++		struct dma_buf *dmabuf = NULL;
++		struct dma_buf_attachment *attach;
++
++		mutex_lock(&dev->object_name_lock);
++		if (obj->dma_buf) {
++			dmabuf = obj->dma_buf;
++			get_dma_buf(dmabuf);
++		}
++		mutex_unlock(&dev->object_name_lock);
++
++		if (dmabuf) {
++			dma_resv_lock(obj->resv, NULL);
++			list_for_each_entry(attach, &dmabuf->attachments, node) {
++				struct sg_table *attach_sgt = attach->priv;
++
++				if (!attach_sgt)
++					continue;
++				dma_sync_sgtable_for_device(attach->dev,
++							    attach_sgt,
++							    DMA_TO_DEVICE);
++				if (type ==
++				    PANFROST_BO_SYNC_CPU_CACHE_FLUSH_AND_INVALIDATE)
++					dma_sync_sgtable_for_cpu(attach->dev,
++								 attach_sgt,
++								 DMA_FROM_DEVICE);
++			}
++			dma_resv_unlock(obj->resv);
++			dma_buf_put(dmabuf);
++		}
++	}
++
+ 	return 0;
+ }
+ 
 diff --git a/drivers/gpu/drm/panfrost/panfrost_gem.h b/drivers/gpu/drm/panfrost/panfrost_gem.h
 index 79d4377019e9..51e85dd93b5c 100644
 --- a/drivers/gpu/drm/panfrost/panfrost_gem.h

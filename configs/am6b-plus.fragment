@@ -75,3 +75,7 @@ CONFIG_SND_HRTIMER=m
 
 # Enable clean-room G12A/G12B Dolby Vision RPU/display engine in drm/meson.
 CONFIG_DRM_MESON_DOVI=y
+
+# Enable the devfreq performance governor for GPU A/B benchmarking and
+# optional locked-OPP gaming profiles alongside tuned simple_ondemand.
+CONFIG_DEVFREQ_GOV_PERFORMANCE=y

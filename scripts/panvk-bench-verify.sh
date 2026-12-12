@@ -569,9 +569,13 @@ class MmapBo(ctypes.Structure):
     _fields_ = [("handle", ctypes.c_uint32), ("flags", ctypes.c_uint32),
                 ("offset", ctypes.c_uint64)]
 
-class SyncBo(ctypes.Structure):
+class BoSyncOp(ctypes.Structure):
     _fields_ = [("handle", ctypes.c_uint32), ("type", ctypes.c_uint32),
                 ("offset", ctypes.c_uint32), ("size", ctypes.c_uint32)]
+
+class SyncBo(ctypes.Structure):
+    _fields_ = [("ops", ctypes.c_uint64), ("op_count", ctypes.c_uint32),
+                ("pad", ctypes.c_uint32)]
 
 class GemClose(ctypes.Structure):
     _fields_ = [("handle", ctypes.c_uint32), ("pad", ctypes.c_uint32)]
@@ -605,7 +609,8 @@ try:
         for _ in range(ITERS):
             mm[0:SIZE] = SRC
             if do_flush:
-                sb = SyncBo(handle=bo.handle, type=PANFROST_BO_SYNC_CPU_CACHE_FLUSH, offset=0, size=SIZE)
+                op = BoSyncOp(handle=bo.handle, type=PANFROST_BO_SYNC_CPU_CACHE_FLUSH, offset=0, size=SIZE)
+                sb = SyncBo(ops=ctypes.addressof(op), op_count=1, pad=0)
                 fcntl.ioctl(fd, IOCTL_SYNC_BO, sb)
         dt = time.monotonic() - t0
         mb_s = (SIZE * ITERS) / (1024 * 1024) / dt

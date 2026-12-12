@@ -1,0 +1,110 @@
+From 31963fb3386550ce72f8842cbd57ea7752e0e5bc Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Fri, 11 Dec 2026 23:53:58 -0500
+Subject: [PATCH] board: configure signed S922X-J APT repository on Ugoos AM6B+
+ Noble images
+
+Add pre_customize_image__ugoos_am6b_plus_apt() to
+config/boards/ugoos-am6b-plus.wip to configure the signed S922X-J Ubuntu
+Noble arm64 APT repository (https://s922x-j.github.io/apt) during image
+assembly:
+
+- Controlled by AM6B_ENABLE_S922XJ_APT (default: auto; supports yes/no).
+  In auto mode, cleanly skips if dists/noble/InRelease is not yet live so
+  builds never break before gh-pages publication.
+- Verifies the exact SHA-256 of s922x-j-archive-keyring.gpg
+  (5935c92085b20d01aef8c488f40a3ef4de785de9e82aee91eed883814aa809bb,
+  Ed25519 fingerprint A0C2E72FD2A1D2DFB549EB840EE2EEF2B2B412AB) before
+  installing it (zero TOFU).
+- Writes DEB822 /etc/apt/sources.list.d/s922x-j.sources and
+  /etc/apt/preferences.d/s922x-j.pref (Origin: S922X-J, priority 650),
+  then installs s922x-j-archive-keyring, s922x-j-alsa-ucm-conf,
+  s922x-j-mesa-panvk, and patched +am6b1 ffmpeg (zero DV code, zero baked
+  SSH keys, zero proprietary blobs).
+
+Verification: Verified clean git apply --check --whitespace=error-all on
+top of 0001-board-add-ugoos-am6b-plus.patch and bash -n syntax check;
+live Armbian CI image test pending S922X-J/apt gh-pages publication.
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ config/boards/ugoos-am6b-plus.wip | 66 +++++++++++++++++++++++++++++++
+ 1 file changed, 66 insertions(+)
+
+diff --git a/config/boards/ugoos-am6b-plus.wip b/config/boards/ugoos-am6b-plus.wip
+index 9cddf3a..f4b169b 100644
+--- a/config/boards/ugoos-am6b-plus.wip
++++ b/config/boards/ugoos-am6b-plus.wip
+@@ -229,3 +229,69 @@ function pre_umount_final_image__ugoos_am6b_plus_cfgload() {
+ 	done
+ 	display_alert "${BOARD}" "Verified FAT32 /boot payloads (cfgload, cfgload_env, Image, uInitrd, ${dtb_flat}, armbianEnv.txt)" "info"
+ }
++
++function pre_customize_image__ugoos_am6b_plus_apt() {
++	: "${SDCARD:?SDCARD is not set}"
++	local mode="${AM6B_ENABLE_S922XJ_APT:-auto}"
++	local repo_url="https://s922x-j.github.io/apt"
++	local keyring_sha256="5935c92085b20d01aef8c488f40a3ef4de785de9e82aee91eed883814aa809bb"
++
++	if [[ "${mode}" == "no" ]]; then
++		display_alert "${BOARD}" "Skipping S922X-J signed APT repo (AM6B_ENABLE_S922XJ_APT=no)" "info"
++		return 0
++	fi
++	if [[ "${RELEASE:-}" != "noble" ]]; then
++		display_alert "${BOARD}" "S922X-J APT repo targets noble only (skipping for ${RELEASE:-unknown})" "info"
++		return 0
++	fi
++
++	if ! curl -fsI "${repo_url}/dists/noble/InRelease" >/dev/null 2>&1; then
++		if [[ "${mode}" == "yes" ]]; then
++			exit_with_error "S922X-J signed APT repo unreachable at ${repo_url}/dists/noble/InRelease"
++		fi
++		display_alert "${BOARD}" "S922X-J signed APT repo not yet live at ${repo_url}; skipping (mode=auto)" "wrn"
++		return 0
++	fi
++
++	display_alert "${BOARD}" "Configuring signed S922X-J APT repo (${repo_url}, pinned Ed25519 keyring)" "info"
++	local tmp_key
++	tmp_key=$(mktemp)
++	curl -fsSL "${repo_url}/s922x-j-archive-keyring.gpg" -o "${tmp_key}"
++	local actual_sha256
++	actual_sha256=$(sha256sum "${tmp_key}" | awk '{print $1}')
++	if [[ "${actual_sha256}" != "${keyring_sha256}" ]]; then
++		rm -f "${tmp_key}"
++		exit_with_error "S922X-J archive keyring SHA-256 mismatch (got ${actual_sha256}, expected ${keyring_sha256})"
++	fi
++
++	mkdir -p \
++		"${SDCARD}/usr/share/keyrings" \
++		"${SDCARD}/etc/apt/sources.list.d" \
++		"${SDCARD}/etc/apt/preferences.d"
++	install -m 0644 "${tmp_key}" "${SDCARD}/usr/share/keyrings/s922x-j-archive-keyring.gpg"
++	rm -f "${tmp_key}"
++
++	cat <<- 'EOF' > "${SDCARD}/etc/apt/sources.list.d/s922x-j.sources"
++		Types: deb
++		URIs: https://s922x-j.github.io/apt
++		Suites: noble
++		Components: main
++		Architectures: arm64
++		Signed-By: /usr/share/keyrings/s922x-j-archive-keyring.gpg
++	EOF
++	chmod 0644 "${SDCARD}/etc/apt/sources.list.d/s922x-j.sources"
++
++	cat <<- 'EOF' > "${SDCARD}/etc/apt/preferences.d/s922x-j.pref"
++		Package: *
++		Pin: release o=S922X-J
++		Pin-Priority: 650
++	EOF
++	chmod 0644 "${SDCARD}/etc/apt/preferences.d/s922x-j.pref"
++
++	do_with_retries 3 chroot_sdcard_apt_get_update
++	do_with_retries 3 chroot_sdcard_apt_get_install \
++		s922x-j-archive-keyring \
++		s922x-j-alsa-ucm-conf \
++		s922x-j-mesa-panvk \
++		ffmpeg
++}
+-- 
+2.55.0
+

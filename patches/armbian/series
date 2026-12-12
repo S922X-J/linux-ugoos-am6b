@@ -1,2 +1,3 @@
 0001-board-add-ugoos-am6b-plus.patch
 0002-ci-add-ugoos-am6b-plus-image-workflow.patch
+0003-board-configure-s922x-j-signed-apt-repository.patch

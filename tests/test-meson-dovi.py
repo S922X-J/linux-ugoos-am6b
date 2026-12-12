@@ -103,6 +103,9 @@ typedef struct { int dummy; } spinlock_t;
 """,
     "linux/errno.h": """#ifndef _SHIM_LINUX_ERRNO_H
 #define _SHIM_LINUX_ERRNO_H
+#ifdef __linux__
+#include_next <linux/errno.h>
+#endif
 #include <errno.h>
 #ifndef EOPNOTSUPP
 #define EOPNOTSUPP 95

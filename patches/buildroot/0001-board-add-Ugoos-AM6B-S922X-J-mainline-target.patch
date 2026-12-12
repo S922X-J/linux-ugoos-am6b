@@ -28,7 +28,7 @@ Assisted-by: Antigravity:gemini-4-neon-high
  board/ugoos/am6b-plus/cfgload.cmd             |  16 +
  board/ugoos/am6b-plus/genimage.cfg            |  29 +
  board/ugoos/am6b-plus/linux.fragment          |  47 +
- ...-add-DRMPRIME-export-and-Amlogic-FBC.patch | 934 ++++++++++++++++++
+ ...-add-DRMPRIME-export-and-Amlogic-FBC.patch | 941 ++++++++++++++++++
  board/ugoos/am6b-plus/post-build.sh           |  32 +
  board/ugoos/am6b-plus/post-image.sh           |  19 +
  board/ugoos/am6b-plus/readme.txt              |  34 +
@@ -41,7 +41,7 @@ Assisted-by: Antigravity:gemini-4-neon-high
  .../ugoos-am6b-plus/ugoos-am6b-plus.conf      |  64 ++
  .../axg-sound-card/UGOOS-AM6B-PLUS.conf       |   1 +
  configs/ugoos_am6b_plus_defconfig             |  75 ++
- 16 files changed, 1508 insertions(+)
+ 16 files changed, 1515 insertions(+)
  create mode 100644 board/ugoos/am6b-plus/cfgload.cmd
  create mode 100644 board/ugoos/am6b-plus/genimage.cfg
  create mode 100644 board/ugoos/am6b-plus/linux.fragment
@@ -174,7 +174,7 @@ new file mode 100644
 index 00000000..e422a031
 --- /dev/null
 +++ b/board/ugoos/am6b-plus/patches/ffmpeg/0001-avcodec-v4l2_m2m-add-DRMPRIME-export-and-Amlogic-FBC.patch
-@@ -0,0 +1,934 @@
+@@ -0,0 +1,941 @@
 +From fc55e5e5da1775637465064de4ea9f6070f8885c Mon Sep 17 00:00:00 2001
 +From: Steve Hay <github@stevenhay.com>
 +Date: Fri, 11 Dec 2026 22:02:24 -0500
@@ -198,7 +198,7 @@ index 00000000..e422a031
 +
 +Assisted-by: Antigravity:gemini-4-neon-high
 +---
-+ libavcodec/v4l2_buffers.c | 150 +++++++++++++++++++++++++++-
++ libavcodec/v4l2_buffers.c | 157 +++++++++++++++++++++++++++-
 + libavcodec/v4l2_buffers.h |   3 +-
 + libavcodec/v4l2_context.c | 205 +++++++++++++++++++++++++++++++++++++-
 + libavcodec/v4l2_context.h |  18 ++++
@@ -207,7 +207,7 @@ index 00000000..e422a031
 + libavcodec/v4l2_m2m.c     |  34 +++++--
 + libavcodec/v4l2_m2m.h     |   1 +
 + libavcodec/v4l2_m2m_dec.c |  95 +++++++++++++-----
-+ 9 files changed, 576 insertions(+), 47 deletions(-)
++ 9 files changed, 583 insertions(+), 47 deletions(-)
 +
 +diff --git a/libavcodec/v4l2_buffers.c b/libavcodec/v4l2_buffers.c
 +index 3b79152..47d6800 100644
@@ -361,7 +361,7 @@ index 00000000..e422a031
 +     if (ret)
 +         return ret;
 + 
-+@@ -544,25 +665,46 @@ int ff_v4l2_buffer_initialize(V4L2Buffer* avbuf, int index)
++@@ -544,25 +665,53 @@ int ff_v4l2_buffer_initialize(V4L2Buffer* avbuf, int index)
 +         avbuf->num_planes = 1;
 + 
 +     for (i = 0; i < avbuf->num_planes; i++) {
@@ -380,13 +380,20 @@ index 00000000..e422a031
 ++                .type  = ctx->type,
 ++                .index = index,
 ++                .plane = i,
+++#ifdef O_CLOEXEC
 ++                .flags = O_RDONLY | O_CLOEXEC,
+++#else
+++                .flags = O_RDONLY,
+++#endif
 ++            };
 ++
 ++            ret = ioctl(buf_to_m2mctx(avbuf)->fd, VIDIOC_EXPBUF, &expbuf);
 ++            if (ret < 0)
 ++                return AVERROR(errno);
 ++
+++#ifndef O_CLOEXEC
+++            fcntl(expbuf.fd, F_SETFD, FD_CLOEXEC);
+++#endif
 ++            avbuf->plane_info[i].fd = expbuf.fd;
 ++            continue;
 ++        }

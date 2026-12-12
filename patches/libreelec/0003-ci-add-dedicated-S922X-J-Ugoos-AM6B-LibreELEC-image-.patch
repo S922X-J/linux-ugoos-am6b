@@ -19,8 +19,8 @@ push.
 
 Assisted-by: Antigravity:gemini-4-neon-high
 ---
- .github/workflows/build-am6b-plus.yml | 175 ++++++++++++++++++++++++++
- 1 file changed, 175 insertions(+)
+ .github/workflows/build-am6b-plus.yml | 203 ++++++++++++++++++++++++++
+ 1 file changed, 203 insertions(+)
  create mode 100644 .github/workflows/build-am6b-plus.yml
 
 diff --git a/.github/workflows/build-am6b-plus.yml b/.github/workflows/build-am6b-plus.yml
@@ -28,7 +28,7 @@ new file mode 100644
 index 0000000..11cb706
 --- /dev/null
 +++ b/.github/workflows/build-am6b-plus.yml
-@@ -0,0 +1,194 @@
+@@ -0,0 +1,203 @@
 +name: Build Ugoos AM6B+ LibreELEC Image
 +
 +on:
@@ -221,5 +221,14 @@ index 0000000..11cb706
 +          - **Commit:** \`${GITHUB_SHA}\`
 +          EOF
 +          )
-+          gh release create nightly --prerelease --target "${GITHUB_SHA}" --title "${TITLE}" --notes "${NOTES}" dist/* \
-+            || (gh release edit nightly --prerelease --target "${GITHUB_SHA}" --title "${TITLE}" --notes "${NOTES}" && gh release upload nightly --clobber dist/*)
++          if gh release view nightly >/dev/null 2>&1; then
++            for old in $(gh release view nightly --json assets --jq '.assets[].name' 2>/dev/null || true); do
++              case "${old}" in
++                *.img.gz|*.tar) gh release delete-asset nightly "${old}" --yes || true ;;
++              esac
++            done
++            gh release edit nightly --prerelease --target "${GITHUB_SHA}" --title "${TITLE}" --notes "${NOTES}"
++            gh release upload nightly --clobber dist/*
++          else
++            gh release create nightly --prerelease --target "${GITHUB_SHA}" --title "${TITLE}" --notes "${NOTES}" dist/*
++          fi

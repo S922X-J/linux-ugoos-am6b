@@ -21,9 +21,9 @@ push.
 
 Assisted-by: Antigravity:gemini-4-neon-high
 ---
- .github/workflows/build-am6b-plus.yml | 148 ++++++++++++++++++++++++++
+ .github/workflows/build-am6b-plus.yml | 180 ++++++++++++++++++++++++++
  .github/workflows/repo-lockdown.yml   |  25 -----
- 2 files changed, 148 insertions(+), 25 deletions(-)
+ 2 files changed, 180 insertions(+), 25 deletions(-)
  create mode 100644 .github/workflows/build-am6b-plus.yml
  delete mode 100644 .github/workflows/repo-lockdown.yml
 
@@ -32,7 +32,7 @@ new file mode 100644
 index 00000000..e55774ca
 --- /dev/null
 +++ b/.github/workflows/build-am6b-plus.yml
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,180 @@
 +name: Build Ugoos AM6B+ Buildroot Image
 +
 +on:
@@ -120,13 +120,15 @@ index 00000000..e55774ca
 +          echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
 +
 +      - name: Restore Buildroot dl/ and ccache
-+        uses: actions/cache@v4
++        id: br-cache
++        uses: actions/cache/restore@v4
 +        with:
 +          path: |
 +            dl
 +            ~/.buildroot-ccache
-+          key: br-am6b-aarch64-${{ hashFiles('configs/ugoos_am6b_plus_defconfig', 'board/ugoos/am6b-plus/linux.fragment') }}-${{ steps.kref.outputs.sha }}
++          key: br-am6b-aarch64-${{ hashFiles('configs/ugoos_am6b_plus_defconfig', 'board/ugoos/am6b-plus/linux.fragment') }}-${{ steps.kref.outputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 +          restore-keys: |
++            br-am6b-aarch64-${{ hashFiles('configs/ugoos_am6b_plus_defconfig', 'board/ugoos/am6b-plus/linux.fragment') }}-${{ steps.kref.outputs.sha }}-
 +            br-am6b-aarch64-${{ hashFiles('configs/ugoos_am6b_plus_defconfig', 'board/ugoos/am6b-plus/linux.fragment') }}-
 +            br-am6b-aarch64-
 +
@@ -181,6 +183,16 @@ index 00000000..e55774ca
 +            No SSH keys are baked into this public image. After flashing `.img.xz` to USB/microSD:
 +            1. Mount the FAT32 `BOOT` partition and copy your SSH public key(s) into `authorized_keys` at its root.
 +            2. Boot the AM6B+; `am6b-boot-ssh-key.service` imports `/boot/authorized_keys` into `/root/.ssh/authorized_keys` before `sshd.service` starts.
++
++      - name: Save Buildroot dl/ and ccache
++        if: ${{ !cancelled() }}
++        continue-on-error: true
++        uses: actions/cache/save@v4
++        with:
++          path: |
++            dl
++            ~/.buildroot-ccache
++          key: br-am6b-aarch64-${{ hashFiles('configs/ugoos_am6b_plus_defconfig', 'board/ugoos/am6b-plus/linux.fragment') }}-${{ steps.kref.outputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 +
 +      - name: Publish rolling nightly prerelease
 +        if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')

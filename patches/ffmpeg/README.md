@@ -31,7 +31,15 @@ DMA-BUF export on `*_v4l2m2m` hardware decoders (including Amlogic `meson-vdec`
 4. **Direct `VIDIOC_G_SELECTION(V4L2_SEL_TGT_COMPOSE)` Visible Crop:**
    - Queries `VIDIOC_G_SELECTION(V4L2_SEL_TGT_COMPOSE)` directly without
      requiring `VIDIOC_S_SELECTION` (which `meson-vdec` does not implement),
-     cropping padded coded surfaces (e.g. `3840x2176 -> 3840x2160`).
+     cropping padded coded surfaces (e.g. `3840x2176 -> 3840x2160`) and
+     populating `AVFrame->crop_left` / `AVFrame->crop_top` for non-zero
+     left/top conformance crop windows.
+5. **APT Pin-Priority `1001` (`s922x-j-ffmpeg.pref`):**
+   - Prevents Ubuntu Noble security updates (`7:6.1.1-3ubuntu5.1 >
+     7:6.1.1-3ubuntu5+am6b*`) from silently clobbering `S922X-J` `ffmpeg` /
+     `libav*` packages and breaking `AM21C10`/`DRM_PRIME`. Installed
+     automatically by `build-ffmpeg-noble.sh --install` (or standalone via
+     `--install-apt-pin`) and integrated into `s922x-j-archive-keyring`.
 
 ## Building on Armbian Noble (AM6B+)
 

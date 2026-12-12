@@ -1,6 +1,6 @@
-From 152bc8cea97af0a6529f1917b2edafd701c0f2eb Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Steve Hay <github@stevenhay.com>
-Date: Fri, 11 Dec 2026 21:14:31 -0500
+Date: Sat, 12 Dec 2026 12:43:51 -0500
 Subject: [PATCH] avcodec/v4l2_m2m: add DRM_PRIME export and Amlogic FBC
  (AM21C/AM21C10)
 
@@ -32,27 +32,30 @@ Ubuntu Noble):
   AVCOL_TRC_SMPTE2084.
 - Query VIDIOC_G_SELECTION(V4L2_SEL_TGT_COMPOSE) directly without
   requiring VIDIOC_S_SELECTION so drivers implementing only g_selection
-  (such as meson-vdec) crop padded frames (e.g. 3840x2176 -> 3840x2160).
+  (such as meson-vdec) crop padded frames (e.g. 3840x2176 -> 3840x2160),
+  and preserve non-zero sel.r.left / sel.r.top offsets in V4L2Context
+  and AVFrame->crop_left / AVFrame->crop_top (with bounds checks against
+  coded dimensions).
 
-Verification: Verified clean zero-fuzz / zero-offset patch application
-against upstream FFmpeg n6.1.1 sources; arm64 Ubuntu Noble build and
-live AM6B+ playback testing pending.
+Verification: Verified clean --fuzz=0 and git apply --whitespace=error-all
+against upstream FFmpeg n6.1.1 sources; arm64 Ubuntu Noble package rebuild
+and live AM6B+ verification pending.
 
 Assisted-by: Antigravity:gemini-4-neon-high
 ---
- libavcodec/v4l2_buffers.c | 160 +++++++++++++++++++++++++++-
+ libavcodec/v4l2_buffers.c | 168 +++++++++++++++++++++++++++-
  libavcodec/v4l2_buffers.h |   3 +-
- libavcodec/v4l2_context.c | 205 +++++++++++++++++++++++++++++++++++++-
- libavcodec/v4l2_context.h |  18 ++++
- libavcodec/v4l2_fmt.c     | 107 ++++++++++++++++++++
+ libavcodec/v4l2_context.c | 225 +++++++++++++++++++++++++++++++++++++-
+ libavcodec/v4l2_context.h |  19 ++++
+ libavcodec/v4l2_fmt.c     | 107 ++++++++++++++++++
  libavcodec/v4l2_fmt.h     |  10 ++
- libavcodec/v4l2_m2m.c     |  34 +++++--
+ libavcodec/v4l2_m2m.c     |  34 ++++--
  libavcodec/v4l2_m2m.h     |   1 +
- libavcodec/v4l2_m2m_dec.c |  95 +++++++++++++-----
- 9 files changed, 586 insertions(+), 47 deletions(-)
+ libavcodec/v4l2_m2m_dec.c |  95 +++++++++++-----
+ 9 files changed, 613 insertions(+), 49 deletions(-)
 
 diff --git a/libavcodec/v4l2_buffers.c b/libavcodec/v4l2_buffers.c
-index 2277135..bf4f480 100644
+index 2277135..0cd5ab5 100644
 --- a/libavcodec/v4l2_buffers.c
 +++ b/libavcodec/v4l2_buffers.c
 @@ -28,9 +28,12 @@
@@ -212,7 +215,22 @@ index 2277135..bf4f480 100644
      if (ret)
          return ret;
  
-@@ -520,25 +644,53 @@ int ff_v4l2_buffer_initialize(V4L2Buffer* avbuf, int index)
+@@ -437,8 +561,12 @@ int ff_v4l2_buffer_buf_to_avframe(AVFrame *frame, V4L2Buffer *avbuf)
+     frame->pkt_dts = AV_NOPTS_VALUE;
+ 
+     /* these values are updated also during re-init in v4l2_process_driver_event */
+-    frame->height = avbuf->context->height;
+-    frame->width = avbuf->context->width;
++    frame->height      = avbuf->context->height + avbuf->context->crop_top;
++    frame->width       = avbuf->context->width  + avbuf->context->crop_left;
++    frame->crop_left   = avbuf->context->crop_left;
++    frame->crop_top    = avbuf->context->crop_top;
++    frame->crop_right  = 0;
++    frame->crop_bottom = 0;
+     frame->sample_aspect_ratio = avbuf->context->sample_aspect_ratio;
+ 
+     /* 3. report errors upstream */
+@@ -520,25 +648,53 @@ int ff_v4l2_buffer_initialize(V4L2Buffer* avbuf, int index)
          avbuf->num_planes = 1;
  
      for (i = 0; i < avbuf->num_planes; i++) {
@@ -288,7 +306,7 @@ index 3d2ff1b..46fb929 100644
  
      int num_planes;
 diff --git a/libavcodec/v4l2_context.c b/libavcodec/v4l2_context.c
-index f20f713..b0f6e1c 100644
+index f20f713..506c1e6 100644
 --- a/libavcodec/v4l2_context.c
 +++ b/libavcodec/v4l2_context.c
 @@ -21,6 +21,7 @@
@@ -388,7 +406,7 @@ index f20f713..b0f6e1c 100644
      int ret;
  
      ret = ioctl(s->fd, VIDIOC_DQEVENT, &evt);
-@@ -200,9 +275,27 @@ static int v4l2_handle_event(V4L2Context *ctx)
+@@ -200,9 +275,38 @@ static int v4l2_handle_event(V4L2Context *ctx)
          return 0;
      }
  
@@ -398,10 +416,19 @@ index f20f713..b0f6e1c 100644
 +    sel.type   = V4L2_BUF_TYPE_VIDEO_CAPTURE;
 +    sel.target = V4L2_SEL_TGT_COMPOSE;
 +    if (ioctl(s->fd, VIDIOC_G_SELECTION, &sel) == 0 &&
++        sel.r.left >= 0 && sel.r.top >= 0 &&
 +        sel.r.width > 0 && sel.r.height > 0) {
-+        sel_ok = 1;
-+        crop_changed = (sel.r.width != s->capture.width ||
-+                        sel.r.height != s->capture.height);
++        unsigned int coded_w = v4l2_get_width(&cap_fmt);
++        unsigned int coded_h = v4l2_get_height(&cap_fmt);
++
++        if ((!coded_w || (unsigned int)sel.r.left + sel.r.width <= coded_w) &&
++            (!coded_h || (unsigned int)sel.r.top + sel.r.height <= coded_h)) {
++            sel_ok = 1;
++            crop_changed = (sel.r.width != s->capture.width ||
++                            sel.r.height != s->capture.height ||
++                            (size_t)sel.r.left != s->capture.crop_left ||
++                            (size_t)sel.r.top != s->capture.crop_top);
++        }
 +    }
 +
 +    res_changed = v4l2_resolution_changed(&s->capture, &cap_fmt);
@@ -414,12 +441,14 @@ index f20f713..b0f6e1c 100644
 +    }
 +
 +    if (res_changed || fmt_changed || drm_changed || crop_changed) {
-+        s->capture.height = sel_ok ? sel.r.height : v4l2_get_height(&cap_fmt);
-+        s->capture.width  = sel_ok ? sel.r.width  : v4l2_get_width(&cap_fmt);
++        s->capture.height    = sel_ok ? sel.r.height : v4l2_get_height(&cap_fmt);
++        s->capture.width     = sel_ok ? sel.r.width  : v4l2_get_width(&cap_fmt);
++        s->capture.crop_left = sel_ok ? (size_t)sel.r.left : 0;
++        s->capture.crop_top  = sel_ok ? (size_t)sel.r.top  : 0;
          s->capture.sample_aspect_ratio = v4l2_get_sar(&s->capture);
      } else {
          v4l2_start_decode(ctx);
-@@ -452,11 +545,17 @@ static int v4l2_release_buffers(V4L2Context* ctx)
+@@ -452,11 +556,17 @@ static int v4l2_release_buffers(V4L2Context* ctx)
      for (i = 0; i < ctx->num_buffers; i++) {
          V4L2Buffer *buffer = &ctx->buffers[i];
  
@@ -439,7 +468,7 @@ index f20f713..b0f6e1c 100644
          }
      }
  
-@@ -508,6 +607,10 @@ static int v4l2_get_raw_format(V4L2Context* ctx, enum AVPixelFormat *p)
+@@ -508,6 +618,10 @@ static int v4l2_get_raw_format(V4L2Context* ctx, enum AVPixelFormat *p)
              return AVERROR(EINVAL);
  
          pixfmt = ff_v4l2_format_v4l2_to_avfmt(fdesc.pixelformat, AV_CODEC_ID_RAWVIDEO);
@@ -450,27 +479,36 @@ index f20f713..b0f6e1c 100644
          ret = v4l2_try_raw_format(ctx, pixfmt);
          if (ret){
              fdesc.index++;
-@@ -695,6 +798,92 @@ int ff_v4l2_context_set_format(V4L2Context* ctx)
+@@ -695,6 +809,101 @@ int ff_v4l2_context_set_format(V4L2Context* ctx)
      return ioctl(ctx_to_m2mctx(ctx)->fd, VIDIOC_S_FMT, &ctx->format);
  }
  
 +void ff_v4l2_context_get_selection(V4L2Context* ctx)
 +{
 +    V4L2m2mContext *s = ctx_to_m2mctx(ctx);
++    unsigned int coded_w = v4l2_get_width(&ctx->format);
++    unsigned int coded_h = v4l2_get_height(&ctx->format);
 +    struct v4l2_selection sel = {
 +        .type   = V4L2_BUF_TYPE_VIDEO_CAPTURE,
 +        .target = V4L2_SEL_TGT_COMPOSE,
 +    };
 +
 +    if (ioctl(s->fd, VIDIOC_G_SELECTION, &sel) == 0 &&
-+        sel.r.width > 0 && sel.r.height > 0) {
++        sel.r.left >= 0 && sel.r.top >= 0 &&
++        sel.r.width > 0 && sel.r.height > 0 &&
++        (!coded_w || (unsigned int)sel.r.left + sel.r.width <= coded_w) &&
++        (!coded_h || (unsigned int)sel.r.top + sel.r.height <= coded_h)) {
 +        av_log(logger(ctx), AV_LOG_DEBUG, "%s compose selection %ux%u+%d+%d\n",
 +               ctx->name, sel.r.width, sel.r.height, sel.r.left, sel.r.top);
-+        ctx->width  = sel.r.width;
-+        ctx->height = sel.r.height;
++        ctx->width     = sel.r.width;
++        ctx->height    = sel.r.height;
++        ctx->crop_left = (size_t)sel.r.left;
++        ctx->crop_top  = (size_t)sel.r.top;
 +    } else {
-+        ctx->width  = v4l2_get_width(&ctx->format);
-+        ctx->height = v4l2_get_height(&ctx->format);
++        ctx->width     = coded_w;
++        ctx->height    = coded_h;
++        ctx->crop_left = 0;
++        ctx->crop_top  = 0;
 +    }
 +}
 +
@@ -543,7 +581,7 @@ index f20f713..b0f6e1c 100644
  void ff_v4l2_context_release(V4L2Context* ctx)
  {
      int ret;
-@@ -741,6 +930,12 @@ int ff_v4l2_context_init(V4L2Context* ctx)
+@@ -741,6 +950,12 @@ int ff_v4l2_context_init(V4L2Context* ctx)
          return AVERROR(ENOMEM);
      }
  
@@ -557,10 +595,18 @@ index f20f713..b0f6e1c 100644
          ctx->buffers[i].context = ctx;
          ret = ff_v4l2_buffer_initialize(&ctx->buffers[i], i);
 diff --git a/libavcodec/v4l2_context.h b/libavcodec/v4l2_context.h
-index 6f7460c..3334008 100644
+index 6f7460c..8e23cc7 100644
 --- a/libavcodec/v4l2_context.h
 +++ b/libavcodec/v4l2_context.h
-@@ -120,6 +120,24 @@ int ff_v4l2_context_set_format(V4L2Context* ctx);
+@@ -70,6 +70,7 @@ typedef struct V4L2Context {
+      * or accepts (in case of an output context, e.g. when encoding).
+      */
+     int width, height;
++    size_t crop_left, crop_top;
+     AVRational sample_aspect_ratio;
+ 
+     /**
+@@ -120,6 +121,24 @@ int ff_v4l2_context_set_format(V4L2Context* ctx);
   */
  int ff_v4l2_context_get_format(V4L2Context* ctx, int probe);
  
@@ -966,4 +1012,4 @@ index aa2d759..29bb005 100644
 +        .hw_configs     = v4l2_m2m_hw_configs, \
          .p.wrapper_name = "v4l2m2m", \
      }
- 
+

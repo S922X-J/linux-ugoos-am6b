@@ -1,0 +1,6 @@
+# Pin S922X-J patched FFmpeg 6.1.1 packages above Ubuntu Noble security/updates
+# (7:6.1.1-3ubuntu5+am6b11 < 7:6.1.1-3ubuntu5.1 would otherwise clobber
+# libavcodec60 and break zero-copy V4L2-M2M DRM_PRIME / AM21C10 playback).
+Package: ffmpeg libavcodec60 libavcodec-extra60 libavcodec-extra libavdevice60 libavfilter9 libavfilter-extra9 libavfilter-extra libavformat60 libavutil58 libpostproc57 libswresample4 libswscale7
+Pin: release o=S922X-J
+Pin-Priority: 1001

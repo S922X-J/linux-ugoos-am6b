@@ -14,8 +14,9 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "$0")" && pwd -P)
 WORK_DIR=""
 SOURCE_DIR=""
 INSTALL_DEBS=0
+INSTALL_APT_PIN=0
 JOBS=$(nproc 2>/dev/null || echo 4)
-DEB_SUFFIX="am6b1"
+DEB_SUFFIX="am6b2"
 
 usage() {
     cat <<EOF
@@ -31,6 +32,9 @@ Options:
                        (default: fetch via 'apt-get source ffmpeg')
   --jobs N             Parallel build jobs (default: ${JOBS})
   --install            Install the resulting libav*/ffmpeg .deb packages via apt
+                       and install /etc/apt/preferences.d/s922x-j-ffmpeg.pref
+  --install-apt-pin    Install /etc/apt/preferences.d/s922x-j-ffmpeg.pref
+                       (Pin-Priority: 1001 for Origin S922X-J) without building
   -h, --help           Show this help message
 EOF
 }
@@ -63,6 +67,11 @@ while [ "$#" -gt 0 ]; do
             ;;
         --install)
             INSTALL_DEBS=1
+            INSTALL_APT_PIN=1
+            shift
+            ;;
+        --install-apt-pin)
+            INSTALL_APT_PIN=1
             shift
             ;;
         -h|--help)
@@ -74,6 +83,22 @@ while [ "$#" -gt 0 ]; do
             ;;
     esac
 done
+
+install_apt_pin() {
+    local pref_src="${SCRIPT_DIR}/s922x-j-ffmpeg.pref"
+    local pref_dst="/etc/apt/preferences.d/s922x-j-ffmpeg.pref"
+
+    [ "$(id -u)" -eq 0 ] || die "Installing APT pin requires root"
+    [ -f "${pref_src}" ] || die "Missing ${pref_src}"
+    install -d -m 0755 /etc/apt/preferences.d
+    install -m 0644 "${pref_src}" "${pref_dst}"
+    info "Installed APT pin ${pref_dst} (Pin-Priority: 1001 for Origin S922X-J)"
+}
+
+if [ "${INSTALL_APT_PIN}" -eq 1 ] && [ -z "${WORK_DIR}" ]; then
+    install_apt_pin
+    exit 0
+fi
 
 [ -n "${WORK_DIR}" ] || { usage >&2; die "--work-dir is required"; }
 [ -f "${SCRIPT_DIR}/series" ] || die "Missing ${SCRIPT_DIR}/series"
@@ -178,6 +203,9 @@ if [ "${INSTALL_DEBS}" -eq 1 ]; then
     done
     [ "${#RUNTIME_DEBS[@]}" -gt 0 ] || die "No runtime FFmpeg .deb packages matched in ${OUT_DIR}"
     apt-get install -y --allow-downgrades "${RUNTIME_DEBS[@]}"
+    if [ "${INSTALL_APT_PIN}" -eq 1 ]; then
+        install_apt_pin
+    fi
     info "Installed ${#RUNTIME_DEBS[@]} packages. Verify with: ffmpeg -decoders | grep v4l2m2m"
 else
     echo

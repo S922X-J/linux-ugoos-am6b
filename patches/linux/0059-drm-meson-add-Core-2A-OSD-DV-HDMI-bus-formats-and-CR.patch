@@ -1,40 +1,56 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Steve Hay <github@stevenhay.com>
-Date: Thu, 10 Dec 2026 15:19:30 +0000
+Date: Fri, 11 Dec 2026 02:02:49 -0500
 Subject: [PATCH] drm/meson: add Core 2A OSD, DV HDMI bus formats, and CRTC
  teardown
 
 Complete the G12A/G12B Dolby Vision display path:
 
 - Program Core 2A (0x3400) for SDR OSD1 graphics blending when OSD1 is
-  active, preserving the G12A/G12B SWAP_CTRL5 (0xa8000000) and aliased
-  REG_START+1 control write sequence, tracking per-core Core 2A LUT
-  programming, and dynamically controlling DOLBY_PATH_CTRL bit 2.
-- Pulse VIU_SW_RESET bit 1 via RMW before first Core 1A activation, fix
-  Core 1A SWAP_CTRL0 EL/halfsize bits, and add synchronous
-  meson_dovi_hw_disable() called on CRTC atomic_disable alongside clearing
-  the custom HDMI VSIF.
-- Negotiate zero-CSC MEDIA_BUS_FMT_RGB888_1X24 (with VPU rounding and
-  dithering disabled to preserve embedded metadata LSBs) for TV-LED Dolby
-  Vision, MEDIA_BUS_FMT_UYVY12_1X24 for LLDV YUV422, and RGB formats for
-  LLDV RGB444 while keeping existing non-DV YUV negotiation unchanged.
-- Trigger CRTC mode_changed and re-run drm_atomic_helper_check_modeset()
-  in a custom mode_config.atomic_check hook when switching across Dolby
-  Vision wire-format boundaries so connectors, bridges, and planes are
-  added to the atomic state.
+  active, unbypassing DOLBY_PATH_CTRL before Core 1A/2A reset and LUT DMA,
+  pulsing VIU_SW_RESET BIT(2) and reloading Core 2A LUTs for the first
+  2 VSYNCs after enable without clearing CORE2A_DMA_CTRL, deriving OSD
+  dimensions from OSD1 blender output (osb_blend0_size, matching G12B
+  hardware topology) with sub-1080p clamping to 1920x1080, setting G12B
+  SWAP_CTRL3 (0x00100018), SWAP_CTRL4 (0x00100010 for >1440p 4K OSD to
+  preserve 2160p60 VBLANK margin, 0x00100020 otherwise), and SWAP_CTRL5
+  (0xa8000000), preserving the aliased REG_START+1 control write sequence,
+  and dynamically gating DOLBY_PATH_CTRL bit 2.
+- Pulse VIU_SW_RESET BIT(1) via RMW during Core 1A 2-VSYNC enable
+  reconfig, fix Core 1A SWAP_CTRL0 EL/halfsize bits, hold the CRTC
+  dovi_vblank_ref across steady-state VSYNCs while TV-LED tunnel Core 3
+  metadata re-arm is active (meson_dovi_needs_vsync_rearm), and add
+  synchronous meson_dovi_hw_disable() called on CRTC atomic_disable
+  alongside clearing the custom HDMI VSIF, cached VSIF length, and any
+  DOVI-synthesized HDR10 DRM InfoFrame.
+- Wire meson_encoder_hdmi_update_dovi_hdr() for DV-to-HDR10 DRM InfoFrame
+  output and negotiate the required HDMI bus format for each Dolby Vision
+  mode (8-bit RGB for TV-LED tunnel, 12-bit YUV 4:2:2 for LLDV YUV422,
+  12-bit RGB for LLDV RGB444, 10-bit YUV 4:2:0/4:4:4 for HDR10) with
+  yuv_input_bus_wired enabled on G12A/G12B meson_dw_hdmi so zero-CSC RGB
+  DV transport maps onto the YUV444 DW-HDMI input pins, forcing a CRTC
+  mode_changed transitions when switching across Dolby Vision wire-format
+  boundaries so connectors, bridges, and planes are added to the atomic
+  state.
 
-Signed-off-by: Steve Hay <github@stevenhay.com>
+Verification: patch-series and checkpatch checks; Colima arm64 W=1 build
+and live AM6B+ Gate-4c visual re-test pending (human review/sign-off
+required before upstreaming).
+
+Assisted-by: Antigravity:gemini-4-neon-high
 ---
- drivers/gpu/drm/meson/meson_crtc.c         |  17 +++
+ drivers/gpu/drm/meson/meson_crtc.c         |  20 ++-
  drivers/gpu/drm/meson/meson_crtc.h         |   5 +
- drivers/gpu/drm/meson/meson_dovi.h         |   6 ++
- drivers/gpu/drm/meson/meson_dovi_hw.c      | 119 +++++++++++++++++++--
- drivers/gpu/drm/meson/meson_drv.c          |  59 +++++++++-
- drivers/gpu/drm/meson/meson_encoder_hdmi.c |  50 ++++++++-
- 6 files changed, 242 insertions(+), 14 deletions(-)
+ drivers/gpu/drm/meson/meson_dovi.h         |   7 +
+ drivers/gpu/drm/meson/meson_dovi_hw.c      | 173 +++++++++++++++++++--
+ drivers/gpu/drm/meson/meson_drv.c          |  59 ++++++-
+ drivers/gpu/drm/meson/meson_dw_hdmi.c      |   1 +
+ drivers/gpu/drm/meson/meson_encoder_hdmi.c |  75 ++++++++-
+ drivers/gpu/drm/meson/meson_encoder_hdmi.h |   2 +
+ 8 files changed, 322 insertions(+), 20 deletions(-)
 
 diff --git a/drivers/gpu/drm/meson/meson_crtc.c b/drivers/gpu/drm/meson/meson_crtc.c
-index e7dc1dc..c055d21 100644
+index befce021abd7..ebd15c2a55bc 100644
 --- a/drivers/gpu/drm/meson/meson_crtc.c
 +++ b/drivers/gpu/drm/meson/meson_crtc.c
 @@ -43,6 +43,15 @@ struct meson_crtc_state {
@@ -53,7 +69,7 @@ index e7dc1dc..c055d21 100644
  struct meson_crtc {
  	struct drm_crtc base;
  	struct drm_pending_vblank_event *event;
-@@ -281,6 +290,14 @@ static void meson_g12a_crtc_atomic_disable(struct drm_crtc *crtc,
+@@ -281,6 +290,15 @@ static void meson_g12a_crtc_atomic_disable(struct drm_crtc *crtc,
  	priv->viu.vd1_enabled = false;
  	priv->viu.vd1_commit = false;
  
@@ -62,14 +78,24 @@ index e7dc1dc..c055d21 100644
 +		if (priv->dovi->vsi_sent) {
 +			meson_encoder_hdmi_update_vsi(priv, NULL, 0);
 +			priv->dovi->vsi_sent = false;
++			priv->dovi->last_vsi_len = 0;
 +		}
 +	}
 +
  	if (crtc->state->event && !crtc->state->active) {
  		spin_lock_irq(&crtc->dev->event_lock);
  		drm_crtc_send_vblank_event(crtc, crtc->state->event);
+@@ -873,7 +891,7 @@ void meson_crtc_irq(struct meson_drm *priv)
+ 		drm_crtc_vblank_put(priv->crtc);
+ 		meson_crtc->event = NULL;
+ 	}
+-	if (meson_crtc->dovi_vblank_ref) {
++	if (meson_crtc->dovi_vblank_ref && !meson_dovi_needs_vsync_rearm(priv)) {
+ 		meson_crtc->dovi_vblank_ref = false;
+ 		drm_crtc_vblank_put(priv->crtc);
+ 	}
 diff --git a/drivers/gpu/drm/meson/meson_crtc.h b/drivers/gpu/drm/meson/meson_crtc.h
-index 8e3998c..dd7548c 100644
+index 8e3998cabf14..dd7548c0276f 100644
 --- a/drivers/gpu/drm/meson/meson_crtc.h
 +++ b/drivers/gpu/drm/meson/meson_crtc.h
 @@ -11,9 +11,14 @@
@@ -88,28 +114,36 @@ index 8e3998c..dd7548c 100644
  void meson_crtc_irq(struct meson_drm *priv);
  
 diff --git a/drivers/gpu/drm/meson/meson_dovi.h b/drivers/gpu/drm/meson/meson_dovi.h
-index 6b2a766..203d057 100644
+index a0efca1a372b..0f0a08b76db1 100644
 --- a/drivers/gpu/drm/meson/meson_dovi.h
 +++ b/drivers/gpu/drm/meson/meson_dovi.h
-@@ -481,6 +481,7 @@ struct meson_dovi_ctx {
- 	bool pending_commit;
+@@ -511,6 +511,7 @@ struct meson_dovi_ctx {
  	bool pending_disable;
  	bool lut_dirty;
-+	bool core2a_lut_loaded;
+ 	u8 core1a_reconfig_cnt;
++	u8 core2a_reconfig_cnt;
+ 	bool core3_configured;
+ 	enum meson_dovi_core3_op_mode last_core3_op_mode;
+ 	u32 last_core3_w;
+@@ -518,6 +519,7 @@ struct meson_dovi_ctx {
+ 	struct meson_dovi_dm_reg3 last_dm_reg3;
+ 	u32 prev_core3_md_words;
+ 	bool last_vd1_en;
++	bool last_osd1_en;
  	bool vsi_sent;
- };
- 
-@@ -543,6 +544,7 @@ int meson_dovi_prepare_frame(struct meson_drm *priv,
- 			     u8 *vsif_out, size_t *vsif_len,
+ 	u8 last_vsi[32];
+ 	size_t last_vsi_len;
+@@ -605,6 +607,7 @@ int meson_dovi_prepare_frame(struct meson_drm *priv,
  			     bool *needs_vsync);
  void meson_dovi_hw_commit_vsync(struct meson_drm *priv);
+ bool meson_dovi_needs_vsync_rearm(struct meson_drm *priv);
 +void meson_dovi_hw_disable(struct meson_drm *priv);
  #else
  static inline int meson_dovi_init(struct meson_drm *priv)
  {
-@@ -581,6 +583,10 @@ static inline int meson_dovi_prepare_frame(struct meson_drm *priv,
- static inline void meson_dovi_hw_commit_vsync(struct meson_drm *priv)
+@@ -648,6 +651,10 @@ static inline bool meson_dovi_needs_vsync_rearm(struct meson_drm *priv)
  {
+ 	return false;
  }
 +
 +static inline void meson_dovi_hw_disable(struct meson_drm *priv)
@@ -119,18 +153,25 @@ index 6b2a766..203d057 100644
  
  #endif /* __MESON_DOVI_H */
 diff --git a/drivers/gpu/drm/meson/meson_dovi_hw.c b/drivers/gpu/drm/meson/meson_dovi_hw.c
-index 514fe2f..412e0c0 100644
+index ad04bf99aec6..2fc43cd15811 100644
 --- a/drivers/gpu/drm/meson/meson_dovi_hw.c
 +++ b/drivers/gpu/drm/meson/meson_dovi_hw.c
-@@ -5,6 +5,7 @@
-  */
+@@ -6,12 +6,14 @@
  
+ #include <linux/bits.h>
  #include <linux/device.h>
 +#include <linux/interrupt.h>
  #include <linux/io.h>
  #include <linux/slab.h>
  #include <linux/string.h>
-@@ -36,13 +37,21 @@ static void dovi_write_lut(struct meson_drm *priv, u32 dma_ctrl_reg,
+ 
+ #include "meson_dovi.h"
+ #include "meson_drv.h"
++#include "meson_encoder_hdmi.h"
+ #include "meson_registers.h"
+ 
+ static inline u32 dovi_rd(struct meson_drm *priv, u32 reg)
+@@ -160,7 +162,7 @@ static void dovi_write_lut(struct meson_drm *priv, u32 dma_ctrl_reg,
  
  static void dovi_commit_core1a(struct meson_drm *priv,
  			       const struct meson_dovi_ctrl_output *st,
@@ -139,6 +180,7 @@ index 514fe2f..412e0c0 100644
  {
  	const u32 *dm_words = (const u32 *)&st->dm_reg1;
  	const u32 *comp_words = (const u32 *)&st->comp_reg;
+@@ -169,6 +171,14 @@ static void dovi_commit_core1a(struct meson_drm *priv,
  	u32 bypass_flag = 0, swap0;
  	unsigned int i;
  
@@ -152,8 +194,8 @@ index 514fe2f..412e0c0 100644
 +
  	dovi_wr(priv, DOLBY_CORE1A_CLKGATE_CTRL, 0);
  	dovi_wr(priv, DOLBY_CORE1A_SWAP_CTRL1,
- 		((st->width + 0x80) << 16) | (st->height + 0x40));
-@@ -79,11 +88,52 @@ static void dovi_commit_core1a(struct meson_drm *priv,
+ 		((bl_w + 0x80) << 16) | (bl_h + 0x40));
+@@ -206,11 +216,67 @@ static void dovi_commit_core1a(struct meson_drm *priv,
  	if (st->el_active) {
  		swap0 |= BIT(1);
  		if (st->el_halfsize)
@@ -165,20 +207,35 @@ index 514fe2f..412e0c0 100644
  
 +static void dovi_commit_core2a(struct meson_drm *priv,
 +			       const struct meson_dovi_ctrl_output *st,
-+			       bool load_lut)
++			       bool reset, bool load_lut)
 +{
 +	const u32 *dm_words = (const u32 *)&st->dm_reg2;
++	u32 gw = st->osd_width ? st->osd_width : st->width;
++	u32 gh = st->osd_height ? st->osd_height : st->height;
 +	unsigned int i;
++
++	if (gw < 1920u && gh < 1080u) {
++		gw = 1920u;
++		gh = 1080u;
++	}
++
++	if (reset) {
++		/* Pulse G12A/G12B Core 2A soft reset (BIT(2)) via RMW */
++		writel_bits_relaxed(BIT(2), BIT(2),
++				    priv->io_base + _REG(VIU_SW_RESET));
++		writel_bits_relaxed(BIT(2), 0,
++				    priv->io_base + _REG(VIU_SW_RESET));
++	}
 +
 +	dovi_wr(priv, DOLBY_CORE2A_CLKGATE_CTRL, 0);
 +	dovi_wr(priv, DOLBY_CORE2A_SWAP_CTRL0, 0);
 +	dovi_wr(priv, DOLBY_CORE2A_SWAP_CTRL1,
-+		((st->width + 0x40) << 16) | (st->height + 0x80));
-+	dovi_wr(priv, DOLBY_CORE2A_SWAP_CTRL2, (st->width << 16) | st->height);
-+	dovi_wr(priv, DOLBY_CORE2A_SWAP_CTRL3, (0x10 << 16) | 0x10);
-+	dovi_wr(priv, DOLBY_CORE2A_SWAP_CTRL4, (0x08 << 16) | 0x08);
++		((gw + 0x40) << 16) | (gh + 0x80));
++	dovi_wr(priv, DOLBY_CORE2A_SWAP_CTRL2, (gw << 16) | gh);
++	dovi_wr(priv, DOLBY_CORE2A_SWAP_CTRL3, (0x10 << 16) | 0x18);
++	dovi_wr(priv, DOLBY_CORE2A_SWAP_CTRL4,
++		(0x10 << 16) | ((gh > 1440u) ? 0x10u : 0x20u));
 +	dovi_wr(priv, DOLBY_CORE2A_SWAP_CTRL5, 0xa8000000u);
-+	dovi_wr(priv, DOLBY_CORE2A_DMA_CTRL, 0);
 +
 +	/*
 +	 * Preserve exact G12A/G12B Core 2A control sequence: duplicate start,
@@ -204,100 +261,189 @@ index 514fe2f..412e0c0 100644
 +	dovi_wr(priv, DOLBY_CORE2A_SWAP_CTRL0, BIT(0));
 +}
 +
- static void dovi_commit_core3(struct meson_drm *priv,
- 			      const struct meson_dovi_ctrl_output *st)
+ static inline bool dovi_is_tunnel_mode(enum meson_dovi_core3_op_mode op_mode)
  {
-@@ -130,6 +180,7 @@ static void dovi_commit_core3(struct meson_drm *priv,
- static void dovi_hw_bypass(struct meson_drm *priv)
- {
+ 	return op_mode == MESON_DOVI_CORE3_YCC_TUNNEL_RGB8 ||
+@@ -321,6 +387,7 @@ static void dovi_hw_bypass(struct meson_drm *priv)
+ 	struct meson_dovi_ctx *ctx = priv->dovi;
+ 
  	dovi_wr(priv, DOLBY_CORE1A_SWAP_CTRL0, 0);
 +	dovi_wr(priv, DOLBY_CORE2A_SWAP_CTRL0, 0);
  	dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL0, 0);
+ 	dovi_wr(priv, DOLBY_CORE3_DIAG_CTRL, 0);
  	writel_bits_relaxed(DOLBY_BYPASS_EN(0xf), DOLBY_BYPASS_EN(0xf),
- 			    priv->io_base + _REG(DOLBY_PATH_CTRL));
-@@ -428,8 +479,10 @@ int meson_dovi_prepare_frame(struct meson_drm *priv,
+@@ -638,7 +705,8 @@ int meson_dovi_prepare_frame(struct meson_drm *priv,
+ 	unsigned long flags;
+ 	bool luts_changed = true, state_same = false, skip_commit = false;
+ 	bool vd1_en = priv->viu.vd1_enabled;
+-	u32 bl_w, bl_h;
++	bool osd1_en = priv->viu.osd1_enabled;
++	u32 bl_w, bl_h, osd_w, osd_h;
+ 	u8 next, in_use_a, in_use_s;
+ 	int ret;
  
- 	spin_lock_irqsave(&ctx->commit_lock, flags);
- 	ctx->staged_slot = next;
--	if (luts_changed)
-+	if (luts_changed) {
- 		ctx->lut_dirty = true;
-+		ctx->core2a_lut_loaded = false;
+@@ -655,6 +723,10 @@ int meson_dovi_prepare_frame(struct meson_drm *priv,
+ 	if (mode == MESON_DOVI_MODE_OFF || !rpu_buf || rpu_len == 0) {
+ 		bool queued_disable = false;
+ 
++		if (ctx->hdr10_if_sent) {
++			meson_encoder_hdmi_update_dovi_hdr(priv, NULL, 0);
++			ctx->hdr10_if_sent = false;
++		}
+ 		memset(ctx->parser.slot_valid, 0, sizeof(ctx->parser.slot_valid));
+ 		ctx->last_prepared_valid = false;
+ 		spin_lock_irqsave(&ctx->commit_lock, flags);
+@@ -681,9 +753,13 @@ int meson_dovi_prepare_frame(struct meson_drm *priv,
+ 	       priv->viu.vpp_line_in_length : width;
+ 	bl_h = (priv->viu.vd1_enabled && priv->viu.vpp_pic_in_height) ?
+ 	       priv->viu.vpp_pic_in_height : height;
++	osd_w = (priv->viu.osd1_enabled && priv->viu.osb_blend0_size) ?
++		(priv->viu.osb_blend0_size & 0xffffu) : width;
++	osd_h = (priv->viu.osd1_enabled && priv->viu.osb_blend0_size) ?
++		(priv->viu.osb_blend0_size >> 16) : height;
+ 
+ 	meson_dovi_fill_ctrl_input(ctx, &ctx->parsed, mode,
+-				   bl_w, bl_h, width, height,
++				   bl_w, bl_h, osd_w, osd_h,
+ 				   el_enabled, el_halfsize, &cin);
+ 
+ 	/* Pick a free triple-buffer slot not owned by VSYNC IRQ or staged */
+@@ -724,11 +800,21 @@ int meson_dovi_prepare_frame(struct meson_drm *priv,
+ 		*vsif_len = dst->vsif_len;
+ 	}
+ 
++	if (mode == MESON_DOVI_MODE_HDR10 && dst->hdr10_if_len > 0) {
++		meson_encoder_hdmi_update_dovi_hdr(priv, dst->hdr10_if_buf,
++						   dst->hdr10_if_len);
++		ctx->hdr10_if_sent = true;
++	} else if (ctx->hdr10_if_sent) {
++		meson_encoder_hdmi_update_dovi_hdr(priv, NULL, 0);
++		ctx->hdr10_if_sent = false;
 +	}
- 	ctx->pending_disable = false;
- 	ctx->pending_commit = true;
- 	spin_unlock_irqrestore(&ctx->commit_lock, flags);
-@@ -445,26 +498,34 @@ void meson_dovi_hw_commit_vsync(struct meson_drm *priv)
++
+ 	spin_lock_irqsave(&ctx->commit_lock, flags);
+ 	if (state_same && ctx->hw_enabled && !ctx->lut_dirty &&
+ 	    !ctx->pending_commit && !ctx->pending_disable &&
+ 	    (!vd1_en || ctx->core1a_reconfig_cnt >= 2u) &&
+-	    ctx->last_vd1_en == vd1_en) {
++	    (!osd1_en || ctx->core2a_reconfig_cnt >= 2u) &&
++	    ctx->last_vd1_en == vd1_en && ctx->last_osd1_en == osd1_en) {
+ 		skip_commit = true;
+ 	} else {
+ 		ctx->staged_slot = next;
+@@ -770,14 +856,16 @@ void meson_dovi_hw_commit_vsync(struct meson_drm *priv)
  	struct meson_dovi_ctx *ctx = priv->dovi;
  	const struct meson_dovi_ctrl_output *st;
  	unsigned long flags;
--	bool do_commit, do_disable, load_lut;
-+	bool do_commit, do_disable, first_enable, load_lut, load_core2a_lut;
-+	bool osd1_en;
+-	bool do_commit, do_disable, rearm_tunnel;
+-	bool load_lut, core1a_reconfig, load_core1a_lut, vd1_en;
++	bool do_commit, do_disable, rearm_tunnel, load_lut;
++	bool core1a_reconfig, core2a_reconfig, load_core1a_lut, load_core2a_lut;
++	bool vd1_en, osd1_en, core3_first;
  	u8 slot = 0;
  
  	if (!ctx)
  		return;
  
+ 	vd1_en = priv->viu.vd1_enabled;
 +	osd1_en = priv->viu.osd1_enabled;
-+
+ 
  	spin_lock_irqsave(&ctx->commit_lock, flags);
  	do_commit = ctx->pending_commit;
- 	do_disable = ctx->pending_disable;
--	load_lut = ctx->lut_dirty || !ctx->hw_enabled;
-+	first_enable = !ctx->hw_enabled;
-+	load_lut = ctx->lut_dirty || first_enable;
-+	load_core2a_lut = load_lut || !ctx->core2a_lut_loaded;
+@@ -787,7 +875,9 @@ void meson_dovi_hw_commit_vsync(struct meson_drm *priv)
+ 	slot = ctx->active_slot;
+ 	load_lut = ctx->lut_dirty || !ctx->hw_enabled;
+ 	core1a_reconfig = ctx->core1a_reconfig_cnt < 2u;
++	core2a_reconfig = ctx->core2a_reconfig_cnt < 2u;
+ 	load_core1a_lut = load_lut || core1a_reconfig;
++	load_core2a_lut = load_lut || core2a_reconfig;
  	ctx->pending_commit = false;
  	ctx->pending_disable = false;
  	if (do_disable) {
- 		ctx->hw_enabled = false;
+@@ -795,7 +885,9 @@ void meson_dovi_hw_commit_vsync(struct meson_drm *priv)
+ 		ctx->tunnel_active = false;
  		ctx->lut_dirty = true;
-+		ctx->core2a_lut_loaded = false;
+ 		ctx->core1a_reconfig_cnt = 0;
++		ctx->core2a_reconfig_cnt = 0;
+ 		ctx->last_vd1_en = false;
++		ctx->last_osd1_en = false;
  	} else if (do_commit) {
  		ctx->active_slot = ctx->staged_slot;
  		slot = ctx->active_slot;
- 		ctx->lut_dirty = false;
- 		ctx->hw_enabled = true;
-+		if (osd1_en)
-+			ctx->core2a_lut_loaded = true;
+@@ -804,10 +896,15 @@ void meson_dovi_hw_commit_vsync(struct meson_drm *priv)
+ 		ctx->tunnel_active =
+ 			dovi_is_tunnel_mode(ctx->slots[slot].core3_op_mode);
+ 		ctx->last_vd1_en = vd1_en;
++		ctx->last_osd1_en = osd1_en;
+ 		if (!vd1_en)
+ 			ctx->core1a_reconfig_cnt = 0;
+ 		else if (ctx->core1a_reconfig_cnt < 2u)
+ 			ctx->core1a_reconfig_cnt++;
++		if (!osd1_en)
++			ctx->core2a_reconfig_cnt = 0;
++		else if (ctx->core2a_reconfig_cnt < 2u)
++			ctx->core2a_reconfig_cnt++;
  	}
  	spin_unlock_irqrestore(&ctx->commit_lock, flags);
  
-@@ -477,12 +538,27 @@ void meson_dovi_hw_commit_vsync(struct meson_drm *priv)
- 		return;
+@@ -828,35 +925,47 @@ void meson_dovi_hw_commit_vsync(struct meson_drm *priv)
+ 	dovi_save_and_enter_vpp(priv, ctx);
  
- 	st = &ctx->slots[slot];
--	dovi_commit_core1a(priv, st, load_lut);
-+	dovi_commit_core1a(priv, st, first_enable, load_lut);
-+	if (osd1_en)
-+		dovi_commit_core2a(priv, st, load_core2a_lut);
-+	else
-+		dovi_wr(priv, DOLBY_CORE2A_SWAP_CTRL0, 0);
- 	dovi_commit_core3(priv, st);
- 
--	/* Route VD1 (and VD2 when EL active) through Core 1A, keep OSD bypassed */
-+	/*
-+	 * DOLBY_PATH_CTRL[3:0] bypass bits (1 = bypass, 0 = active):
+ 	/*
+-	 * Unbypass active Dolby paths BEFORE Core 1A LUT DMA so G12A/G12B
+-	 * latches the 1st-frame LUT stream (matching vendor amdv_hw.c).
++	 * Unbypass active Dolby paths BEFORE Core 1A/2A reset and LUT DMA so
++	 * G12A/G12B latches the 1st-frame LUT stream (matching vendor
++	 * amdv_hw.c). DOLBY_PATH_CTRL[3:0] (1 = bypass, 0 = active):
 +	 *   bit 0: BL / Core 1A
 +	 *   bit 1: EL (VD2) / Core 1A composer
 +	 *   bit 2: OSD1 / Core 2A
 +	 *   bit 3: unused Core 1B (always bypassed on G12A/G12B)
-+	 */
+ 	 */
  	{
--		u32 bypass_mask = st->el_active ? 0x0cu : 0x0eu;
+-		u32 bypass_mask = BIT(3) | BIT(2);
 +		u32 bypass_mask = BIT(3);
-+
-+		if (!st->el_active)
-+			bypass_mask |= BIT(1);
+ 
+ 		if (!vd1_en)
+ 			bypass_mask |= BIT(0) | BIT(1);
+ 		else if (!st->el_active)
+ 			bypass_mask |= BIT(1);
 +		if (!osd1_en)
 +			bypass_mask |= BIT(2);
  
  		writel_bits_relaxed(DOLBY_BYPASS_EN(0xf),
  				    DOLBY_BYPASS_EN(bypass_mask),
-@@ -492,3 +568,30 @@ void meson_dovi_hw_commit_vsync(struct meson_drm *priv)
- 	writel_relaxed(BIT(3) | (st->dovi_ll_enable ? (3u << 6) : 0u),
- 		       priv->io_base + _REG(VPP_DOLBY_CTRL));
+ 				    priv->io_base + _REG(DOLBY_PATH_CTRL));
+ 	}
+ 
+-	if (!load_core1a_lut)
++	core3_first = (!vd1_en || !load_core1a_lut) &&
++		      (!osd1_en || !load_core2a_lut);
++	if (core3_first)
+ 		dovi_commit_core3(priv, ctx, st);
+ 
+ 	if (vd1_en) {
+ 		if (!priv->viu.vd1_afbc)
+ 			writel_bits_relaxed(GENMASK(9, 8), 0,
+ 					    priv->io_base + _REG(G12_VD1_IF0_GEN_REG3));
+-		dovi_commit_core1a(priv, st, load_core1a_lut);
++		dovi_commit_core1a(priv, st, core1a_reconfig, load_core1a_lut);
+ 	} else {
+ 		dovi_wr(priv, DOLBY_CORE1A_SWAP_CTRL0, 0);
+ 	}
+-
+-	if (load_core1a_lut)
++	if (osd1_en)
++		dovi_commit_core2a(priv, st, core2a_reconfig, load_core2a_lut);
++	else
++		dovi_wr(priv, DOLBY_CORE2A_SWAP_CTRL0, 0);
++	if (!core3_first)
+ 		dovi_commit_core3(priv, ctx, st);
+ 
+ 	/*
+@@ -885,3 +994,39 @@ void meson_dovi_hw_commit_vsync(struct meson_drm *priv)
+ 		}
+ 	}
  }
 +
 +void meson_dovi_hw_disable(struct meson_drm *priv)
@@ -311,12 +457,17 @@ index 514fe2f..412e0c0 100644
 +	mutex_lock(&ctx->state_lock);
 +	memset(ctx->parser.slot_valid, 0, sizeof(ctx->parser.slot_valid));
 +	ctx->last_prepared_valid = false;
++	ctx->last_vsi_len = 0;
 +
 +	spin_lock_irqsave(&ctx->commit_lock, flags);
 +	ctx->pending_commit = false;
 +	ctx->pending_disable = false;
 +	ctx->lut_dirty = true;
-+	ctx->core2a_lut_loaded = false;
++	ctx->core1a_reconfig_cnt = 0;
++	ctx->core2a_reconfig_cnt = 0;
++	ctx->last_vd1_en = false;
++	ctx->last_osd1_en = false;
++	ctx->tunnel_active = false;
 +	ctx->hw_enabled = false;
 +	spin_unlock_irqrestore(&ctx->commit_lock, flags);
 +
@@ -324,10 +475,14 @@ index 514fe2f..412e0c0 100644
 +	if (priv->vsync_irq > 0)
 +		synchronize_irq(priv->vsync_irq);
 +	dovi_hw_bypass(priv);
++	if (ctx->hdr10_if_sent) {
++		meson_encoder_hdmi_update_dovi_hdr(priv, NULL, 0);
++		ctx->hdr10_if_sent = false;
++	}
 +	mutex_unlock(&ctx->state_lock);
 +}
 diff --git a/drivers/gpu/drm/meson/meson_drv.c b/drivers/gpu/drm/meson/meson_drv.c
-index 3bfa0be..819fe6b 100644
+index 3bfa0be2503b..819fe6b79c77 100644
 --- a/drivers/gpu/drm/meson/meson_drv.c
 +++ b/drivers/gpu/drm/meson/meson_drv.c
 @@ -17,6 +17,7 @@
@@ -404,8 +559,20 @@ index 3bfa0be..819fe6b 100644
  	.atomic_commit       = drm_atomic_helper_commit,
  	.fb_create           = drm_gem_fb_create,
  };
+diff --git a/drivers/gpu/drm/meson/meson_dw_hdmi.c b/drivers/gpu/drm/meson/meson_dw_hdmi.c
+index e868e143e1e9..23a2094b885a 100644
+--- a/drivers/gpu/drm/meson/meson_dw_hdmi.c
++++ b/drivers/gpu/drm/meson/meson_dw_hdmi.c
+@@ -776,6 +776,7 @@ static int meson_dw_hdmi_bind(struct device *dev, struct device *master,
+ 	dw_plat_data->phy_data = meson_dw_hdmi;
+ 	dw_plat_data->input_bus_encoding = V4L2_YCBCR_ENC_709;
+ 	dw_plat_data->ycbcr_420_allowed = true;
++	dw_plat_data->yuv_input_bus_wired = true;
+ 	dw_plat_data->disable_cec = true;
+ 	dw_plat_data->output_port = 1;
+ 
 diff --git a/drivers/gpu/drm/meson/meson_encoder_hdmi.c b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
-index 5a7e44a..e43c3ac 100644
+index 5a7e44a08335..9108f6097f7f 100644
 --- a/drivers/gpu/drm/meson/meson_encoder_hdmi.c
 +++ b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
 @@ -31,6 +31,7 @@
@@ -449,23 +616,23 @@ index 5a7e44a..e43c3ac 100644
  	case MEDIA_BUS_FMT_UYYVYY12_0_5X36:
  		return 12;
  	default:
-@@ -317,7 +329,14 @@ static void meson_encoder_hdmi_atomic_enable(struct drm_bridge *bridge,
+@@ -317,6 +329,15 @@ static void meson_encoder_hdmi_atomic_enable(struct drm_bridge *bridge,
  		fmt = 0;
  
  	if (meson_vpu_is_compatible(priv, VPU_COMPATIBLE_G12A)) {
--		if (depth > 8) {
 +		/*
-+		 * Deep color and TV-LED Dolby Vision (which embeds scrambled
-+		 * metadata in RGB8 LSBs) both require bypassing 12->10
-+		 * rounding and 10->8 dithering while moving sync flags to
-+		 * VPU_HDMI_DITH_CNTL[3:2].
++		 * Deep color (>8b) bypasses 12->10 rounding and 10->8 dithering
++		 * and moves sync flags to VPU_HDMI_DITH_CNTL[3:2]. 8-bit TV-LED
++		 * Dolby Vision stays on the 8-bit path (VPU_HDMI_DITH_CNTL
++		 * BIT(4)=1, VPU_HDMI_FMT_CTRL BIT(10)=1, VPU_HDMI_SETTING
++		 * sync flags intact) because Core 3 OPMODE=5 places each 8-bit
++		 * tunnel byte in bits [11:4] with [3:0]=0, making rounding and
++		 * 2x2 dither an identity shift onto 8-bit TX_INVID0 pins.
 +		 */
-+		if (depth > 8 ||
-+		    meson_crtc_get_dovi_mode(crtc_state) == MESON_DOVI_MODE_TV_LED) {
+ 		if (depth > 8) {
  			writel_relaxed(fmt | (2 << 2),
  				       priv->io_base + _REG(VPU_HDMI_FMT_CTRL));
- 			hs_flag = (readl_relaxed(priv->io_base +
-@@ -359,6 +378,9 @@ static void meson_encoder_hdmi_atomic_disable(struct drm_bridge *bridge,
+@@ -359,6 +380,9 @@ static void meson_encoder_hdmi_atomic_disable(struct drm_bridge *bridge,
  }
  
  static const u32 meson_encoder_hdmi_out_bus_fmts[] = {
@@ -475,7 +642,7 @@ index 5a7e44a..e43c3ac 100644
  	MEDIA_BUS_FMT_YUV8_1X24,
  	MEDIA_BUS_FMT_UYVY8_1X16,
  	MEDIA_BUS_FMT_UYYVYY8_0_5X24,
-@@ -366,6 +388,7 @@ static const u32 meson_encoder_hdmi_out_bus_fmts[] = {
+@@ -366,6 +390,7 @@ static const u32 meson_encoder_hdmi_out_bus_fmts[] = {
  	MEDIA_BUS_FMT_UYVY10_1X20,
  	MEDIA_BUS_FMT_UYYVYY10_0_5X30,
  	MEDIA_BUS_FMT_YUV12_1X36,
@@ -483,7 +650,7 @@ index 5a7e44a..e43c3ac 100644
  	MEDIA_BUS_FMT_UYYVYY12_0_5X36,
  };
  
-@@ -378,14 +401,31 @@ meson_encoder_hdmi_get_inp_bus_fmts(struct drm_bridge *bridge,
+@@ -378,14 +403,31 @@ meson_encoder_hdmi_get_inp_bus_fmts(struct drm_bridge *bridge,
  					unsigned int *num_input_fmts)
  {
  	struct meson_encoder_hdmi *encoder_hdmi = bridge_to_meson_encoder_hdmi(bridge);
@@ -518,3 +685,45 @@ index 5a7e44a..e43c3ac 100644
  
  	if (meson_encoder_hdmi_fmt_depth(output_fmt) > 8 &&
  	    !meson_vpu_is_compatible(encoder_hdmi->priv, VPU_COMPATIBLE_G12A) &&
+@@ -736,3 +778,28 @@ void meson_encoder_hdmi_remove(struct meson_drm *priv)
+ 		drm_bridge_remove(&meson_encoder_hdmi->bridge);
+ 	}
+ }
++
++void meson_encoder_hdmi_update_dovi_hdr(struct meson_drm *priv,
++					const u8 *hdr_if, size_t len)
++{
++	struct meson_encoder_hdmi *encoder_hdmi = priv->encoders[MESON_ENC_HDMI];
++	struct drm_bridge *next_bridge;
++
++	if (!encoder_hdmi || !encoder_hdmi->connector)
++		return;
++
++	next_bridge = encoder_hdmi->bridge.next_bridge;
++	if (!next_bridge || !(next_bridge->ops & DRM_BRIDGE_OP_HDMI_HDR_DRM_INFOFRAME))
++		return;
++
++	/* Never override userspace-provided connector HDR_OUTPUT_METADATA */
++	if (encoder_hdmi->connector->state &&
++	    encoder_hdmi->connector->state->hdr_output_metadata)
++		return;
++
++	if (hdr_if && len == HDMI_INFOFRAME_SIZE(DRM))
++		next_bridge->funcs->hdmi_write_hdr_drm_infoframe(next_bridge,
++								 hdr_if, len);
++	else
++		next_bridge->funcs->hdmi_clear_hdr_drm_infoframe(next_bridge);
++}
+diff --git a/drivers/gpu/drm/meson/meson_encoder_hdmi.h b/drivers/gpu/drm/meson/meson_encoder_hdmi.h
+index 0c17c21d6d6d..cbe3e4b43967 100644
+--- a/drivers/gpu/drm/meson/meson_encoder_hdmi.h
++++ b/drivers/gpu/drm/meson/meson_encoder_hdmi.h
+@@ -14,6 +14,8 @@ void meson_encoder_hdmi_update_hdr(struct meson_drm *priv,
+ 				   struct drm_atomic_commit *state);
+ void meson_encoder_hdmi_update_vsi(struct meson_drm *priv,
+ 				   const u8 *vsif, size_t len);
++void meson_encoder_hdmi_update_dovi_hdr(struct meson_drm *priv,
++					const u8 *hdr_if, size_t len);
+ void meson_encoder_hdmi_remove(struct meson_drm *priv);
+ 
+ #endif /* __MESON_ENCODER_HDMI_H */

@@ -1,0 +1,214 @@
+From 3d8c23c337443910e0374417b3179a1e9a327601 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Fri, 11 Dec 2026 22:03:56 -0500
+Subject: [PATCH 2/2] ci: add dedicated S922X-J Ugoos AM6B+ Buildroot image
+ workflow
+
+Replace upstream Buildroot's repo-lockdown.yml with a dedicated GitHub
+Actions workflow (.github/workflows/build-am6b-plus.yml) for
+S922X-J/buildroot:
+
+- Cross-builds ugoos_am6b_plus_defconfig on ubuntu-24.04 with BR2_CCACHE=y
+  and cached dl/ + ~/.buildroot-ccache.
+- Resolves S922X-J/linux am6b-v7.2.11 to an immutable commit SHA per run.
+- Compresses output/images/sdcard.img to buildroot-ugoos-am6b-plus-aarch64.img.xz
+  with SHA256SUMS, uploads workflow artifacts, and publishes GitHub Release
+  assets on v* tags.
+
+Verification: Validated workflow YAML with YAML.safe_load and clean patch
+apply against S922X-J/buildroot master (413db5b4); live CI build pending
+push.
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ .github/workflows/build-am6b-plus.yml | 148 ++++++++++++++++++++++++++
+ .github/workflows/repo-lockdown.yml   |  25 -----
+ 2 files changed, 148 insertions(+), 25 deletions(-)
+ create mode 100644 .github/workflows/build-am6b-plus.yml
+ delete mode 100644 .github/workflows/repo-lockdown.yml
+
+diff --git a/.github/workflows/build-am6b-plus.yml b/.github/workflows/build-am6b-plus.yml
+new file mode 100644
+index 00000000..e55774ca
+--- /dev/null
++++ b/.github/workflows/build-am6b-plus.yml
+@@ -0,0 +1,148 @@
++name: Build Ugoos AM6B+ Buildroot Image
++
++on:
++  workflow_dispatch:
++    inputs:
++      linux_ref:
++        description: "S922X-J/linux branch or commit SHA"
++        type: string
++        default: "am6b-v7.2.11"
++  push:
++    tags:
++      - "v*"
++    branches:
++      - ugoos-am6b-plus
++  pull_request:
++    branches:
++      - ugoos-am6b-plus
++
++concurrency:
++  group: br-am6b-${{ github.ref }}
++  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
++
++permissions:
++  contents: write
++
++jobs:
++  build:
++    name: Buildroot Ugoos AM6B+ (aarch64)
++    runs-on: ubuntu-24.04
++    timeout-minutes: 300
++    env:
++      LINUX_REF_INPUT: ${{ inputs.linux_ref || 'am6b-v7.2.11' }}
++
++    steps:
++      - name: Free runner disk space
++        shell: bash
++        run: |
++          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
++          df -h
++
++      - name: Checkout S922X-J/buildroot
++        uses: actions/checkout@v4
++        with:
++          fetch-depth: 1
++
++      - name: Install Buildroot host dependencies
++        shell: bash
++        run: |
++          sudo apt-get update
++          sudo apt-get install -y --no-install-recommends \
++            bc \
++            build-essential \
++            bzip2 \
++            cpio \
++            curl \
++            file \
++            g++ \
++            git \
++            gzip \
++            libncurses-dev \
++            perl \
++            python3 \
++            rsync \
++            sed \
++            tar \
++            unzip \
++            wget \
++            xz-utils
++
++      - name: Resolve S922X-J/linux commit SHA
++        id: kref
++        shell: bash
++        run: |
++          set -euo pipefail
++          ref="${LINUX_REF_INPUT}"
++          if [[ "${ref}" =~ ^[0-9a-f]{40}$ ]]; then
++            sha="${ref}"
++          else
++            sha=$(git ls-remote https://github.com/S922X-J/linux.git "refs/heads/${ref}" "refs/tags/${ref}" | awk 'NR==1{print $1}')
++            if [ -z "${sha}" ]; then
++              sha="${ref}"
++            fi
++          fi
++          echo "Resolved S922X-J/linux ref ${ref} -> ${sha}"
++          echo "sha=${sha}" >> "${GITHUB_OUTPUT}"
++
++      - name: Restore Buildroot dl/ and ccache
++        uses: actions/cache@v4
++        with:
++          path: |
++            dl
++            ~/.buildroot-ccache
++          key: br-am6b-aarch64-${{ hashFiles('configs/ugoos_am6b_plus_defconfig', 'board/ugoos/am6b-plus/linux.fragment') }}-${{ steps.kref.outputs.sha }}
++          restore-keys: |
++            br-am6b-aarch64-${{ hashFiles('configs/ugoos_am6b_plus_defconfig', 'board/ugoos/am6b-plus/linux.fragment') }}-
++            br-am6b-aarch64-
++
++      - name: Configure and build ugoos_am6b_plus_defconfig
++        shell: bash
++        run: |
++          set -euo pipefail
++          make ugoos_am6b_plus_defconfig
++          ./utils/config --enable BR2_CCACHE
++          ./utils/config --set-str BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION "${{ steps.kref.outputs.sha }}"
++          make olddefconfig
++          make
++
++      - name: Compress image and generate SHA-256 checksums
++        shell: bash
++        run: |
++          set -euo pipefail
++          mkdir -p dist
++          test -f output/images/sdcard.img
++          OUT_NAME="buildroot-ugoos-am6b-plus-aarch64.img.xz"
++          xz -T0 -6 -c output/images/sdcard.img > "dist/${OUT_NAME}"
++          (cd dist && sha256sum "${OUT_NAME}" > SHA256SUMS)
++          ls -lh dist/
++          cat dist/SHA256SUMS
++
++      - name: Upload compressed Buildroot image artifact
++        uses: actions/upload-artifact@v4
++        with:
++          name: buildroot-ugoos-am6b-plus-aarch64
++          path: |
++            dist/*.img.xz
++            dist/SHA256SUMS
++          if-no-files-found: error
++          retention-days: 14
++
++      - name: Publish GitHub Release on v* tag
++        if: startsWith(github.ref, 'refs/tags/v')
++        uses: softprops/action-gh-release@v2
++        with:
++          files: |
++            dist/*.img.xz
++            dist/SHA256SUMS
++          body: |
++            ## Ugoos AM6B+ (S922X-J) Mainline Buildroot USB Image
++
++            - **Defconfig:** `ugoos_am6b_plus_defconfig` (aarch64 / glibc / systemd)
++            - **Kernel:** `S922X-J/linux` @ `${{ steps.kref.outputs.sha }}` (`${{ env.LINUX_REF_INPUT }}`)
++            - **Media stack:** Mesa Panfrost, FFmpeg 9.1 V4L2-M2M DRM_PRIME (`AM21C10`/`AM21C`), stock `mpv`, PipeWire/WirePlumber + `UGOOS-AM6B-PLUS` UCM2, `libcec` (zero DV code in userspace).
++            - **Safety:** Non-destructive MBR FAT32 (`BOOT`) + ext4 (`BR_ROOT`) image booted via stock eMMC U-Boot `/cfgload` without touching eMMC.
++
++            ### Headless SSH First-Boot Setup
++            No SSH keys are baked into this public image. After flashing `.img.xz` to USB/microSD:
++            1. Mount the FAT32 `BOOT` partition and copy your SSH public key(s) into `authorized_keys` at its root.
++            2. Boot the AM6B+; `am6b-boot-ssh-key.service` imports `/boot/authorized_keys` into `/root/.ssh/authorized_keys` before `sshd.service` starts.
+diff --git a/.github/workflows/repo-lockdown.yml b/.github/workflows/repo-lockdown.yml
+deleted file mode 100644
+index 45cfd286..00000000
+--- a/.github/workflows/repo-lockdown.yml
++++ /dev/null
+@@ -1,25 +0,0 @@
+-name: 'Repo Lockdown'
+-
+-on:
+-  pull_request_target:
+-    types: opened
+-
+-permissions:
+-  pull-requests: write
+-
+-jobs:
+-  action:
+-    if: github.repository == 'buildroot/buildroot'
+-    runs-on: ubuntu-latest
+-    steps:
+-      - uses: dessant/repo-lockdown@v4
+-        with:
+-          pr-comment: |
+-            Please do not submit a Pull Request via GitHub. Buildroot makes use of a
+-            [mailing list](http://lists.buildroot.org/mailman/listinfo/buildroot) for patch submission and review.
+-            See [submitting your own patches](http://buildroot.org/manual.html#submitting-patches) for more info.
+-
+-            Thanks for your help!
+-          lock-pr: true
+-          close-pr: true
+-

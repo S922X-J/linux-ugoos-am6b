@@ -22,7 +22,6 @@ corrupt, or tear down a live HDMI audio stream on the active DAI.
 Assisted-by: Claude:claude-opus-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
 Signed-off-by: Steve Hay <github@stevenhay.com>
-Signed-off-by: Test <test@example.com>
 ---
  sound/soc/codecs/hdmi-codec.c | 128 ++++++++++++++++++++++++++--------
  1 file changed, 98 insertions(+), 30 deletions(-)

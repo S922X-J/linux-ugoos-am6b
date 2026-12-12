@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Steve Hay <github@stevenhay.com>
-Date: Thu, 10 Dec 2026 06:51:58 +0000
+Date: Fri, 11 Dec 2026 02:01:13 -0500
 Subject: [PATCH] drm/meson: add clean-room Dolby Vision RPU, control path, and
  G12B core engine
 
@@ -12,30 +12,66 @@ Amlogic G12A/G12B (e.g. S922X-J on Ugoos AM6B+):
   MPEG-2 CRC-32 validation, polynomial/MMR/FEL NLQ parsing, MEL detection,
   CMv2.9 and CMv4.0 extension blocks (L1-L9, L11, L254, L255), and exact
   1,800-byte composer config and DM byte-sequence serializers.
-- meson_dovi_ctrl.c: integer-only ST 2084 PQ12/Q18 conversions, BT.1886
-  and BT.2100 HLG gamma-to-linear LUTs, VSVDB v0/v1/v2 parser, 31-byte
-  Dolby and 28-byte HDMI 1.4b VSIF builders, L1/L2/L3/L8 trim-aware tone
-  mapping LUTs, and Core 1A/2A/3 register synthesis.
+- meson_dovi_ctrl.c: 1025-entry step-4 integer-only ST 2084 PQ12/Q18
+  conversions, BT.1886 and BT.2100 HLG gamma-to-linear LUTs, VSVDB
+  v0/v1/v2 parser, 31-byte Dolby and 28-byte HDMI 1.4b VSIF builders,
+  30-byte CTA-861.3 BT.2020+D65 HDR10 DRM InfoFrame builder, exact
+  16*i/16*i+8 identity and L1/L2/L3/L8 trim-aware tone mapping LUTs,
+  zero-stack TV-LED mode=5 output IPT DM serialization (12-bit 4:2:2
+  signal_chroma_format=1, inv(CT(0.02)) {17080, -348, -348}, col-0 8194
+  ipt_to_lms, leading L1 preserved or synthesized from
+  source_min_pq/source_max_pq [INFERRED avg=(min+max)/2], native L254
+  preserved without unsolicited CMv4.0 synthesis on CMv2.9 RPUs, capped
+  at Core 3's 509-byte limit), inactive-EL NLQ masking, and G12B Core
+  1A/2A/3 register synthesis (Core 1A s_range from signal_full_range_flag
+  vs frame_fmt1/2 from off_y == 0, CT(0.04) Q15 left-multiply on non-IPT
+  Core 1A a2b, Q15 BT.709 HPE*CT(0.04) Core 2A a2b, unconditional
+  ICtCp_DM Q12 c2d / Q14 d2c VPP interchange, per-mode Core 3
+  eotf_param1/2, VSVDB Q26 gamut + DE_CT2LEFT_rounded(1311) LLDV b2a,
+  TV-LED mode=5 b2a + Q12 LMS->IPT, LLDV YUV422 mode=2 with
+  DIAG_CTRL=0x20 + Q15 BT.2020 rgb2yuv (19009), LLDV RGB444 mode=2 with
+  DIAG_CTRL=0x03 + Q0 identity, HDR10 mode=2, and SDR8 BT.709).
 - meson_dovi_hw.c: G12A/G12B VCBUS programming for Core 1A (0x3300) and
-  Core 3 (0x3600) with safe bypass teardown.
+  Core 3 (0x3600) with BL-sized Core 1A timing, DOLBY_PATH_CTRL unbypass
+  preceding Core 1A LUT DMA, 2-VSYNC Core 1A LUT reload on enable without
+  clearing CORE1A_DMA_CTRL, idle Core 1A bypass, skipping redundant full
+  VSYNC commits when frame state and plane enablement are unchanged,
+  always executing Core 3's +5=7/+4=4->2/+2=1 ... MD_REG3 ... +3=1
+  transaction while gating SWAP_CTRL1..6 and unchanged DM_REG3 writes on
+  changes, fast steady-state per-VSYNC TV-LED tunnel Core 3 MD re-arm
+  (dovi_rearm_core3_md + meson_dovi_needs_vsync_rearm), linear VD1/VD2
+  MIF 8-bit guard definitions (G12_VD1_IF0_GEN_REG3 0x3216,
+  G12_VD2_IF0_GEN_REG3 0x3236), VD1/VD2/OSD1 HDR2 REG_ONLY_MAT bypass
+  (0x0001c040, saved/restored on exit), G12B VPP clip bounds
+  (VPP_CLIP_MISC0/1 0x1dd9/0x1dda) alongside VPP_DOLBY_CTRL (0x1d93:
+  0xf818 for TV-LED tunnel, BIT(14)=1 preserved for LLDV/HDR10), VPP
+  GBR->YUV post-matrix programming (VPP_MATRIX_CLIP 0x1dde, POST bank 0
+  selected before coeffs) strictly for LLDV YUV422, save/restore of G12B
+  VPP/VIU registers on bypass teardown, cached VSIF state invalidated on
+  HPD disconnect/reconnect, and dedicated validation scratch for pure
+  DRM_MODE_ATOMIC_TEST_ONLY checks.
 
-Signed-off-by: Steve Hay <github@stevenhay.com>
+Verification: host C11/UBSAN bit-exact parity tests and patch-series /
+checkpatch checks; Colima arm64 W=1 build and live AM6B+ Gate-4c visual
+re-test pending (human review/sign-off required before upstreaming).
+
+Assisted-by: Antigravity:gemini-4-neon-high
 ---
  drivers/gpu/drm/meson/Kconfig           |    9 +
  drivers/gpu/drm/meson/Makefile          |    1 +
- drivers/gpu/drm/meson/meson_dovi.h      |  586 +++++++++++
- drivers/gpu/drm/meson/meson_dovi_ctrl.c | 1201 +++++++++++++++++++++++
- drivers/gpu/drm/meson/meson_dovi_hw.c   |  494 ++++++++++
- drivers/gpu/drm/meson/meson_dovi_rpu.c  |  868 ++++++++++++++++
+ drivers/gpu/drm/meson/meson_dovi.h      |  653 ++++++++
+ drivers/gpu/drm/meson/meson_dovi_ctrl.c | 2015 +++++++++++++++++++++++
+ drivers/gpu/drm/meson/meson_dovi_hw.c   |  887 ++++++++++
+ drivers/gpu/drm/meson/meson_dovi_rpu.c  |  868 ++++++++++
  drivers/gpu/drm/meson/meson_drv.h       |    3 +
- 7 files changed, 3162 insertions(+)
+ 7 files changed, 4436 insertions(+)
  create mode 100644 drivers/gpu/drm/meson/meson_dovi.h
  create mode 100644 drivers/gpu/drm/meson/meson_dovi_ctrl.c
  create mode 100644 drivers/gpu/drm/meson/meson_dovi_hw.c
  create mode 100644 drivers/gpu/drm/meson/meson_dovi_rpu.c
 
 diff --git a/drivers/gpu/drm/meson/Kconfig b/drivers/gpu/drm/meson/Kconfig
-index 24fb762..750d351 100644
+index 24fb762aaaa2..750d35179323 100644
 --- a/drivers/gpu/drm/meson/Kconfig
 +++ b/drivers/gpu/drm/meson/Kconfig
 @@ -28,3 +28,12 @@ config DRM_MESON_DW_MIPI_DSI
@@ -52,7 +88,7 @@ index 24fb762..750d351 100644
 +	  the Meson DRM driver. Remains bypassed until activated via DRM
 +	  properties.
 diff --git a/drivers/gpu/drm/meson/Makefile b/drivers/gpu/drm/meson/Makefile
-index 43071bd..f3a73ee 100644
+index 43071bdbd4b9..f3a73ee327c4 100644
 --- a/drivers/gpu/drm/meson/Makefile
 +++ b/drivers/gpu/drm/meson/Makefile
 @@ -3,6 +3,7 @@ meson-drm-y := meson_drv.o meson_plane.o meson_crtc.o meson_encoder_cvbs.o
@@ -65,10 +101,10 @@ index 43071bd..f3a73ee 100644
  obj-$(CONFIG_DRM_MESON_DW_HDMI) += meson_dw_hdmi.o
 diff --git a/drivers/gpu/drm/meson/meson_dovi.h b/drivers/gpu/drm/meson/meson_dovi.h
 new file mode 100644
-index 0000000..6b2a766
+index 000000000000..a0efca1a372b
 --- /dev/null
 +++ b/drivers/gpu/drm/meson/meson_dovi.h
-@@ -0,0 +1,586 @@
+@@ -0,0 +1,653 @@
 +/* SPDX-License-Identifier: GPL-2.0-only */
 +/*
 + * Clean-room Dolby Vision RPU parser, control path, and Amlogic G12A/G12B
@@ -116,6 +152,22 @@ index 0000000..6b2a766
 +#define DOLBY_CORE3_SWAP_CTRL5		0x36f6
 +#define DOLBY_CORE3_SWAP_CTRL6		0x36f7
 +#define DOLBY_CORE3_DIAG_CTRL		0x36f8
++
++/* G12A/G12B VPP, HDR2, and linear MIF registers missing from meson_registers.h */
++#define VPP_CLIP_MISC0			0x1dd9
++#define VPP_CLIP_MISC1			0x1dda
++#define VPP_MATRIX_CLIP			0x1dde
++#define G12_VD1_IF0_GEN_REG3		0x3216
++#define G12_VD2_IF0_GEN_REG3		0x3236
++#define VPP_VADJ1_MISC			0x3280
++#define VD1_HDR2_CTRL			0x3800
++#define VD1_HDR2_MATRIXI_EN_CTRL	0x383b
++#define VD1_HDR2_MATRIXO_EN_CTRL	0x383c
++#define VD2_HDR2_CTRL			0x3850
++#define VD2_HDR2_MATRIXI_EN_CTRL	0x388b
++#define VD2_HDR2_MATRIXO_EN_CTRL	0x388c
++#define OSD1_HDR2_MATRIXI_EN_CTRL	0x38db
++#define OSD1_HDR2_MATRIXO_EN_CTRL	0x38dc
 +
 +#define MESON_DOVI_MAX_CORE3_MD_WORDS	204
 +#define MESON_DOVI_MIN_CORE3_ZERO_FILL	129
@@ -520,17 +572,25 @@ index 0000000..6b2a766
 +	struct meson_dovi_vsvdb_info vsvdb;
 +	struct meson_dovi_vsif_param vsif_param;
 +	enum meson_dovi_core3_op_mode core3_op_mode;
++	u32 core3_diag_ctrl;
 +	u8 vsif_buf[32];
 +	u32 vsif_len;
++	u8 hdr10_if_buf[30];
++	u32 hdr10_if_len;
 +	u8 dm_bytes[512];
 +	u32 dm_bytes_len;
 +	bool dovi_ll_enable;
 +	bool el_active;
 +	bool el_halfsize;
++	bool has_comp;
 +	bool core1_bypass_imap;
 +	bool core3_bypass_omap;
 +	u32 width;
 +	u32 height;
++	u32 bl_width;
++	u32 bl_height;
++	u32 osd_width;
++	u32 osd_height;
 +};
 +
 +struct meson_dovi_ctx {
@@ -539,6 +599,10 @@ index 0000000..6b2a766
 +	struct meson_dovi_rpu_parser parser;
 +	struct meson_dovi_rpu_parsed parsed;
 +	struct meson_dovi_comp_cfg comp_cfg_scratch;
++	/* Dedicated validation scratch so TEST_ONLY never mutates live state */
++	struct meson_dovi_rpu_parser val_parser;
++	struct meson_dovi_rpu_parsed val_parsed;
++	struct meson_dovi_comp_cfg val_comp_scratch;
 +	struct meson_dovi_ctrl_output slots[3];
 +	u8 active_slot;
 +	u8 staged_slot;
@@ -549,10 +613,38 @@ index 0000000..6b2a766
 +	struct meson_dovi_vsvdb_info vsvdb;
 +	enum meson_dovi_output_mode mode;
 +	bool hw_enabled;
++	bool tunnel_active;
 +	bool pending_commit;
 +	bool pending_disable;
 +	bool lut_dirty;
++	u8 core1a_reconfig_cnt;
++	bool core3_configured;
++	enum meson_dovi_core3_op_mode last_core3_op_mode;
++	u32 last_core3_w;
++	u32 last_core3_h;
++	struct meson_dovi_dm_reg3 last_dm_reg3;
++	u32 prev_core3_md_words;
++	bool last_vd1_en;
 +	bool vsi_sent;
++	u8 last_vsi[32];
++	size_t last_vsi_len;
++	bool hdr10_if_sent;
++	/* Saved G12A/G12B VPP/VIU registers restored on DV bypass */
++	bool vpp_saved;
++	u32 saved_dolby_ctrl;
++	u32 saved_clip_misc0;
++	u32 saved_clip_misc1;
++	u32 saved_vd1_hdr2_ctrl;
++	u32 saved_vd2_hdr2_ctrl;
++	u32 saved_osd1_hdr2_ctrl;
++	u32 saved_osd1_mtx_en;
++	u32 saved_post_blend_dummy;
++	u32 saved_vpp_dummy1;
++	u32 saved_vadj_ctrl;
++	u32 saved_vadj1_misc;
++	u32 saved_gainoff_ctrl0;
++	u32 saved_matrix_ctrl;
++	u32 saved_matrix_clip;
 +};
 +
 +/* RPU parser and serializers (meson_dovi_rpu.c) */
@@ -593,6 +685,11 @@ index 0000000..6b2a766
 +			      struct meson_dovi_comp_reg *reg);
 +int meson_dovi_pack_md_core3(const u8 *dm_bytes, size_t dm_len,
 +			     struct meson_dovi_md_reg3 *md_reg);
++int meson_dovi_build_output_dm_bytes(const struct meson_dovi_dm_data *in_dm,
++				     u8 *out, size_t out_cap);
++int meson_dovi_build_hdr10_infoframe(const struct meson_dovi_vsvdb_info *vsvdb,
++				     const struct meson_dovi_dm_data *dm,
++				     u8 out[30]);
 +int meson_dovi_control_path(const struct meson_dovi_ctrl_input *in,
 +			    struct meson_dovi_comp_cfg *comp_scratch,
 +			    struct meson_dovi_ctrl_output *out);
@@ -614,6 +711,7 @@ index 0000000..6b2a766
 +			     u8 *vsif_out, size_t *vsif_len,
 +			     bool *needs_vsync);
 +void meson_dovi_hw_commit_vsync(struct meson_drm *priv);
++bool meson_dovi_needs_vsync_rearm(struct meson_drm *priv);
 +#else
 +static inline int meson_dovi_init(struct meson_drm *priv)
 +{
@@ -652,15 +750,20 @@ index 0000000..6b2a766
 +static inline void meson_dovi_hw_commit_vsync(struct meson_drm *priv)
 +{
 +}
++
++static inline bool meson_dovi_needs_vsync_rearm(struct meson_drm *priv)
++{
++	return false;
++}
 +#endif
 +
 +#endif /* __MESON_DOVI_H */
 diff --git a/drivers/gpu/drm/meson/meson_dovi_ctrl.c b/drivers/gpu/drm/meson/meson_dovi_ctrl.c
 new file mode 100644
-index 0000000..0fad7cf
+index 000000000000..9a90188bf86a
 --- /dev/null
 +++ b/drivers/gpu/drm/meson/meson_dovi_ctrl.c
-@@ -0,0 +1,1201 @@
+@@ -0,0 +1,2015 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Clean-room Dolby Vision control path, VSVDB/VSIF builder, and Amlogic
@@ -683,20 +786,216 @@ index 0000000..0fad7cf
 +#define DOVI_BT2020_BX_Q26	0x008624dd
 +#define DOVI_BT2020_BY_Q26	0x002f1a9f
 +
-+static const u32 st2084_q18_anchors[65] = {
-+	0u, 1404u, 5644u, 13598u, 26377u,
-+	45295u, 71896u, 107989u, 155685u, 217445u,
-+	296130u, 395060u, 518083u, 669650u, 854906u,
-+	1079786u, 1351136u, 1676840u, 2065973u, 2528971u,
-+	3077834u, 3726344u, 4490334u, 5387978u, 6440135u,
-+	7670742u, 9107266u, 10781216u, 12728746u, 14991336u,
-+	17616586u, 20659123u, 24181659u, 28256200u, 32965452u,
-+	38404449u, 44682429u, 51925020u, 60276768u, 69904081u,
-+	80998645u, 93781409u, 108507220u, 125470247u, 145010299u,
-+	167520237u, 193454641u, 223339989u, 257786605u, 297502725u,
-+	343311065u, 396168374u, 457188546u, 527669978u, 609128031u,
-+	703333575u, 812358882u, 938632343u, 1085003850u, 1254823060u,
-+	1452033292u, 1681284410u, 1948068827u, 2258885751u, 2621440000u,
++/*
++ * Clean-room 1025-point SMPTE ST 2084 EOTF anchor table in Q18 (10000 * 2^18).
++ * Entry k corresponds to PQ = (k * 4) / 4096 for k=0..1023, and 1.0 for k=1024.
++ */
++static const u32 st2084_q18_anchors[1025] = {
++	0u, 11u, 34u, 69u, 113u,
++	167u, 230u, 303u, 386u, 478u,
++	580u, 691u, 813u, 945u, 1088u,
++	1240u, 1404u, 1578u, 1764u, 1961u,
++	2169u, 2389u, 2621u, 2865u, 3121u,
++	3390u, 3672u, 3967u, 4275u, 4596u,
++	4931u, 5281u, 5644u, 6022u, 6414u,
++	6822u, 7244u, 7682u, 8136u, 8606u,
++	9092u, 9595u, 10114u, 10650u, 11204u,
++	11775u, 12365u, 12972u, 13598u, 14243u,
++	14907u, 15590u, 16293u, 17016u, 17759u,
++	18523u, 19307u, 20113u, 20941u, 21790u,
++	22662u, 23556u, 24473u, 25413u, 26377u,
++	27365u, 28377u, 29413u, 30475u, 31562u,
++	32674u, 33813u, 34978u, 36170u, 37389u,
++	38635u, 39910u, 41212u, 42544u, 43905u,
++	45295u, 46715u, 48165u, 49647u, 51159u,
++	52703u, 54279u, 55887u, 57528u, 59203u,
++	60911u, 62654u, 64431u, 66244u, 68091u,
++	69975u, 71896u, 73853u, 75848u, 77881u,
++	79952u, 82062u, 84212u, 86401u, 88631u,
++	90902u, 93215u, 95569u, 97966u, 100405u,
++	102889u, 105416u, 107989u, 110606u, 113269u,
++	115979u, 118735u, 121539u, 124391u, 127291u,
++	130241u, 133241u, 136291u, 139392u, 142545u,
++	145750u, 149008u, 152319u, 155685u, 159105u,
++	162581u, 166113u, 169702u, 173348u, 177052u,
++	180815u, 184638u, 188521u, 192464u, 196470u,
++	200537u, 204668u, 208862u, 213121u, 217445u,
++	221835u, 226291u, 230815u, 235408u, 240069u,
++	244800u, 249602u, 254476u, 259421u, 264439u,
++	269532u, 274699u, 279941u, 285260u, 290656u,
++	296130u, 301682u, 307315u, 313028u, 318823u,
++	324701u, 330661u, 336706u, 342837u, 349053u,
++	355356u, 361748u, 368228u, 374799u, 381460u,
++	388213u, 395060u, 402000u, 409035u, 416166u,
++	423394u, 430720u, 438145u, 445670u, 453296u,
++	461025u, 468857u, 476794u, 484836u, 492985u,
++	501241u, 509607u, 518083u, 526670u, 535369u,
++	544182u, 553110u, 562154u, 571315u, 580595u,
++	589994u, 599514u, 609157u, 618923u, 628814u,
++	638830u, 648974u, 659247u, 669650u, 680184u,
++	690851u, 701652u, 712588u, 723661u, 734873u,
++	746224u, 757716u, 769350u, 781129u, 793053u,
++	805123u, 817343u, 829712u, 842232u, 854906u,
++	867734u, 880718u, 893859u, 907160u, 920622u,
++	934246u, 948034u, 961988u, 976109u, 990399u,
++	1004860u, 1019494u, 1034301u, 1049285u, 1064446u,
++	1079786u, 1095308u, 1111013u, 1126902u, 1142978u,
++	1159243u, 1175698u, 1192345u, 1209186u, 1226223u,
++	1243458u, 1260893u, 1278530u, 1296371u, 1314418u,
++	1332672u, 1351136u, 1369813u, 1388703u, 1407809u,
++	1427134u, 1446679u, 1466446u, 1486438u, 1506657u,
++	1527105u, 1547784u, 1568696u, 1589844u, 1611230u,
++	1632857u, 1654726u, 1676840u, 1699202u, 1721813u,
++	1744676u, 1767794u, 1791169u, 1814803u, 1838699u,
++	1862860u, 1887287u, 1911984u, 1936954u, 1962198u,
++	1987719u, 2013520u, 2039604u, 2065973u, 2092630u,
++	2119578u, 2146819u, 2174357u, 2202194u, 2230333u,
++	2258777u, 2287528u, 2316590u, 2345966u, 2375658u,
++	2405669u, 2436003u, 2466663u, 2497651u, 2528971u,
++	2560626u, 2592619u, 2624953u, 2657631u, 2690657u,
++	2724034u, 2757764u, 2791853u, 2826302u, 2861115u,
++	2896296u, 2931847u, 2967773u, 3004078u, 3040763u,
++	3077834u, 3115293u, 3153144u, 3191391u, 3230038u,
++	3269088u, 3308545u, 3348412u, 3388695u, 3429395u,
++	3470518u, 3512067u, 3554046u, 3596460u, 3639311u,
++	3682605u, 3726344u, 3770534u, 3815179u, 3860282u,
++	3905848u, 3951881u, 3998386u, 4045367u, 4092827u,
++	4140772u, 4189206u, 4238134u, 4287560u, 4337488u,
++	4387923u, 4438870u, 4490334u, 4542319u, 4594830u,
++	4647872u, 4701449u, 4755567u, 4810230u, 4865444u,
++	4921213u, 4977542u, 5034438u, 5091903u, 5149945u,
++	5208568u, 5267778u, 5327579u, 5387978u, 5448979u,
++	5510588u, 5572810u, 5635652u, 5699118u, 5763215u,
++	5827948u, 5893323u, 5959345u, 6026021u, 6093357u,
++	6161357u, 6230029u, 6299379u, 6369412u, 6440135u,
++	6511553u, 6583674u, 6656504u, 6730048u, 6804314u,
++	6879307u, 6955035u, 7031504u, 7108721u, 7186691u,
++	7265424u, 7344924u, 7425198u, 7506255u, 7588101u,
++	7670742u, 7754187u, 7838442u, 7923514u, 8009411u,
++	8096140u, 8183709u, 8272126u, 8361397u, 8451530u,
++	8542533u, 8634415u, 8727182u, 8820842u, 8915404u,
++	9010876u, 9107266u, 9204581u, 9302831u, 9402023u,
++	9502167u, 9603269u, 9705340u, 9808387u, 9912419u,
++	10017446u, 10123475u, 10230516u, 10338578u, 10447670u,
++	10557801u, 10668980u, 10781216u, 10894520u, 11008899u,
++	11124365u, 11240927u, 11358594u, 11477376u, 11597283u,
++	11718325u, 11840512u, 11963854u, 12088362u, 12214045u,
++	12340915u, 12468981u, 12598254u, 12728746u, 12860466u,
++	12993426u, 13127636u, 13263108u, 13399853u, 13537882u,
++	13677206u, 13817837u, 13959786u, 14103066u, 14247687u,
++	14393661u, 14541002u, 14689719u, 14839827u, 14991336u,
++	15144260u, 15298611u, 15454401u, 15611643u, 15770350u,
++	15930535u, 16092211u, 16255391u, 16420088u, 16586315u,
++	16754087u, 16923416u, 17094317u, 17266803u, 17440888u,
++	17616586u, 17793911u, 17972879u, 18153502u, 18335797u,
++	18519776u, 18705456u, 18892851u, 19081977u, 19272848u,
++	19465480u, 19659888u, 19856088u, 20054095u, 20253926u,
++	20455597u, 20659123u, 20864522u, 21071808u, 21281000u,
++	21492114u, 21705166u, 21920173u, 22137154u, 22356124u,
++	22577102u, 22800106u, 23025152u, 23252259u, 23481445u,
++	23712728u, 23946126u, 24181659u, 24419345u, 24659202u,
++	24901250u, 25145508u, 25391995u, 25640731u, 25891735u,
++	26145028u, 26400630u, 26658560u, 26918839u, 27181488u,
++	27446528u, 27713979u, 27983862u, 28256200u, 28531013u,
++	28808322u, 29088151u, 29370521u, 29655454u, 29942972u,
++	30233099u, 30525857u, 30821269u, 31119359u, 31420150u,
++	31723665u, 32029929u, 32338965u, 32650798u, 32965452u,
++	33282953u, 33603324u, 33926591u, 34252779u, 34581915u,
++	34914023u, 35249130u, 35587262u, 35928446u, 36272708u,
++	36620075u, 36970574u, 37324234u, 37681081u, 38041143u,
++	38404449u, 38771027u, 39140905u, 39514113u, 39890680u,
++	40270635u, 40654008u, 41040828u, 41431126u, 41824933u,
++	42222279u, 42623194u, 43027712u, 43435862u, 43847676u,
++	44263188u, 44682429u, 45105432u, 45532229u, 45962855u,
++	46397342u, 46835725u, 47278038u, 47724314u, 48174589u,
++	48628899u, 49087277u, 49549760u, 50016384u, 50487185u,
++	50962200u, 51441466u, 51925020u, 52412899u, 52905142u,
++	53401786u, 53902871u, 54408435u, 54918518u, 55433159u,
++	55952398u, 56476276u, 57004834u, 57538111u, 58076151u,
++	58618994u, 59166683u, 59719260u, 60276768u, 60839251u,
++	61406752u, 61979315u, 62556985u, 63139806u, 63727824u,
++	64321085u, 64919635u, 65523519u, 66132785u, 66747481u,
++	67367653u, 67993350u, 68624621u, 69261515u, 69904081u,
++	70552369u, 71206429u, 71866312u, 72532070u, 73203753u,
++	73881415u, 74565108u, 75254884u, 75950798u, 76652904u,
++	77361255u, 78075907u, 78796916u, 79524338u, 80258229u,
++	80998645u, 81745645u, 82499287u, 83259629u, 84026730u,
++	84800651u, 85581450u, 86369188u, 87163928u, 87965730u,
++	88774658u, 89590773u, 90414139u, 91244821u, 92082883u,
++	92928391u, 93781409u, 94642004u, 95510244u, 96386195u,
++	97269927u, 98161508u, 99061006u, 99968493u, 100884039u,
++	101807715u, 102739593u, 103679746u, 104628247u, 105585170u,
++	106550590u, 107524581u, 108507220u, 109498584u, 110498749u,
++	111507794u, 112525797u, 113552838u, 114588998u, 115634356u,
++	116688994u, 117752996u, 118826444u, 119909421u, 121002013u,
++	122104305u, 123216384u, 124338335u, 125470247u, 126612208u,
++	127764308u, 128926637u, 130099286u, 131282347u, 132475911u,
++	133680074u, 134894929u, 136120572u, 137357097u, 138604604u,
++	139863189u, 141132950u, 142413989u, 143706405u, 145010299u,
++	146325775u, 147652935u, 148991884u, 150342727u, 151705570u,
++	153080521u, 154467688u, 155867179u, 157279105u, 158703577u,
++	160140708u, 161590610u, 163053399u, 164529188u, 166018095u,
++	167520237u, 169035733u, 170564701u, 172107264u, 173663543u,
++	175233660u, 176817740u, 178415909u, 180028292u, 181655017u,
++	183296213u, 184952010u, 186622539u, 188307932u, 190008324u,
++	191723848u, 193454641u, 195200841u, 196962585u, 198740014u,
++	200533269u, 202342493u, 204167829u, 206009423u, 207867421u,
++	209741970u, 211633221u, 213541324u, 215466431u, 217408695u,
++	219368272u, 221345317u, 223339989u, 225352446u, 227382851u,
++	229431364u, 231498149u, 233583373u, 235687202u, 237809804u,
++	239951349u, 242112009u, 244291957u, 246491369u, 248710419u,
++	250949288u, 253208153u, 255487198u, 257786605u, 260106558u,
++	262447246u, 264808855u, 267191577u, 269595603u, 272021127u,
++	274468344u, 276937453u, 279428653u, 281942144u, 284478129u,
++	287036815u, 289618408u, 292223116u, 294851150u, 297502725u,
++	300178053u, 302877354u, 305600844u, 308348746u, 311121283u,
++	313918679u, 316741163u, 319588964u, 322462314u, 325361446u,
++	328286597u, 331238006u, 334215913u, 337220562u, 340252196u,
++	343311065u, 346397418u, 349511508u, 352653590u, 355823920u,
++	359022759u, 362250368u, 365507014u, 368792961u, 372108482u,
++	375453848u, 378829333u, 382235217u, 385671778u, 389139301u,
++	392638070u, 396168374u, 399730506u, 403324757u, 406951427u,
++	410610813u, 414303220u, 418028952u, 421788318u, 425581630u,
++	429409201u, 433271350u, 437168398u, 441100667u, 445068484u,
++	449072181u, 453112089u, 457188546u, 461301890u, 465452465u,
++	469640618u, 473866698u, 478131057u, 482434053u, 486776046u,
++	491157399u, 495578478u, 500039655u, 504541304u, 509083802u,
++	513667532u, 518292878u, 522960229u, 527669978u, 532422523u,
++	537218263u, 542057602u, 546940950u, 551868719u, 556841325u,
++	561859189u, 566922735u, 572032393u, 577188595u, 582391778u,
++	587642385u, 592940861u, 598287657u, 603683227u, 609128031u,
++	614622533u, 620167200u, 625762507u, 631408930u, 637106952u,
++	642857060u, 648659747u, 654515508u, 660424847u, 666388269u,
++	672406286u, 678479416u, 684608180u, 690793105u, 697034724u,
++	703333575u, 709690201u, 716105150u, 722578976u, 729112238u,
++	735705502u, 742359339u, 749074324u, 755851039u, 762690074u,
++	769592021u, 776557481u, 783587059u, 790681367u, 797841023u,
++	805066651u, 812358882u, 819718352u, 827145705u, 834641591u,
++	842206665u, 849841590u, 857547036u, 865323679u, 873172202u,
++	881093295u, 889087655u, 897155986u, 905298999u, 913517412u,
++	921811950u, 930183347u, 938632343u, 947159686u, 955766130u,
++	964452440u, 973219385u, 982067745u, 990998306u, 1000011862u,
++	1009109217u, 1018291181u, 1027558573u, 1036912220u, 1046352960u,
++	1055881635u, 1065499099u, 1075206214u, 1085003850u, 1094892887u,
++	1104874213u, 1114948727u, 1125117335u, 1135380952u, 1145740506u,
++	1156196930u, 1166751169u, 1177404178u, 1188156922u, 1199010373u,
++	1209965517u, 1221023348u, 1232184870u, 1243451099u, 1254823060u,
++	1266301788u, 1277888332u, 1289583748u, 1301389106u, 1313305484u,
++	1325333974u, 1337475679u, 1349731711u, 1362103196u, 1374591271u,
++	1387197085u, 1399921799u, 1412766585u, 1425732629u, 1438821128u,
++	1452033292u, 1465370344u, 1478833519u, 1492424065u, 1506143244u,
++	1519992331u, 1533972614u, 1548085393u, 1562331985u, 1576713717u,
++	1591231934u, 1605887993u, 1620683264u, 1635619133u, 1650697001u,
++	1665918283u, 1681284410u, 1696796826u, 1712456992u, 1728266384u,
++	1744226494u, 1760338828u, 1776604911u, 1793026282u, 1809604496u,
++	1826341126u, 1843237762u, 1860296009u, 1877517490u, 1894903845u,
++	1912456733u, 1930177829u, 1948068827u, 1966131437u, 1984367390u,
++	2002778434u, 2021366336u, 2040132882u, 2059079876u, 2078209144u,
++	2097522529u, 2117021895u, 2136709126u, 2156586127u, 2176654820u,
++	2196917152u, 2217375090u, 2238030620u, 2258885751u, 2279942514u,
++	2301202962u, 2322669170u, 2344343233u, 2366227274u, 2388323433u,
++	2410633878u, 2433160798u, 2455906407u, 2478872942u, 2502062664u,
++	2525477861u, 2549120844u, 2572993949u, 2597099538u, 2621440000u,
 +};
 +
 +static const u32 bt1886_q18_anchors[33] = {
@@ -717,34 +1016,86 @@ index 0000000..0fad7cf
 +	174401126u, 213710893u, 262144000u,
 +};
 +
++/* Internal VPP interchange: LMS -> ICtCp_DM (Q12) and ICtCp_DM -> LMS (Q14) */
++static const s16 k_lms_to_ictcp_dm_q12[9] = {
++	 2048,   2048,     0,
++	 3305,  -6806,  3501,
++	17933, -17390,  -543,
++};
++
++static const s16 k_ictcp_dm_to_lms_q14[9] = {
++	16384,   282,   1819,
++	16384,  -282,  -1819,
++	16384, 18351,  -5253,
++};
++
++/* Core 3 TV-LED tunnel output only: LMS -> IPTPQc2 (Q12) */
 +static const s16 k_lms_to_ipt_q12[9] = {
 +	1638,   1638,   819,
 +	18248, -19870,  1622,
 +	3300,   1463,  -4763,
 +};
 +
-+static const s16 k_ipt_to_lms_q12[9] = {
-+	4096,   399,    842,
-+	4096,  -462,    465,
-+	4096,   184,  -2817,
++static const s16 k_lms_inv_ct_ratio_q14[9] = {
++	15686,   349,   349,
++	  349, 15686,   349,
++	  349,   349, 15686,
 +};
 +
-+static const s16 k_lms_to_bt2020_rgb_q12[9] = {
-+	14084, -10855,   867,
-+	-3071,   7378,  -211,
-+	  100,   -416,  4412,
++static const s16 k_lms_ct_ratio_q14[9] = {
++	17128,  -373,  -373,
++	 -373, 17129,  -373,
++	 -373,  -373, 17129,
 +};
 +
-+static const s16 k_bt2020_rgb_to_ycc_q13[9] = {
-+	 1848,   4764,    417,
-+	 -984,  -2538,   3522,
-+	 3522,  -3240,   -282,
++/* LMS_ct(0.04) -> target RGB (Q12, DE_CT2LEFT_rounded(1311)) */
++static const s16 k_lms_ct_to_bt2020_rgb_q12[9] = {
++	14078, -10268,   286,
++	-3240,   8125,  -788,
++	 -105,   -406,  4607,
 +};
 +
-+static const s16 k_bt709_rgb_to_lms_q14[9] = {
-+	 5638,   9601,   1145,
-+	 2736,  11761,   1887,
-+	  279,   1491,  14614,
++static const s16 k_lms_ct_to_bt709_rgb_q12[9] = {
++	25289, -21796,   603,
++	-5424,  10487,  -967,
++	  -47,  -1085,  5229,
++};
++
++static const s16 k_bt2020_rgb_to_ycc_q15[9] = {
++	  7365,  19009,   1662,
++	 -4005, -10336,  14339,
++	 14339, -13187,  -1154,
++};
++
++static const s16 k_bt709_rgb_to_ycc_q15[9] = {
++	  5961,  20051,   2023,
++	 -3288, -11054,  14339,
++	 14339, -13026,  -1316,
++};
++
++static const s16 k_identity_q0[9] = {
++	1, 0, 0,
++	0, 1, 0,
++	0, 0, 1,
++};
++
++static const s16 k_out_dm_ipt_to_lms_q13[9] = {
++	8194,   799,  1681,
++	8194,  -933,  1091,
++	8194,   267, -5545,
++};
++
++static const s16 k_out_dm_ct02_q14[9] = {
++	17080,  -348,  -348,
++	 -348, 17080,  -348,
++	 -348,  -348, 17080,
++};
++
++/* Rec.709 RGB -> LMS * CT(0.04) (Q15, HPE D65) for Core 2A SDR OSD */
++static const s16 k_bt709_rgb_to_lms_ct_q15[9] = {
++	 9691,  20416,   2660,
++	 5118,  23830,   3819,
++	 1150,   5131,  26485,
 +};
 +
 +u32 meson_dovi_pq12_to_l(u16 pq12)
@@ -752,23 +1103,23 @@ index 0000000..0fad7cf
 +	u32 idx, frac, a, b, span;
 +
 +	if (pq12 >= 4095u)
-+		return st2084_q18_anchors[64];
++		return st2084_q18_anchors[1024];
 +
-+	idx = pq12 >> 6;
-+	frac = pq12 & 63u;
++	idx = pq12 >> 2;
++	frac = pq12 & 3u;
 +	a = st2084_q18_anchors[idx];
 +	b = st2084_q18_anchors[idx + 1u];
-+	span = (idx == 63u) ? 63u : 64u;
++	span = (idx == 1023u) ? 3u : 4u;
 +	return a + (u32)div_u64((u64)(b - a) * frac, span);
 +}
 +
 +u16 meson_dovi_l_to_pq12(u32 lum_q18)
 +{
-+	u32 lo = 0, hi = 64, a, b, span, frac, pq;
++	u32 lo = 0, hi = 1024, a, b, span, frac, pq;
 +
 +	if (lum_q18 == 0)
 +		return 0;
-+	if (lum_q18 >= st2084_q18_anchors[64])
++	if (lum_q18 >= st2084_q18_anchors[1024])
 +		return 4095u;
 +
 +	while (lo + 1u < hi) {
@@ -782,10 +1133,10 @@ index 0000000..0fad7cf
 +
 +	a = st2084_q18_anchors[lo];
 +	b = st2084_q18_anchors[lo + 1u];
-+	span = (lo == 63u) ? 63u : 64u;
++	span = (lo == 1023u) ? 3u : 4u;
 +	frac = (b > a) ? (u32)div_u64((u64)(lum_q18 - a) * span + (b - a) / 2u,
 +				      b - a) : 0;
-+	pq = (lo << 6) + frac;
++	pq = (lo << 2) + frac;
 +	return pq > 4095u ? 4095u : (u16)pq;
 +}
 +
@@ -806,6 +1157,20 @@ index 0000000..0fad7cf
 +static u16 get_be16(const u8 *p)
 +{
 +	return ((u16)p[0] << 8) | p[1];
++}
++
++static void put_be16(u8 *p, u16 v)
++{
++	p[0] = (u8)(v >> 8);
++	p[1] = (u8)(v & 0xffu);
++}
++
++static void put_be32(u8 *p, u32 v)
++{
++	p[0] = (u8)(v >> 24);
++	p[1] = (u8)((v >> 16) & 0xffu);
++	p[2] = (u8)((v >> 8) & 0xffu);
++	p[3] = (u8)(v & 0xffu);
 +}
 +
 +static void pack_m33_regs(const s16 m[9], u16 shift, u32 out[5])
@@ -892,6 +1257,205 @@ index 0000000..0fad7cf
 +		denom = (s32)(219u << (b - 8u));
 +	}
 +	*scale_out = (u32)dovi_sdiv((s64)0xffffffffu, denom);
++}
++
++static s64 asr64(s64 x, unsigned int sh)
++{
++	if (sh == 0)
++		return x;
++	if (x >= 0)
++		return (s64)((u64)x >> sh);
++	return -1LL - (s64)((u64)(-1LL - x) >> sh);
++}
++
++static s32 asr32(s32 x, unsigned int sh)
++{
++	if (sh == 0)
++		return x;
++	if (x >= 0)
++		return (s32)((u32)x >> sh);
++	return -1 - (s32)((u32)(-1 - x) >> sh);
++}
++
++static u16 adjust64_m33_scale_to_16(const s64 m64[9], u16 s_in,
++				    bool rounded, s16 out[9])
++{
++	u64 mx = 0;
++	unsigned int d = 0;
++	s64 half;
++	int i;
++
++	for (i = 0; i < 9; i++) {
++		u64 a = (m64[i] < 0) ? (u64)(-(m64[i] + 1LL)) + 1ULL :
++				       (u64)m64[i];
++		if (a > mx)
++			mx = a;
++	}
++	while (d < 48u && (mx >> d) > 32767ULL)
++		d++;
++
++	half = (rounded && d > 0) ? (1LL << (d - 1u)) : 0LL;
++	for (i = 0; i < 9; i++) {
++		s64 v = m64[i];
++
++		if (rounded && d > 0)
++			v += (v > 0) ? half : -half;
++		v = asr64(v, d);
++		out[i] = (s16)clamp_t(s64, v, -32768LL, 32767LL);
++	}
++	return (s_in >= d) ? (u16)(s_in - d) : 0;
++}
++
++static u16 apply_ct04_left_m33(const s16 m[9], u16 s_in, s16 out[9])
++{
++	s64 m64[9];
++	int r, c;
++
++	for (c = 0; c < 3; c++) {
++		s64 col_sum = (s64)m[c] + (s64)m[3 + c] + (s64)m[6 + c];
++
++		for (r = 0; r < 3; r++)
++			m64[3 * r + c] = (s64)m[3 * r + c] * 28835LL +
++					 col_sum * 1311LL;
++	}
++	return adjust64_m33_scale_to_16(m64, (u16)(s_in + 15u), true, out);
++}
++
++static u16 de_ct2left_rounded(const s16 m[9], u16 s_in, s32 c, s16 out[9])
++{
++	s64 denom = 32768LL - 3LL * (s64)c;
++	s64 half = (denom + 1LL) >> 1;
++	s64 q64[9];
++	int i, j;
++
++	for (i = 0; i < 3; i++) {
++		s64 rsum = (s64)m[3 * i] + (s64)m[3 * i + 1] +
++			   (s64)m[3 * i + 2];
++
++		for (j = 0; j < 3; j++) {
++			s64 num = (s64)m[3 * i + j] * 32768LL - rsum * (s64)c;
++			s64 n12 = num * 4096LL;
++			s64 adj = (num > 0) ? half : -half;
++
++			q64[3 * i + j] = (s64)(s32)div64_s64(n12 + adj, denom);
++		}
++	}
++	return adjust64_m33_scale_to_16(q64, (u16)(s_in + 12u), true, out);
++}
++
++static bool build_vsvdb_lms_ct_to_rgb(const struct meson_dovi_vsvdb_info *vsvdb,
++				      s16 out[9], u16 *out_shift)
++{
++	static const s64 hpe_q28[9] = {
++		 0x06676031LL,  0x0b524d33LL, -0x014afacbLL,
++		-0x039eeac2LL,  0x12a521f6LL,  0x00bb30bcLL,
++		 0LL,           0LL,           0x0eb10ca5LL,
++	};
++	s32 rx = vsvdb->rx, ry = vsvdb->ry;
++	s32 gx = vsvdb->gx, gy = vsvdb->gy;
++	s32 bx = vsvdb->bx, by = vsvdb->by;
++	s32 wx = vsvdb->wx, wy = vsvdb->wy;
++	s64 dx_rb = (s64)rx - (s64)bx;
++	s64 dy_rb = (s64)ry - (s64)by;
++	s64 dx_gb = (s64)gx - (s64)bx;
++	s64 dy_gb = (s64)gy - (s64)by;
++	s64 det52 = dy_gb * dx_rb - dy_rb * dx_gb;
++	s32 det26 = (s32)asr64(det52, 26u);
++	s64 dx_wb, dy_wb, lr, lg, sr, sg, sb;
++	s32 rz, gz, bz, rgb2xyz[9], tmp[9], hi = 0, lo = -1;
++	s64 m64[9], cof[9], det, a, b, c, d, e, f, g, h, k;
++	s16 rgb2lms[9], lms2rgb[9];
++	u16 s_lms, s_inv;
++	unsigned int sh, d_sh = 0;
++	int i, j;
++
++	if (det26 == 0 || wy == 0)
++		return false;
++
++	dx_wb = (s64)wx - (s64)bx;
++	dy_wb = (s64)wy - (s64)by;
++	lr = div64_s64(dy_gb * dx_wb - dx_gb * dy_wb, det26);
++	lg = div64_s64(dx_rb * dy_wb - dy_rb * dx_wb, det26);
++	sr = div64_s64(lr * (1LL << 26), wy);
++	sg = div64_s64(lg * (1LL << 26), wy);
++	sb = div64_s64((1LL << 52) - ((lr + lg) * (1LL << 26)), wy);
++
++	rz = (1 << 26) - rx - ry;
++	gz = (1 << 26) - gx - gy;
++	bz = (1 << 26) - bx - by;
++
++	rgb2xyz[0] = (s32)(((u64)(sr * (s64)rx)) >> 26);
++	rgb2xyz[1] = (s32)(((u64)(sg * (s64)gx)) >> 26);
++	rgb2xyz[2] = (s32)(((u64)(sb * (s64)bx)) >> 26);
++	rgb2xyz[3] = (s32)(((u64)(sr * (s64)ry)) >> 26);
++	rgb2xyz[4] = (s32)(((u64)(sg * (s64)gy)) >> 26);
++	rgb2xyz[5] = (s32)(((u64)(sb * (s64)by)) >> 26);
++	rgb2xyz[6] = (s32)(((u64)(sr * (s64)rz)) >> 26);
++	rgb2xyz[7] = (s32)(((u64)(sg * (s64)gz)) >> 26);
++	rgb2xyz[8] = (s32)(((u64)(sb * (s64)bz)) >> 26);
++
++	for (i = 0; i < 3; i++) {
++		for (j = 0; j < 3; j++) {
++			s64 acc = hpe_q28[3 * i + 0] * (s64)rgb2xyz[0 + j] +
++				  hpe_q28[3 * i + 1] * (s64)rgb2xyz[3 + j] +
++				  hpe_q28[3 * i + 2] * (s64)rgb2xyz[6 + j];
++
++			m64[3 * i + j] = asr64(acc, 23u);
++		}
++	}
++
++	s_lms = adjust64_m33_scale_to_16(m64, 31u, false, rgb2lms);
++
++	a = rgb2lms[0];
++	b = rgb2lms[1];
++	c = rgb2lms[2];
++	d = rgb2lms[3];
++	e = rgb2lms[4];
++	f = rgb2lms[5];
++	g = rgb2lms[6];
++	h = rgb2lms[7];
++	k = rgb2lms[8];
++	cof[0] = e * k - f * h;
++	cof[1] = -(b * k - c * h);
++	cof[2] = b * f - c * e;
++	cof[3] = -(d * k - f * g);
++	cof[4] = a * k - c * g;
++	cof[5] = -(a * f - c * d);
++	cof[6] = d * h - e * g;
++	cof[7] = -(a * h - b * g);
++	cof[8] = a * e - b * d;
++	det = a * cof[0] + b * cof[3] + c * cof[6];
++	if (det == 0)
++		return false;
++
++	sh = min_t(unsigned int, 2u * s_lms + 3u, 34u);
++	for (i = 0; i < 9; i++) {
++		s64 num = (s64)((u64)cof[i] << sh);
++		s64 q = div64_s64(num, det);
++		u64 u = (((u64)q >> 2) + 1ULL) >> 1;
++		s32 w = (s32)(u32)u;
++
++		tmp[i] = w;
++		if (w > hi)
++			hi = w;
++		if (w < lo)
++			lo = w;
++	}
++
++	while (hi >= 32768 || lo < -32768) {
++		hi = (s32)((u32)hi >> 1);
++		lo = asr32(lo, 1u);
++		d_sh++;
++	}
++
++	for (i = 0; i < 9; i++) {
++		s32 v = d_sh ? asr32(asr32(tmp[i], d_sh - 1u) + 1, 1u) : tmp[i];
++
++		lms2rgb[i] = (s16)clamp_t(s32, v, -32768, 32767);
++	}
++	s_inv = (s_lms >= d_sh) ? (u16)(s_lms - d_sh) : 0;
++	*out_shift = de_ct2left_rounded(lms2rgb, s_inv, 1311, out);
++	return true;
 +}
 +
 +static void vsvdb_set_defaults(struct meson_dovi_vsvdb_info *out)
@@ -1069,15 +1633,16 @@ index 0000000..0fad7cf
 +			pb4 |= 0x02u;
 +		out[7] = pb4;
 +
-+		pb5 = (u8)((param->eff_tmax_pq >> 8) & 0x0fu);
-+		if (param->backlight_ctrl_md_present)
-+			pb5 |= 0x80u;
++		pb5 = 0;
++		if (param->backlight_ctrl_md_present) {
++			pb5 |= 0x80u | (u8)((param->eff_tmax_pq >> 8) & 0x0fu);
++			out[9] = (u8)(param->eff_tmax_pq & 0xffu);
++		}
 +		if (param->auxi_md_present)
 +			pb5 |= 0x40u;
 +		if (param->l11_md_present)
 +			pb5 |= 0x20u;
 +		out[8] = pb5;
-+		out[9] = (u8)(param->eff_tmax_pq & 0xffu);
 +
 +		if (param->auxi_md_present) {
 +			out[10] = param->auxi_runmode;
@@ -1294,6 +1859,223 @@ index 0000000..0fad7cf
 +	return 0;
 +}
 +
++int meson_dovi_build_output_dm_bytes(const struct meson_dovi_dm_data *in_dm,
++				     u8 *out, size_t out_cap)
++{
++	static const u32 out_off[3] = { 0x00000000u, 0x08000000u, 0x08000000u };
++	u32 nblk = 0, out_nblk, i;
++	int l1_idx = -1;
++	bool add_l1;
++	u16 src_min_pq, src_max_pq, src_diag, avg_pq;
++	size_t pos = 0;
++
++	if (!out)
++		return -EINVAL;
++	if (out_cap < 71)
++		return -EOVERFLOW;
++
++	if (in_dm) {
++		nblk = min_t(u32, in_dm->num_ext_blocks,
++			     MESON_DOVI_MAX_EXT_BLOCKS);
++		for (i = 0; i < nblk; i++) {
++			if (in_dm->ext_blocks[i].level == 1u && l1_idx < 0)
++				l1_idx = (int)i;
++		}
++	}
++	add_l1 = l1_idx < 0 && nblk < MESON_DOVI_MAX_EXT_BLOCKS;
++	out_nblk = nblk + (add_l1 ? 1u : 0u);
++
++	if (in_dm) {
++		out[pos++] = (u8)(((in_dm->affected_dm_metadata_id & 0x0fu) << 4) |
++				  (in_dm->current_dm_metadata_id & 0x0fu));
++		out[pos++] = (u8)(in_dm->scene_refresh_flag & 0xffu);
++	} else {
++		out[pos++] = 0;
++		out[pos++] = 0;
++	}
++
++	/* Core 3 mode=5 outputs 12-bit full-range IPT with CT(0.02) */
++	for (i = 0; i < 9; i++) {
++		put_be16(&out[pos], (u16)k_out_dm_ipt_to_lms_q13[i]);
++		pos += 2;
++	}
++	for (i = 0; i < 3; i++) {
++		put_be32(&out[pos], out_off[i]);
++		pos += 4;
++	}
++	for (i = 0; i < 9; i++) {
++		put_be16(&out[pos], (u16)k_out_dm_ct02_q14[i]);
++		pos += 2;
++	}
++
++	put_be16(&out[pos], 0xffffu);
++	pos += 2;
++	put_be16(&out[pos], 0);
++	pos += 2;
++	put_be16(&out[pos], 0);
++	pos += 2;
++	put_be32(&out[pos], 0);
++	pos += 4;
++
++	out[pos++] = 12u;
++	out[pos++] = MESON_DOVI_CS_IPT;
++	out[pos++] = 1u; /* 4:2:2 HDMI RGB tunnel (OPMODE=5) */
++	out[pos++] = 1u;
++
++	src_min_pq = in_dm ? in_dm->source_min_pq : 0u;
++	src_max_pq = in_dm ? in_dm->source_max_pq : 3079u;
++	src_diag = in_dm ? in_dm->source_diagonal : 42u;
++
++	put_be16(&out[pos], src_min_pq);
++	pos += 2;
++	put_be16(&out[pos], src_max_pq);
++	pos += 2;
++	put_be16(&out[pos], src_diag);
++	pos += 2;
++
++	out[pos++] = (u8)(out_nblk & 0xffu); /* pos == 71 */
++
++	/* Keep input L1 first, or synthesize a leading L1 block when absent */
++	if (add_l1) {
++		if (pos + 11 > out_cap)
++			return -EOVERFLOW;
++		avg_pq = (u16)(((u32)src_min_pq + (u32)src_max_pq) / 2u);
++		put_be32(&out[pos], 6u);
++		pos += 4;
++		out[pos++] = 1u;
++		put_be16(&out[pos], src_min_pq);
++		pos += 2;
++		put_be16(&out[pos], src_max_pq);
++		pos += 2;
++		put_be16(&out[pos], avg_pq);
++		pos += 2;
++	} else if (l1_idx >= 0) {
++		const struct meson_dovi_dm_ext_block *l1 =
++			&in_dm->ext_blocks[l1_idx];
++
++		if (l1->length > MESON_DOVI_MAX_EXT_PAYLOAD)
++			return -ERANGE;
++		if (pos + 5 + l1->length > out_cap)
++			return -EOVERFLOW;
++		put_be32(&out[pos], l1->length);
++		pos += 4;
++		out[pos++] = l1->level;
++		if (l1->length > 0) {
++			memcpy(&out[pos], l1->payload, l1->length);
++			pos += l1->length;
++		}
++	}
++
++	for (i = 0; i < nblk; i++) {
++		const struct meson_dovi_dm_ext_block *blk = &in_dm->ext_blocks[i];
++
++		if ((int)i == l1_idx)
++			continue;
++		if (blk->length > MESON_DOVI_MAX_EXT_PAYLOAD)
++			return -ERANGE;
++		if (pos + 5 + blk->length > out_cap)
++			return -EOVERFLOW;
++
++		put_be32(&out[pos], blk->length);
++		pos += 4;
++		out[pos++] = blk->level;
++		if (blk->length > 0) {
++			memcpy(&out[pos], blk->payload, blk->length);
++			pos += blk->length;
++		}
++	}
++
++	return (int)pos;
++}
++
++int meson_dovi_build_hdr10_infoframe(const struct meson_dovi_vsvdb_info *vsvdb,
++				     const struct meson_dovi_dm_data *dm,
++				     u8 out[30])
++{
++	u16 rx, ry, gx, gy, bx, by, wx, wy;
++	u16 max_lum = 1000u, min_lum = 50u, max_cll = 0, max_fall = 0;
++	u32 sum = 0;
++	unsigned int i;
++
++	if (!out)
++		return -EINVAL;
++
++	(void)vsvdb;
++	memset(out, 0, 30);
++	out[0] = 0x87u; /* HDMI_INFOFRAME_TYPE_DRM */
++	out[1] = 0x01u;
++	out[2] = 0x1au; /* 26-byte payload */
++	out[4] = 0x02u; /* SMPTE ST 2084 */
++	out[5] = 0x00u; /* Static Metadata Type 1 */
++
++	/* HDR10 output is mapped to BT.2020 + D65, never VSVDB sink primaries */
++	rx = 35400u;
++	ry = 14600u;
++	gx = 8500u;
++	gy = 39850u;
++	bx = 6550u;
++	by = 2300u;
++	wx = 15635u;
++	wy = 16450u;
++
++	/* CTA-861.3 ordering: G, B, R, W (little-endian 16-bit) */
++	out[6] = (u8)(gx & 0xffu);
++	out[7] = (u8)(gx >> 8);
++	out[8] = (u8)(gy & 0xffu);
++	out[9] = (u8)(gy >> 8);
++	out[10] = (u8)(bx & 0xffu);
++	out[11] = (u8)(bx >> 8);
++	out[12] = (u8)(by & 0xffu);
++	out[13] = (u8)(by >> 8);
++	out[14] = (u8)(rx & 0xffu);
++	out[15] = (u8)(rx >> 8);
++	out[16] = (u8)(ry & 0xffu);
++	out[17] = (u8)(ry >> 8);
++	out[18] = (u8)(wx & 0xffu);
++	out[19] = (u8)(wx >> 8);
++	out[20] = (u8)(wy & 0xffu);
++	out[21] = (u8)(wy >> 8);
++
++	if (dm) {
++		u32 lmax = meson_dovi_pq12_to_l(dm->source_max_pq);
++		u32 lmin = meson_dovi_pq12_to_l(dm->source_min_pq);
++
++		max_lum = (u16)(lmax >> 18);
++		min_lum = (u16)(((u64)lmin * 10000ULL) >> 18);
++		for (i = 0; i < dm->num_ext_blocks; i++) {
++			if (dm->ext_blocks[i].level == 6 &&
++			    dm->ext_blocks[i].length >= 8) {
++				const u8 *p = dm->ext_blocks[i].payload;
++				u16 l6_max = get_be16(&p[0]);
++				u16 l6_min = get_be16(&p[2]);
++
++				if (l6_max || l6_min) {
++					max_lum = l6_max;
++					min_lum = l6_min;
++				}
++				max_cll = get_be16(&p[4]);
++				max_fall = get_be16(&p[6]);
++				break;
++			}
++		}
++	}
++
++	out[22] = (u8)(max_lum & 0xffu);
++	out[23] = (u8)(max_lum >> 8);
++	out[24] = (u8)(min_lum & 0xffu);
++	out[25] = (u8)(min_lum >> 8);
++	out[26] = (u8)(max_cll & 0xffu);
++	out[27] = (u8)(max_cll >> 8);
++	out[28] = (u8)(max_fall & 0xffu);
++	out[29] = (u8)(max_fall >> 8);
++
++	for (i = 0; i < 30; i++)
++		sum += out[i];
++	out[3] = (u8)(0u - (sum & 0xffu));
++
++	return 30;
++}
++
 +static u32 pack_lut_pair(u16 a, u16 b)
 +{
 +	return ((u32)(a & 0x7fffu)) | (((u32)(b & 0x7fffu)) << 15);
@@ -1307,10 +2089,8 @@ index 0000000..0fad7cf
 +		return;
 +
 +	for (i = 0; i < 256u; i++) {
-+		u32 t0 = (2u * i * 0x00080400u) + 0x2000u;
-+		u16 e0 = ((t0 & 0xffff0000u) < 0x10000000u) ? (u16)(t0 >> 16) : 0x0fffu;
-+		u32 t1 = ((2u * i + 1u) * 0x00080400u) + 0x2000u;
-+		u16 e1 = ((t1 & 0xffff0000u) < 0x10000000u) ? (u16)(t1 >> 16) : 0x0fffu;
++		u16 e0 = (u16)(16u * i);
++		u16 e1 = (u16)(16u * i + 8u);
 +
 +		lut->tm_lut_i[i] = pack_lut_pair(e0, e1);
 +		lut->tm_lut_s[i] = 0x08001000u;
@@ -1607,6 +2387,10 @@ index 0000000..0fad7cf
 +	height = in->video_height ? in->video_height : 2160u;
 +	out->width = width;
 +	out->height = height;
++	out->bl_width = width;
++	out->bl_height = height;
++	out->osd_width = in->osd_width ? in->osd_width : 1920u;
++	out->osd_height = in->osd_height ? in->osd_height : 1080u;
 +	out->el_halfsize = in->el_halfsize;
 +
 +	dm = (in->rpu && in->rpu->has_dm) ? &in->rpu->dm : NULL;
@@ -1616,10 +2400,13 @@ index 0000000..0fad7cf
 +		ret = meson_dovi_rpu_to_comp_cfg(in->rpu, comp_scratch);
 +		if (ret)
 +			return ret;
++		if (!in->el_enabled)
++			comp_scratch->disable_residual_flag = 1u;
 +		ret = meson_dovi_pack_comp_regs(comp_scratch, comp_scratch,
 +						width, height, &out->comp_reg);
 +		if (ret)
 +			return ret;
++		out->has_comp = true;
 +		out->el_active = in->el_enabled && !comp_scratch->disable_residual_flag;
 +	}
 +
@@ -1630,34 +2417,40 @@ index 0000000..0fad7cf
 +	tv_led = dst_is_dv && !ll_mode;
 +	out->dovi_ll_enable = ll_mode;
 +
-+	if (dm) {
-+		ret = meson_dovi_rpu_to_dm_bytes(dm, out->dm_bytes, sizeof(out->dm_bytes));
++	if (tv_led) {
++		ret = meson_dovi_build_output_dm_bytes(dm, out->dm_bytes, 509);
++		if (ret < 0)
++			return ret;
++		out->dm_bytes_len = (u32)ret;
++		ret = meson_dovi_pack_md_core3(out->dm_bytes, out->dm_bytes_len,
++					       &out->md_reg3);
++		if (ret)
++			return ret;
++	} else if (dm) {
++		ret = meson_dovi_rpu_to_dm_bytes(dm, out->dm_bytes,
++						 sizeof(out->dm_bytes));
 +		if (ret < 0)
 +			return ret;
 +		out->dm_bytes_len = (u32)ret;
 +	}
 +
-+	if (tv_led && out->dm_bytes_len > 0) {
-+		ret = meson_dovi_pack_md_core3(out->dm_bytes, out->dm_bytes_len,
-+					       &out->md_reg3);
-+		if (ret)
-+			return ret;
-+	}
-+
 +	src_bits = (dm && dm->signal_bit_depth >= 8u) ? dm->signal_bit_depth : 12u;
 +	if (src_bits > 16u)
 +		src_bits = 16u;
-+	src_range_type = (dm && dm->signal_full_range_flag == 1u) ?
-+			 MESON_DOVI_RANGE_FULL : MESON_DOVI_RANGE_SMPTE;
++	if (!dm)
++		src_range_type = MESON_DOVI_RANGE_FULL;
++	else if (dm->signal_full_range_flag == 0)
++		src_range_type = MESON_DOVI_RANGE_SMPTE;
++	else if (dm->signal_full_range_flag == 1u)
++		src_range_type = MESON_DOVI_RANGE_FULL;
++	else
++		src_range_type = MESON_DOVI_RANGE_SDI;
 +
-+	if (is_profile5_ipt && tv_led) {
-+		out->core1_bypass_imap = true;
-+		out->dm_reg1.frame_fmt1 = (u32)dovi_sdiv((s64)0xffffffffu,
-+							 (s32)((1u << src_bits) - 1u));
-+		out->dm_reg1.eotf = 1u;
-+	} else {
++	{
 +		s16 y2rgb[9] = { 9574, 0, 13802, 9574, -1540, -5348, 9574, 17610, 0 };
-+		s16 rgb2lms[9] = { 7222, 8771, 390, 2654, 12430, 1300, 0, 422, 15962 };
++		s16 raw_lms[9] = { 7222, 8771, 390, 2654, 12430, 1300, 0, 422, 15962 };
++		s16 a2b_mat[9];
++		u16 a2b_shift;
 +		u32 off_y = 16777216u, off_uv = 134217728u;
 +		u32 norm_off[3], rgb_off[3], norm_scale = 0;
 +		u16 r_min = 0, r_span = 0;
@@ -1668,19 +2461,19 @@ index 0000000..0fad7cf
 +			(u32)dovi_sdiv((s64)0xffffffffu,
 +				       (s32)((u32)r_span << (16u - src_bits)));
 +
-+		compute_cvm_bypass_norm(src_bits, src_range_type == MESON_DOVI_RANGE_FULL,
++		if (dm) {
++			memcpy(y2rgb, dm->ycc_to_rgb_coef, sizeof(y2rgb));
++			off_y = dm->ycc_to_rgb_offset[0];
++			off_uv = dm->ycc_to_rgb_offset[1];
++		}
++
++		/* Bypass normalization range follows off_y == 0 (CommitMds2KsIMap) */
++		compute_cvm_bypass_norm(src_bits, off_y == 0,
 +					norm_off, &norm_scale);
 +		out->dm_reg1.frame_fmt1 = norm_scale;
 +		out->dm_reg1.frame_fmt2 = (norm_off[0] & 0xffffu) |
 +					  ((norm_off[1] & 0xffffu) << 16);
 +		out->dm_reg1.frame_pixel_def = norm_off[2];
-+
-+		if (dm) {
-+			memcpy(y2rgb, dm->ycc_to_rgb_coef, sizeof(y2rgb));
-+			off_y = dm->ycc_to_rgb_offset[0];
-+			off_uv = dm->ycc_to_rgb_offset[1];
-+			memcpy(rgb2lms, dm->rgb_to_lms_coef, sizeof(rgb2lms));
-+		}
 +
 +		pack_m33_regs(y2rgb, 13u, packed);
 +		out->dm_reg1.y2rgb_coeff1 = packed[0];
@@ -1695,14 +2488,22 @@ index 0000000..0fad7cf
 +		out->dm_reg1.y2rgb_off3 = rgb_off[2];
 +		out->dm_reg1.eotf = 1u;
 +
-+		pack_m33_regs(rgb2lms, 14u, packed);
++		if (is_profile5_ipt) {
++			memcpy(a2b_mat, k_lms_inv_ct_ratio_q14, sizeof(a2b_mat));
++			a2b_shift = 14u;
++		} else {
++			if (dm)
++				memcpy(raw_lms, dm->rgb_to_lms_coef, sizeof(raw_lms));
++			a2b_shift = apply_ct04_left_m33(raw_lms, 14u, a2b_mat);
++		}
++		pack_m33_regs(a2b_mat, a2b_shift, packed);
 +		out->dm_reg1.a2b_coeff1 = packed[0];
 +		out->dm_reg1.a2b_coeff2 = packed[1];
 +		out->dm_reg1.a2b_coeff3 = packed[2];
 +		out->dm_reg1.a2b_coeff4 = packed[3];
 +		out->dm_reg1.a2b_coeff5 = packed[4];
 +
-+		pack_m33_regs(k_lms_to_ipt_q12, 12u, packed);
++		pack_m33_regs(k_lms_to_ictcp_dm_q12, 12u, packed);
 +		out->dm_reg1.c2d_coeff1 = packed[0];
 +		out->dm_reg1.c2d_coeff2 = packed[1];
 +		out->dm_reg1.c2d_coeff3 = packed[2];
@@ -1762,13 +2563,13 @@ index 0000000..0fad7cf
 +		out->dm_reg2.y2rgb_coeff4 = packed[3];
 +		out->dm_reg2.y2rgb_coeff5 = packed[4];
 +		out->dm_reg2.eotf = 0;
-+		pack_m33_regs(k_bt709_rgb_to_lms_q14, 14u, packed);
++		pack_m33_regs(k_bt709_rgb_to_lms_ct_q15, 15u, packed);
 +		out->dm_reg2.a2b_coeff1 = packed[0];
 +		out->dm_reg2.a2b_coeff2 = packed[1];
 +		out->dm_reg2.a2b_coeff3 = packed[2];
 +		out->dm_reg2.a2b_coeff4 = packed[3];
 +		out->dm_reg2.a2b_coeff5 = packed[4];
-+		pack_m33_regs(k_lms_to_ipt_q12, 12u, packed);
++		pack_m33_regs(k_lms_to_ictcp_dm_q12, 12u, packed);
 +		out->dm_reg2.c2d_coeff1 = packed[0];
 +		out->dm_reg2.c2d_coeff2 = packed[1];
 +		out->dm_reg2.c2d_coeff3 = packed[2];
@@ -1779,57 +2580,167 @@ index 0000000..0fad7cf
 +		meson_dovi_fill_g2l_lut(MESON_DOVI_G2L_SDR_BT1886, out->dm_lut2.g_2_l);
 +	}
 +
-+	/* Core 3 output DM */
-+	pack_m33_regs(k_ipt_to_lms_q12, 12u, packed);
++	/* Core 3 output DM: ICtCp_DM -> LMS_ct(0.04) (Q14) */
++	pack_m33_regs(k_ictcp_dm_to_lms_q14, 14u, packed);
 +	out->dm_reg3.d2c_coeff1 = packed[0];
 +	out->dm_reg3.d2c_coeff2 = packed[1];
 +	out->dm_reg3.d2c_coeff3 = packed[2];
 +	out->dm_reg3.d2c_coeff4 = packed[3];
 +	out->dm_reg3.d2c_coeff5 = packed[4];
 +
-+	pack_m33_regs(k_lms_to_bt2020_rgb_q12, 12u, packed);
-+	out->dm_reg3.b2a_coeff1 = packed[0];
-+	out->dm_reg3.b2a_coeff2 = packed[1];
-+	out->dm_reg3.b2a_coeff3 = packed[2];
-+	out->dm_reg3.b2a_coeff4 = packed[3];
-+	out->dm_reg3.b2a_coeff5 = packed[4];
-+
 +	out->dm_reg3.eotf_param1 = 0;
 +	out->dm_reg3.eotf_param2 = 0x9c400000u;
++	out->dm_reg3.output_range2 = 0;
 +
 +	if (tv_led) {
-+		out->core3_bypass_omap = true;
-+		out->core3_op_mode = is_profile5_ipt ?
-+				     MESON_DOVI_CORE3_IPT_TUNNEL_RGB8 :
-+				     MESON_DOVI_CORE3_YCC_TUNNEL_RGB8;
++		out->core3_bypass_omap = false;
++		out->core3_op_mode = MESON_DOVI_CORE3_YCC_TUNNEL_RGB8;
++		out->core3_diag_ctrl = 0;
++
++		pack_m33_regs(k_lms_ct_ratio_q14, 14u, packed);
++		out->dm_reg3.b2a_coeff1 = packed[0];
++		out->dm_reg3.b2a_coeff2 = packed[1];
++		out->dm_reg3.b2a_coeff3 = packed[2];
++		out->dm_reg3.b2a_coeff4 = packed[3];
++		out->dm_reg3.b2a_coeff5 = packed[4];
++
 +		out->dm_reg3.ipt_scale = 0x00000fffu;
++		out->dm_reg3.ipt_off1 = 0;
++		out->dm_reg3.ipt_off2 = 0x00000800u;
++		out->dm_reg3.ipt_off3 = 0x00000800u;
 +		out->dm_reg3.output_range1 = 0x0000fff0u;
++
++		pack_m33_regs(k_lms_to_ipt_q12, 12u, packed);
++		out->dm_reg3.rgb2yuv_coeff_reg1 = packed[0];
++		out->dm_reg3.rgb2yuv_coeff_reg2 = packed[1];
++		out->dm_reg3.rgb2yuv_coeff_reg3 = packed[2];
++		out->dm_reg3.rgb2yuv_coeff_reg4 = packed[3];
++		out->dm_reg3.rgb2yuv_coeff_reg5 = packed[4];
++		out->dm_reg3.rgb2yuv_off0 = 0;
++		out->dm_reg3.rgb2yuv_off1 = 0x00000800u;
++		out->dm_reg3.rgb2yuv_off2 = 0x00000800u;
 +	} else if (ll_mode) {
-+		out->core3_op_mode = MESON_DOVI_CORE3_IPT_12B_444;
-+		out->dm_reg3.ipt_scale = 0x00000fffu;
-+		out->dm_reg3.output_range1 = 0x0000fff0u;
++		s16 b2a_mat[9];
++		u16 b2a_shift = 12u;
++
++		out->core3_op_mode = MESON_DOVI_CORE3_HDR10_RGB10;
++		out->dm_reg3.output_range1 = 0x00010000u;
++
++		if (out->vsvdb.valid) {
++			out->dm_reg3.eotf_param1 =
++				meson_dovi_pq12_to_l(out->vsvdb.t_min_pq);
++			out->dm_reg3.eotf_param2 =
++				meson_dovi_pq12_to_l(out->vsvdb.t_max_pq);
++		} else {
++			out->dm_reg3.eotf_param1 = 0;
++			out->dm_reg3.eotf_param2 = 0x0fa00000u;
++		}
++
++		if (out->vsvdb.valid &&
++		    build_vsvdb_lms_ct_to_rgb(&out->vsvdb, b2a_mat, &b2a_shift))
++			pack_m33_regs(b2a_mat, b2a_shift, packed);
++		else
++			pack_m33_regs(k_lms_ct_to_bt2020_rgb_q12, 12u, packed);
++		out->dm_reg3.b2a_coeff1 = packed[0];
++		out->dm_reg3.b2a_coeff2 = packed[1];
++		out->dm_reg3.b2a_coeff3 = packed[2];
++		out->dm_reg3.b2a_coeff4 = packed[3];
++		out->dm_reg3.b2a_coeff5 = packed[4];
++
 +		if (!in->ll_rgb_desired) {
-+			pack_m33_regs(k_bt2020_rgb_to_ycc_q13, 13u, packed);
++			out->core3_diag_ctrl = 0x20u;
++			out->dm_reg3.ipt_scale = 0x00000db0u;
++			out->dm_reg3.ipt_off1 = 0x00000100u;
++			out->dm_reg3.ipt_off2 = 0x00000800u;
++			out->dm_reg3.ipt_off3 = 0x00000800u;
++			pack_m33_regs(k_bt2020_rgb_to_ycc_q15, 15u, packed);
 +			out->dm_reg3.rgb2yuv_coeff_reg1 = packed[0];
 +			out->dm_reg3.rgb2yuv_coeff_reg2 = packed[1];
 +			out->dm_reg3.rgb2yuv_coeff_reg3 = packed[2];
 +			out->dm_reg3.rgb2yuv_coeff_reg4 = packed[3];
 +			out->dm_reg3.rgb2yuv_coeff_reg5 = packed[4];
-+			out->dm_reg3.rgb2yuv_off0 = 256u;
-+			out->dm_reg3.rgb2yuv_off1 = 2048u;
-+			out->dm_reg3.rgb2yuv_off2 = 2048u;
++			out->dm_reg3.rgb2yuv_off0 = 0x00000100u;
++			out->dm_reg3.rgb2yuv_off1 = 0x00000800u;
++			out->dm_reg3.rgb2yuv_off2 = 0x00000800u;
++		} else {
++			out->core3_diag_ctrl = 0x03u;
++			out->dm_reg3.ipt_scale = 0x00000fffu;
++			out->dm_reg3.ipt_off1 = 0;
++			out->dm_reg3.ipt_off2 = 0x00000800u;
++			out->dm_reg3.ipt_off3 = 0x00000800u;
++			pack_m33_regs(k_identity_q0, 0u, packed);
++			out->dm_reg3.rgb2yuv_coeff_reg1 = packed[0];
++			out->dm_reg3.rgb2yuv_coeff_reg2 = packed[1];
++			out->dm_reg3.rgb2yuv_coeff_reg3 = packed[2];
++			out->dm_reg3.rgb2yuv_coeff_reg4 = packed[3];
++			out->dm_reg3.rgb2yuv_coeff_reg5 = packed[4];
++			out->dm_reg3.rgb2yuv_off0 = 0;
++			out->dm_reg3.rgb2yuv_off1 = 0;
++			out->dm_reg3.rgb2yuv_off2 = 0;
 +		}
-+	} else {
++	} else if (in->dst_format == MESON_DOVI_FMT_HDR10) {
 +		out->core3_op_mode = MESON_DOVI_CORE3_HDR10_RGB10;
-+		out->dm_reg3.ipt_scale = 0x000003ffu;
-+		out->dm_reg3.output_range1 = 0x0000ffc0u;
++		out->core3_diag_ctrl = 0;
++		out->dm_reg3.eotf_param1 = 0;
++		out->dm_reg3.eotf_param2 = 0x0fa00000u;
++
++		pack_m33_regs(k_lms_ct_to_bt2020_rgb_q12, 12u, packed);
++		out->dm_reg3.b2a_coeff1 = packed[0];
++		out->dm_reg3.b2a_coeff2 = packed[1];
++		out->dm_reg3.b2a_coeff3 = packed[2];
++		out->dm_reg3.b2a_coeff4 = packed[3];
++		out->dm_reg3.b2a_coeff5 = packed[4];
++
++		out->dm_reg3.ipt_scale = 0x00000db0u;
++		out->dm_reg3.ipt_off1 = 0x00000100u;
++		out->dm_reg3.ipt_off2 = 0x00000800u;
++		out->dm_reg3.ipt_off3 = 0x00000800u;
++		out->dm_reg3.output_range1 = 0x00010000u;
++
++		pack_m33_regs(k_bt2020_rgb_to_ycc_q15, 15u, packed);
++		out->dm_reg3.rgb2yuv_coeff_reg1 = packed[0];
++		out->dm_reg3.rgb2yuv_coeff_reg2 = packed[1];
++		out->dm_reg3.rgb2yuv_coeff_reg3 = packed[2];
++		out->dm_reg3.rgb2yuv_coeff_reg4 = packed[3];
++		out->dm_reg3.rgb2yuv_coeff_reg5 = packed[4];
++		out->dm_reg3.rgb2yuv_off0 = 0x00000100u;
++		out->dm_reg3.rgb2yuv_off1 = 0x00000800u;
++		out->dm_reg3.rgb2yuv_off2 = 0x00000800u;
++	} else {
++		out->core3_op_mode = MESON_DOVI_CORE3_SDR_RGB8;
++		out->core3_diag_ctrl = 0;
++		out->dm_reg3.eotf_param1 = 0x0000999au;
++		out->dm_reg3.eotf_param2 = 0x01900000u;
++
++		pack_m33_regs(k_lms_ct_to_bt709_rgb_q12, 12u, packed);
++		out->dm_reg3.b2a_coeff1 = packed[0];
++		out->dm_reg3.b2a_coeff2 = packed[1];
++		out->dm_reg3.b2a_coeff3 = packed[2];
++		out->dm_reg3.b2a_coeff4 = packed[3];
++		out->dm_reg3.b2a_coeff5 = packed[4];
++
++		out->dm_reg3.ipt_scale = 0x00000db0u;
++		out->dm_reg3.ipt_off1 = 0x00000100u;
++		out->dm_reg3.ipt_off2 = 0x00000800u;
++		out->dm_reg3.ipt_off3 = 0x00000800u;
++		out->dm_reg3.output_range1 = 0x00010000u;
++
++		pack_m33_regs(k_bt709_rgb_to_ycc_q15, 15u, packed);
++		out->dm_reg3.rgb2yuv_coeff_reg1 = packed[0];
++		out->dm_reg3.rgb2yuv_coeff_reg2 = packed[1];
++		out->dm_reg3.rgb2yuv_coeff_reg3 = packed[2];
++		out->dm_reg3.rgb2yuv_coeff_reg4 = packed[3];
++		out->dm_reg3.rgb2yuv_coeff_reg5 = packed[4];
++		out->dm_reg3.rgb2yuv_off0 = 0x00000100u;
++		out->dm_reg3.rgb2yuv_off1 = 0x00000800u;
++		out->dm_reg3.rgb2yuv_off2 = 0x00000800u;
 +	}
 +
 +	if (dst_is_dv) {
 +		out->vsif_param.dolby_vision_signal = 1;
 +		out->vsif_param.lowlatency = ll_mode ? 1 : 0;
-+		out->vsif_param.src_dm_version = out->vsvdb.valid ? out->vsvdb.dm_version : 3;
-+		out->vsif_param.eff_tmax_pq = out->vsvdb.valid ? out->vsvdb.t_max_pq : 3079;
++		out->vsif_param.src_dm_version = 0;
++		out->vsif_param.eff_tmax_pq = 0;
 +		out->vsif_param.bt2020_container = 1;
 +
 +		if (dm) {
@@ -1858,22 +2769,29 @@ index 0000000..0fad7cf
 +		if (ret < 0)
 +			return ret;
 +		out->vsif_len = (u32)ret;
++	} else if (in->dst_format == MESON_DOVI_FMT_HDR10) {
++		ret = meson_dovi_build_hdr10_infoframe(&out->vsvdb, dm,
++						       out->hdr10_if_buf);
++		if (ret < 0)
++			return ret;
++		out->hdr10_if_len = (u32)ret;
 +	}
 +
 +	return 0;
 +}
 diff --git a/drivers/gpu/drm/meson/meson_dovi_hw.c b/drivers/gpu/drm/meson/meson_dovi_hw.c
 new file mode 100644
-index 0000000..514fe2f
+index 000000000000..ad04bf99aec6
 --- /dev/null
 +++ b/drivers/gpu/drm/meson/meson_dovi_hw.c
-@@ -0,0 +1,494 @@
+@@ -0,0 +1,887 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Amlogic G12A/G12B Dolby Vision Core 1A / Core 2A / Core 3 hardware
 + * programming and lifecycle management for drm/meson.
 + */
 +
++#include <linux/bits.h>
 +#include <linux/device.h>
 +#include <linux/io.h>
 +#include <linux/slab.h>
@@ -1883,9 +2801,132 @@ index 0000000..514fe2f
 +#include "meson_drv.h"
 +#include "meson_registers.h"
 +
++static inline u32 dovi_rd(struct meson_drm *priv, u32 reg)
++{
++	return readl_relaxed(priv->io_base + _REG(reg));
++}
++
 +static inline void dovi_wr(struct meson_drm *priv, u32 reg, u32 val)
 +{
 +	writel_relaxed(val, priv->io_base + _REG(reg));
++}
++
++static s32 dovi_scale_q12(s16 val, u32 scale)
++{
++	if (scale > 12u) {
++		u32 sh = scale - 12u;
++		s32 rnd = 1 << (sh - 1u);
++
++		return ((s32)val + rnd) >> sh;
++	}
++	if (scale < 12u)
++		return (s32)val << (12u - scale);
++	return (s32)val;
++}
++
++static void dovi_save_and_enter_vpp(struct meson_drm *priv,
++				    struct meson_dovi_ctx *ctx)
++{
++	if (!ctx->vpp_saved) {
++		ctx->saved_dolby_ctrl = dovi_rd(priv, VPP_DOLBY_CTRL);
++		ctx->saved_clip_misc0 = dovi_rd(priv, VPP_CLIP_MISC0);
++		ctx->saved_clip_misc1 = dovi_rd(priv, VPP_CLIP_MISC1);
++		ctx->saved_vd1_hdr2_ctrl = dovi_rd(priv, VD1_HDR2_CTRL);
++		ctx->saved_vd2_hdr2_ctrl = dovi_rd(priv, VD2_HDR2_CTRL);
++		ctx->saved_osd1_hdr2_ctrl = dovi_rd(priv, OSD1_HDR2_CTRL);
++		ctx->saved_osd1_mtx_en = dovi_rd(priv, VPP_WRAP_OSD1_MATRIX_EN_CTRL);
++		ctx->saved_post_blend_dummy = dovi_rd(priv, VPP_POST_BLEND_BLEND_DUMMY_DATA);
++		ctx->saved_vpp_dummy1 = dovi_rd(priv, VPP_DUMMY_DATA1);
++		ctx->saved_vadj_ctrl = dovi_rd(priv, VPP_VADJ_CTRL);
++		ctx->saved_vadj1_misc = dovi_rd(priv, VPP_VADJ1_MISC);
++		ctx->saved_gainoff_ctrl0 = dovi_rd(priv, VPP_GAINOFF_CTRL0);
++		ctx->saved_matrix_ctrl = dovi_rd(priv, VPP_MATRIX_CTRL);
++		ctx->saved_matrix_clip = dovi_rd(priv, VPP_MATRIX_CLIP);
++		ctx->vpp_saved = true;
++	}
++
++	/* Feed raw sRGB from OSD1 into Core 2A, set G12B IPT neutral black */
++	dovi_wr(priv, VPP_WRAP_OSD1_MATRIX_EN_CTRL, 0);
++	dovi_wr(priv, VPP_POST_BLEND_BLEND_DUMMY_DATA, 0x00008080u);
++	dovi_wr(priv, VPP_DUMMY_DATA1, 0x00080200u);
++	dovi_wr(priv, VPP_VADJ_CTRL, 0);
++	dovi_wr(priv, VPP_VADJ1_MISC, 0);
++	dovi_wr(priv, VPP_GAINOFF_CTRL0, 0);
++
++	/*
++	 * Put VD1/VD2/OSD1 HDR2 blocks in REG_ONLY_MAT bypass (0x0001c040,
++	 * matching vendor hdr_vd1_off/hdr_osd_off) so U-Boot sub-enables do
++	 * not corrupt 12-bit IPT.
++	 */
++	dovi_wr(priv, VD1_HDR2_CTRL, 0x0001c040u);
++	dovi_wr(priv, VD1_HDR2_MATRIXI_EN_CTRL, 0);
++	dovi_wr(priv, VD1_HDR2_MATRIXO_EN_CTRL, 0);
++	dovi_wr(priv, VD2_HDR2_CTRL, 0x0001c040u);
++	dovi_wr(priv, VD2_HDR2_MATRIXI_EN_CTRL, 0);
++	dovi_wr(priv, VD2_HDR2_MATRIXO_EN_CTRL, 0);
++	dovi_wr(priv, OSD1_HDR2_CTRL, 0x0001c040u);
++	dovi_wr(priv, OSD1_HDR2_MATRIXI_EN_CTRL, 0);
++	dovi_wr(priv, OSD1_HDR2_MATRIXO_EN_CTRL, 0);
++}
++
++static void dovi_setup_vpp_post_matrix(struct meson_drm *priv,
++				       const struct meson_dovi_dm_reg3 *dm3)
++{
++	u32 scale = (dm3->rgb2yuv_coeff_reg5 >> 16) & 0x0fu;
++	s16 raw[9];
++	s32 v[9];
++	s32 c00, c01, c02, c10, c11, c12, c20, c21, c22;
++	u32 clip, off0;
++	int i;
++
++	raw[0] = (s16)(dm3->rgb2yuv_coeff_reg1 & 0xffffu);
++	raw[1] = (s16)(dm3->rgb2yuv_coeff_reg1 >> 16);
++	raw[2] = (s16)(dm3->rgb2yuv_coeff_reg2 & 0xffffu);
++	raw[3] = (s16)(dm3->rgb2yuv_coeff_reg2 >> 16);
++	raw[4] = (s16)(dm3->rgb2yuv_coeff_reg3 & 0xffffu);
++	raw[5] = (s16)(dm3->rgb2yuv_coeff_reg3 >> 16);
++	raw[6] = (s16)(dm3->rgb2yuv_coeff_reg4 & 0xffffu);
++	raw[7] = (s16)(dm3->rgb2yuv_coeff_reg4 >> 16);
++	raw[8] = (s16)(dm3->rgb2yuv_coeff_reg5 & 0xffffu);
++
++	for (i = 0; i < 9; i++)
++		v[i] = dovi_scale_q12(raw[i], scale);
++
++	/* Core 3 LLDV diag bus outputs (G, B, R) on VPP (ch0, ch1, ch2) */
++	c00 = v[1];
++	c01 = v[2];
++	c02 = ((c00 + c01 + v[0]) & ~1) - c00 - c01;
++	c10 = v[4];
++	c11 = v[5];
++	c12 = -c10 - c11;
++	c20 = v[7];
++	c21 = v[8];
++	c22 = -c20 - c21;
++
++	/* Select POST matrix bank (bits [10:8] = 0) before writing coeffs */
++	dovi_wr(priv, VPP_MATRIX_CTRL, 0);
++
++	dovi_wr(priv, VPP_MATRIX_PRE_OFFSET0_1, 0);
++	dovi_wr(priv, VPP_MATRIX_PRE_OFFSET2, 0);
++	dovi_wr(priv, VPP_MATRIX_COEF00_01,
++		(((u32)c00 & 0x1fffu) << 16) | ((u32)c01 & 0x1fffu));
++	dovi_wr(priv, VPP_MATRIX_COEF02_10,
++		(((u32)c02 & 0x1fffu) << 16) | ((u32)c10 & 0x1fffu));
++	dovi_wr(priv, VPP_MATRIX_COEF11_12,
++		(((u32)c11 & 0x1fffu) << 16) | ((u32)c12 & 0x1fffu));
++	dovi_wr(priv, VPP_MATRIX_COEF20_21,
++		(((u32)c20 & 0x1fffu) << 16) | ((u32)c21 & 0x1fffu));
++	dovi_wr(priv, VPP_MATRIX_COEF22, (u32)c22 & 0x1fffu);
++
++	off0 = (u32)((s32)dm3->rgb2yuv_off0 -
++		     ((0x1000 - (c00 + c01 + c02)) >> 1)) & 0xfffu;
++	dovi_wr(priv, VPP_MATRIX_OFFSET0_1, off0 << 16);
++	dovi_wr(priv, VPP_MATRIX_OFFSET2, 0);
++
++	/* Right-shift 12 (bits [7:5] = 2), clip mode 0 (bits [4:3] = 0) */
++	clip = dovi_rd(priv, VPP_MATRIX_CLIP);
++	dovi_wr(priv, VPP_MATRIX_CLIP, (clip & ~0xf8u) | (2u << 5));
++	dovi_wr(priv, VPP_MATRIX_CTRL, BIT(0));
 +}
 +
 +static void dovi_write_lut(struct meson_drm *priv, u32 dma_ctrl_reg,
@@ -1910,20 +2951,23 @@ index 0000000..514fe2f
 +{
 +	const u32 *dm_words = (const u32 *)&st->dm_reg1;
 +	const u32 *comp_words = (const u32 *)&st->comp_reg;
++	u32 bl_w = st->bl_width ? st->bl_width : st->width;
++	u32 bl_h = st->bl_height ? st->bl_height : st->height;
 +	u32 bypass_flag = 0, swap0;
 +	unsigned int i;
 +
 +	dovi_wr(priv, DOLBY_CORE1A_CLKGATE_CTRL, 0);
 +	dovi_wr(priv, DOLBY_CORE1A_SWAP_CTRL1,
-+		((st->width + 0x80) << 16) | (st->height + 0x40));
-+	dovi_wr(priv, DOLBY_CORE1A_SWAP_CTRL3, (0x10 << 16) | 0x10);
-+	dovi_wr(priv, DOLBY_CORE1A_SWAP_CTRL4, (0x08 << 16) | 0x08);
-+	dovi_wr(priv, DOLBY_CORE1A_SWAP_CTRL2, (st->width << 16) | st->height);
++		((bl_w + 0x80) << 16) | (bl_h + 0x40));
++	dovi_wr(priv, DOLBY_CORE1A_SWAP_CTRL3, (0x08 << 16) | 0x08);
++	dovi_wr(priv, DOLBY_CORE1A_SWAP_CTRL4, (0x08 << 16) | 0x10);
++	dovi_wr(priv, DOLBY_CORE1A_SWAP_CTRL2, (bl_w << 16) | bl_h);
 +	dovi_wr(priv, DOLBY_CORE1A_SWAP_CTRL5, 0xa);
-+	dovi_wr(priv, DOLBY_CORE1A_DMA_CTRL, 0);
 +	dovi_wr(priv, DOLBY_CORE1A_REG_START + 4, 4);
 +	dovi_wr(priv, DOLBY_CORE1A_REG_START + 2, 1);
 +
++	if (!st->has_comp)
++		bypass_flag |= BIT(0);
 +	if (st->core1_bypass_imap)
 +		bypass_flag |= BIT(1) | BIT(2);
 +	if (st->el_active && st->el_halfsize)
@@ -1954,23 +2998,73 @@ index 0000000..514fe2f
 +	dovi_wr(priv, DOLBY_CORE1A_SWAP_CTRL0, swap0);
 +}
 +
++static inline bool dovi_is_tunnel_mode(enum meson_dovi_core3_op_mode op_mode)
++{
++	return op_mode == MESON_DOVI_CORE3_YCC_TUNNEL_RGB8 ||
++	       op_mode == MESON_DOVI_CORE3_IPT_TUNNEL_RGB8;
++}
++
++static void dovi_rearm_core3_md(struct meson_drm *priv,
++				struct meson_dovi_ctx *ctx,
++				const struct meson_dovi_ctrl_output *st)
++{
++	unsigned int i, md_words = 0;
++
++	dovi_wr(priv, DOLBY_CORE3_CLKGATE_CTRL, 0);
++	dovi_wr(priv, DOLBY_CORE3_REG_START + 5, 7);
++	dovi_wr(priv, DOLBY_CORE3_REG_START + 4, 4);
++	dovi_wr(priv, DOLBY_CORE3_REG_START + 4, 2);
++	dovi_wr(priv, DOLBY_CORE3_REG_START + 2, 1);
++	dovi_wr(priv, DOLBY_CORE3_REG_START + 1, st->core3_op_mode);
++	dovi_wr(priv, DOLBY_CORE3_REG_START + 1, st->core3_op_mode);
++
++	if (st->md_reg3.size > 0 &&
++	    st->md_reg3.size <= MESON_DOVI_MAX_CORE3_MD_WORDS) {
++		md_words = st->md_reg3.size;
++		for (i = 0; i < md_words; i++)
++			dovi_wr(priv, DOLBY_CORE3_REG_START + 0x24 + i,
++				st->md_reg3.raw_metadata[i]);
++		for (; i < ctx->prev_core3_md_words; i++)
++			dovi_wr(priv, DOLBY_CORE3_REG_START + 0x24 + i, 0);
++	}
++
++	dovi_wr(priv, DOLBY_CORE3_REG_START + 3, 1);
++	dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL0, BIT(0));
++	ctx->prev_core3_md_words = md_words;
++}
++
 +static void dovi_commit_core3(struct meson_drm *priv,
++			      struct meson_dovi_ctx *ctx,
 +			      const struct meson_dovi_ctrl_output *st)
 +{
 +	const u32 *dm_words = (const u32 *)&st->dm_reg3;
-+	bool tunnel = (st->core3_op_mode == MESON_DOVI_CORE3_YCC_TUNNEL_RGB8 ||
-+		       st->core3_op_mode == MESON_DOVI_CORE3_IPT_TUNNEL_RGB8);
-+	unsigned int i, md_words;
++	const u32 *prev_dm_words = (const u32 *)&ctx->last_dm_reg3;
++	bool tunnel = dovi_is_tunnel_mode(st->core3_op_mode);
++	bool core3_reconfig = !ctx->core3_configured ||
++			      ctx->last_core3_op_mode != st->core3_op_mode ||
++			      ctx->last_core3_w != st->width ||
++			      ctx->last_core3_h != st->height;
++	u32 htotal_add = (st->width > 1920u) ? 0xc0u : 0x140u;
++	unsigned int i, md_words = 0, zero_end;
 +
 +	dovi_wr(priv, DOLBY_CORE3_CLKGATE_CTRL, 0);
-+	dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL1,
-+		((st->width + 0x80) << 16) | (st->height + 0x40));
-+	dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL2, (st->width << 16) | st->height);
-+	dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL3, (0x80 << 16) | 0x04);
-+	dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL4, (0x04 << 16) | 0x04);
-+	dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL5, 0);
-+	dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL6, tunnel ? 0x10000000u : 0u);
++	if (core3_reconfig) {
++		dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL1,
++			((st->width + htotal_add) << 16) | (st->height + 0x60));
++		dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL2,
++			(st->width << 16) | st->height);
++		dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL3, (0x80 << 16) | 0x10);
++		dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL4, (0x04 << 16) | 0x10);
++		dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL5, 0);
++		dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL6,
++			tunnel ? 0x10000000u : 0u);
++	}
 +
++	/*
++	 * Always execute the full Core 3 control transaction (+5=7, +4=4->2,
++	 * +2=1 md_program_start) before writing DM/MD registers and +3=1
++	 * (md_program_done); skipping +4/+2 leaves CORE3_REG4 stuck at 0x6.
++	 */
 +	dovi_wr(priv, DOLBY_CORE3_REG_START + 5, 7);
 +	dovi_wr(priv, DOLBY_CORE3_REG_START + 4, 4);
 +	dovi_wr(priv, DOLBY_CORE3_REG_START + 4, 2);
@@ -1979,31 +3073,91 @@ index 0000000..514fe2f
 +	dovi_wr(priv, DOLBY_CORE3_REG_START + 1, st->core3_op_mode);
 +	dovi_wr(priv, DOLBY_CORE3_REG_START + 1, st->core3_op_mode);
 +
-+	for (i = 0; i < 26; i++)
-+		dovi_wr(priv, DOLBY_CORE3_REG_START + 6 + i, dm_words[i]);
++	for (i = 0; i < 26; i++) {
++		if (core3_reconfig || dm_words[i] != prev_dm_words[i])
++			dovi_wr(priv, DOLBY_CORE3_REG_START + 6 + i,
++				dm_words[i]);
++	}
 +
 +	if (tunnel && st->md_reg3.size > 0 &&
 +	    st->md_reg3.size <= MESON_DOVI_MAX_CORE3_MD_WORDS) {
 +		md_words = st->md_reg3.size;
++		zero_end = core3_reconfig ? MESON_DOVI_MIN_CORE3_ZERO_FILL :
++					    ctx->prev_core3_md_words;
 +		for (i = 0; i < md_words; i++)
 +			dovi_wr(priv, DOLBY_CORE3_REG_START + 0x24 + i,
 +				st->md_reg3.raw_metadata[i]);
-+		for (; i < MESON_DOVI_MIN_CORE3_ZERO_FILL; i++)
++		for (; i < zero_end; i++)
 +			dovi_wr(priv, DOLBY_CORE3_REG_START + 0x24 + i, 0);
 +	}
 +
 +	dovi_wr(priv, DOLBY_CORE3_REG_START + 3, 1);
-+	dovi_wr(priv, DOLBY_CORE3_DIAG_CTRL, 0);
++	dovi_wr(priv, DOLBY_CORE3_DIAG_CTRL, st->core3_diag_ctrl);
 +	dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL0, BIT(0));
++
++	ctx->core3_configured = true;
++	ctx->last_core3_op_mode = st->core3_op_mode;
++	ctx->last_core3_w = st->width;
++	ctx->last_core3_h = st->height;
++	ctx->last_dm_reg3 = st->dm_reg3;
++	ctx->prev_core3_md_words = md_words;
 +}
 +
 +static void dovi_hw_bypass(struct meson_drm *priv)
 +{
++	struct meson_dovi_ctx *ctx = priv->dovi;
++
 +	dovi_wr(priv, DOLBY_CORE1A_SWAP_CTRL0, 0);
 +	dovi_wr(priv, DOLBY_CORE3_SWAP_CTRL0, 0);
++	dovi_wr(priv, DOLBY_CORE3_DIAG_CTRL, 0);
 +	writel_bits_relaxed(DOLBY_BYPASS_EN(0xf), DOLBY_BYPASS_EN(0xf),
 +			    priv->io_base + _REG(DOLBY_PATH_CTRL));
-+	writel_relaxed(0, priv->io_base + _REG(VPP_DOLBY_CTRL));
++	if (ctx) {
++		ctx->core3_configured = false;
++		ctx->prev_core3_md_words = 0;
++	}
++	if (ctx && ctx->vpp_saved) {
++		u32 post_dummy = ctx->saved_post_blend_dummy;
++		u32 vpp_dummy1 = ctx->saved_vpp_dummy1;
++
++		/* Never clear BIT(14) (cut low 2 bits) on VPP_DOLBY_CTRL */
++		dovi_wr(priv, VPP_DOLBY_CTRL,
++			(ctx->saved_dolby_ctrl & ~0xffu) | BIT(14));
++		dovi_wr(priv, VPP_CLIP_MISC0, ctx->saved_clip_misc0);
++		dovi_wr(priv, VPP_CLIP_MISC1, ctx->saved_clip_misc1);
++		dovi_wr(priv, VD1_HDR2_CTRL, ctx->saved_vd1_hdr2_ctrl);
++		dovi_wr(priv, VD2_HDR2_CTRL, ctx->saved_vd2_hdr2_ctrl);
++		dovi_wr(priv, OSD1_HDR2_CTRL, ctx->saved_osd1_hdr2_ctrl);
++		dovi_wr(priv, VPP_MATRIX_CTRL, ctx->saved_matrix_ctrl);
++		dovi_wr(priv, VPP_MATRIX_CLIP, ctx->saved_matrix_clip);
++		dovi_wr(priv, VPP_GAINOFF_CTRL0, ctx->saved_gainoff_ctrl0);
++		dovi_wr(priv, VPP_VADJ1_MISC, ctx->saved_vadj1_misc);
++		dovi_wr(priv, VPP_VADJ_CTRL,
++			ctx->saved_vadj_ctrl | VPP_MINUS_BLACK_LVL_VADJ1_ENABLE);
++		/*
++		 * VPP_DUMMY_DATA1 is 3x10-bit [29:20]=Y, [19:10]=Cb, [9:0]=Cr
++		 * (SDR YUV black = 0x04080200); VPP_POST_BLEND_BLEND_DUMMY_DATA
++		 * is 3x8-bit (SDR YUV black = 0x00108080). Fall back to SDR black
++		 * if pre-DV readback was zero or stale DV-active IPT black.
++		 */
++		if (!vpp_dummy1 || vpp_dummy1 == 0x00080200u)
++			vpp_dummy1 = 0x04080200u;
++		if (!post_dummy || post_dummy == 0x00008080u)
++			post_dummy = 0x00108080u;
++		dovi_wr(priv, VPP_DUMMY_DATA1, vpp_dummy1);
++		dovi_wr(priv, VPP_POST_BLEND_BLEND_DUMMY_DATA, post_dummy);
++		/*
++		 * VPP_WRAP_OSD1_MATRIX_EN_CTRL reads back 0 on G12B; always
++		 * re-enable BIT(0) for the HDMI YUV VPP pipeline on DV exit.
++		 */
++		dovi_wr(priv, VPP_WRAP_OSD1_MATRIX_EN_CTRL,
++			ctx->saved_osd1_mtx_en | BIT(0));
++		ctx->vpp_saved = false;
++	} else {
++		dovi_wr(priv, VPP_DOLBY_CTRL,
++			(dovi_rd(priv, VPP_DOLBY_CTRL) & ~0xffu) | BIT(14));
++		dovi_wr(priv, VPP_MATRIX_CTRL, 0);
++	}
 +}
 +
 +int meson_dovi_init(struct meson_drm *priv)
@@ -2090,6 +3244,9 @@ index 0000000..514fe2f
 +		return;
 +
 +	mutex_lock(&ctx->state_lock);
++	/* Force VSIF re-emission on HPD disconnect or reconnect */
++	ctx->vsi_sent = false;
++	ctx->last_vsi_len = 0;
 +	vlen = extract_edid_vsvdb(edid, edid_len, vsvdb, sizeof(vsvdb));
 +	if (vlen > 0) {
 +		memcpy(ctx->vsvdb_raw, vsvdb, vlen);
@@ -2103,25 +3260,34 @@ index 0000000..514fe2f
 +	} else {
 +		ctx->vsvdb_len = 0;
 +		memset(&ctx->vsvdb, 0, sizeof(ctx->vsvdb));
++		if (!edid || !edid_len)
++			ctx->hdr10_if_sent = false;
 +	}
 +	mutex_unlock(&ctx->state_lock);
 +}
 +
 +static void meson_dovi_fill_ctrl_input(const struct meson_dovi_ctx *ctx,
++				       const struct meson_dovi_rpu_parsed *rpu,
 +				       enum meson_dovi_output_mode mode,
-+				       u32 width, u32 height,
++				       u32 bl_width, u32 bl_height,
++				       u32 osd_width, u32 osd_height,
 +				       bool el_enabled, bool el_halfsize,
 +				       struct meson_dovi_ctrl_input *cin)
 +{
++	if (osd_width < 1920u && osd_height < 1080u) {
++		osd_width = 1920u;
++		osd_height = 1080u;
++	}
++
 +	memset(cin, 0, sizeof(*cin));
 +	cin->src_format = MESON_DOVI_FMT_DOVI;
-+	cin->video_width = width;
-+	cin->video_height = height;
-+	cin->osd_width = width;
-+	cin->osd_height = height;
++	cin->video_width = bl_width;
++	cin->video_height = bl_height;
++	cin->osd_width = osd_width;
++	cin->osd_height = osd_height;
 +	cin->el_enabled = el_enabled;
 +	cin->el_halfsize = el_halfsize;
-+	cin->rpu = &ctx->parsed;
++	cin->rpu = rpu;
 +	cin->vsvdb = ctx->vsvdb_len ? ctx->vsvdb_raw : NULL;
 +	cin->vsvdb_len = ctx->vsvdb_len;
 +
@@ -2184,8 +3350,14 @@ index 0000000..514fe2f
 +		struct meson_dovi_ctrl_output *scratch_out;
 +		struct meson_dovi_ctrl_input cin;
 +
-+		ret = meson_dovi_rpu_validate(&ctx->parser, rpu_buf, rpu_len,
-+					      true, true, &ctx->parsed);
++		/* Snapshot parser cache into validation scratch for pure TEST_ONLY */
++		memcpy(ctx->val_parser.slot_valid, ctx->parser.slot_valid,
++		       sizeof(ctx->val_parser.slot_valid));
++		memcpy(ctx->val_parser.slot_mapping, ctx->parser.slot_mapping,
++		       sizeof(ctx->val_parser.slot_mapping));
++
++		ret = meson_dovi_rpu_validate(&ctx->val_parser, rpu_buf, rpu_len,
++					      true, true, &ctx->val_parsed);
 +		if (ret)
 +			goto out_unlock;
 +
@@ -2195,9 +3367,10 @@ index 0000000..514fe2f
 +			goto out_unlock;
 +		}
 +
-+		meson_dovi_fill_ctrl_input(ctx, mode, 3840, 2160,
++		meson_dovi_fill_ctrl_input(ctx, &ctx->val_parsed, mode,
++					   3840, 2160, 3840, 2160,
 +					   false, false, &cin);
-+		ret = meson_dovi_control_path(&cin, &ctx->comp_cfg_scratch,
++		ret = meson_dovi_control_path(&cin, &ctx->val_comp_scratch,
 +					      scratch_out);
 +		kvfree(scratch_out);
 +	}
@@ -2205,6 +3378,37 @@ index 0000000..514fe2f
 +out_unlock:
 +	mutex_unlock(&ctx->state_lock);
 +	return ret;
++}
++
++static bool dovi_ctrl_output_equal(const struct meson_dovi_ctrl_output *a,
++				   const struct meson_dovi_ctrl_output *b)
++{
++	if (a->width != b->width || a->height != b->height ||
++	    a->bl_width != b->bl_width || a->bl_height != b->bl_height ||
++	    a->osd_width != b->osd_width || a->osd_height != b->osd_height ||
++	    a->core3_op_mode != b->core3_op_mode ||
++	    a->core3_diag_ctrl != b->core3_diag_ctrl ||
++	    a->el_active != b->el_active ||
++	    a->el_halfsize != b->el_halfsize ||
++	    a->has_comp != b->has_comp ||
++	    a->core1_bypass_imap != b->core1_bypass_imap ||
++	    a->core3_bypass_omap != b->core3_bypass_omap ||
++	    a->md_reg3.size != b->md_reg3.size)
++		return false;
++
++	if (memcmp(&a->dm_reg1, &b->dm_reg1, sizeof(a->dm_reg1)) != 0 ||
++	    memcmp(&a->dm_reg2, &b->dm_reg2, sizeof(a->dm_reg2)) != 0 ||
++	    memcmp(&a->dm_reg3, &b->dm_reg3, sizeof(a->dm_reg3)) != 0 ||
++	    memcmp(&a->comp_reg, &b->comp_reg, sizeof(a->comp_reg)) != 0)
++		return false;
++
++	if (a->md_reg3.size > 0 &&
++	    a->md_reg3.size <= ARRAY_SIZE(a->md_reg3.raw_metadata) &&
++	    memcmp(a->md_reg3.raw_metadata, b->md_reg3.raw_metadata,
++		   a->md_reg3.size * sizeof(a->md_reg3.raw_metadata[0])) != 0)
++		return false;
++
++	return true;
 +}
 +
 +int meson_dovi_prepare_frame(struct meson_drm *priv,
@@ -2219,7 +3423,9 @@ index 0000000..514fe2f
 +	struct meson_dovi_ctrl_input cin;
 +	struct meson_dovi_ctrl_output *dst;
 +	unsigned long flags;
-+	bool luts_changed = true;
++	bool luts_changed = true, state_same = false, skip_commit = false;
++	bool vd1_en = priv->viu.vd1_enabled;
++	u32 bl_w, bl_h;
 +	u8 next, in_use_a, in_use_s;
 +	int ret;
 +
@@ -2258,7 +3464,13 @@ index 0000000..514fe2f
 +		return ret;
 +	}
 +
-+	meson_dovi_fill_ctrl_input(ctx, mode, width, height,
++	bl_w = (priv->viu.vd1_enabled && priv->viu.vpp_line_in_length) ?
++	       priv->viu.vpp_line_in_length : width;
++	bl_h = (priv->viu.vd1_enabled && priv->viu.vpp_pic_in_height) ?
++	       priv->viu.vpp_pic_in_height : height;
++
++	meson_dovi_fill_ctrl_input(ctx, &ctx->parsed, mode,
++				   bl_w, bl_h, width, height,
 +				   el_enabled, el_halfsize, &cin);
 +
 +	/* Pick a free triple-buffer slot not owned by VSYNC IRQ or staged */
@@ -2278,6 +3490,10 @@ index 0000000..514fe2f
 +		mutex_unlock(&ctx->state_lock);
 +		return ret;
 +	}
++	dst->width = width;
++	dst->height = height;
++	dst->bl_width = bl_w;
++	dst->bl_height = bl_h;
 +
 +	if (ctx->last_prepared_valid) {
 +		const struct meson_dovi_ctrl_output *prev =
@@ -2287,9 +3503,8 @@ index 0000000..514fe2f
 +				      sizeof(dst->dm_lut1)) != 0 ||
 +			       memcmp(&dst->dm_lut2, &prev->dm_lut2,
 +				      sizeof(dst->dm_lut2)) != 0;
++		state_same = !luts_changed && dovi_ctrl_output_equal(dst, prev);
 +	}
-+	ctx->last_prepared_slot = next;
-+	ctx->last_prepared_valid = true;
 +
 +	if (vsif_out && vsif_len && dst->vsif_len > 0) {
 +		memcpy(vsif_out, dst->vsif_buf, dst->vsif_len);
@@ -2297,17 +3512,44 @@ index 0000000..514fe2f
 +	}
 +
 +	spin_lock_irqsave(&ctx->commit_lock, flags);
-+	ctx->staged_slot = next;
-+	if (luts_changed)
-+		ctx->lut_dirty = true;
-+	ctx->pending_disable = false;
-+	ctx->pending_commit = true;
++	if (state_same && ctx->hw_enabled && !ctx->lut_dirty &&
++	    !ctx->pending_commit && !ctx->pending_disable &&
++	    (!vd1_en || ctx->core1a_reconfig_cnt >= 2u) &&
++	    ctx->last_vd1_en == vd1_en) {
++		skip_commit = true;
++	} else {
++		ctx->staged_slot = next;
++		if (luts_changed)
++			ctx->lut_dirty = true;
++		ctx->pending_disable = false;
++		ctx->pending_commit = true;
++	}
 +	spin_unlock_irqrestore(&ctx->commit_lock, flags);
 +
-+	if (needs_vsync)
-+		*needs_vsync = true;
++	if (!skip_commit) {
++		ctx->last_prepared_slot = next;
++		ctx->last_prepared_valid = true;
++		if (needs_vsync)
++			*needs_vsync = true;
++	}
 +	mutex_unlock(&ctx->state_lock);
 +	return 0;
++}
++
++bool meson_dovi_needs_vsync_rearm(struct meson_drm *priv)
++{
++	struct meson_dovi_ctx *ctx = priv->dovi;
++	unsigned long flags;
++	bool keep;
++
++	if (!ctx)
++		return false;
++
++	spin_lock_irqsave(&ctx->commit_lock, flags);
++	keep = ctx->pending_commit || ctx->pending_disable ||
++	       (ctx->hw_enabled && ctx->tunnel_active);
++	spin_unlock_irqrestore(&ctx->commit_lock, flags);
++	return keep;
 +}
 +
 +void meson_dovi_hw_commit_vsync(struct meson_drm *priv)
@@ -2315,26 +3557,44 @@ index 0000000..514fe2f
 +	struct meson_dovi_ctx *ctx = priv->dovi;
 +	const struct meson_dovi_ctrl_output *st;
 +	unsigned long flags;
-+	bool do_commit, do_disable, load_lut;
++	bool do_commit, do_disable, rearm_tunnel;
++	bool load_lut, core1a_reconfig, load_core1a_lut, vd1_en;
 +	u8 slot = 0;
 +
 +	if (!ctx)
 +		return;
 +
++	vd1_en = priv->viu.vd1_enabled;
++
 +	spin_lock_irqsave(&ctx->commit_lock, flags);
 +	do_commit = ctx->pending_commit;
 +	do_disable = ctx->pending_disable;
++	rearm_tunnel = !do_commit && !do_disable &&
++		       ctx->hw_enabled && ctx->tunnel_active;
++	slot = ctx->active_slot;
 +	load_lut = ctx->lut_dirty || !ctx->hw_enabled;
++	core1a_reconfig = ctx->core1a_reconfig_cnt < 2u;
++	load_core1a_lut = load_lut || core1a_reconfig;
 +	ctx->pending_commit = false;
 +	ctx->pending_disable = false;
 +	if (do_disable) {
 +		ctx->hw_enabled = false;
++		ctx->tunnel_active = false;
 +		ctx->lut_dirty = true;
++		ctx->core1a_reconfig_cnt = 0;
++		ctx->last_vd1_en = false;
 +	} else if (do_commit) {
 +		ctx->active_slot = ctx->staged_slot;
 +		slot = ctx->active_slot;
 +		ctx->lut_dirty = false;
 +		ctx->hw_enabled = true;
++		ctx->tunnel_active =
++			dovi_is_tunnel_mode(ctx->slots[slot].core3_op_mode);
++		ctx->last_vd1_en = vd1_en;
++		if (!vd1_en)
++			ctx->core1a_reconfig_cnt = 0;
++		else if (ctx->core1a_reconfig_cnt < 2u)
++			ctx->core1a_reconfig_cnt++;
 +	}
 +	spin_unlock_irqrestore(&ctx->commit_lock, flags);
 +
@@ -2343,28 +3603,78 @@ index 0000000..514fe2f
 +		return;
 +	}
 +
++	if (rearm_tunnel) {
++		dovi_rearm_core3_md(priv, ctx, &ctx->slots[slot]);
++		return;
++	}
++
 +	if (!do_commit)
 +		return;
 +
 +	st = &ctx->slots[slot];
-+	dovi_commit_core1a(priv, st, load_lut);
-+	dovi_commit_core3(priv, st);
++	dovi_save_and_enter_vpp(priv, ctx);
 +
-+	/* Route VD1 (and VD2 when EL active) through Core 1A, keep OSD bypassed */
++	/*
++	 * Unbypass active Dolby paths BEFORE Core 1A LUT DMA so G12A/G12B
++	 * latches the 1st-frame LUT stream (matching vendor amdv_hw.c).
++	 */
 +	{
-+		u32 bypass_mask = st->el_active ? 0x0cu : 0x0eu;
++		u32 bypass_mask = BIT(3) | BIT(2);
++
++		if (!vd1_en)
++			bypass_mask |= BIT(0) | BIT(1);
++		else if (!st->el_active)
++			bypass_mask |= BIT(1);
 +
 +		writel_bits_relaxed(DOLBY_BYPASS_EN(0xf),
 +				    DOLBY_BYPASS_EN(bypass_mask),
 +				    priv->io_base + _REG(DOLBY_PATH_CTRL));
 +	}
-+	/* Enable Core 3 in VPP_DOLBY_CTRL (bit 3); post-matrix for LLDV only */
-+	writel_relaxed(BIT(3) | (st->dovi_ll_enable ? (3u << 6) : 0u),
-+		       priv->io_base + _REG(VPP_DOLBY_CTRL));
++
++	if (!load_core1a_lut)
++		dovi_commit_core3(priv, ctx, st);
++
++	if (vd1_en) {
++		if (!priv->viu.vd1_afbc)
++			writel_bits_relaxed(GENMASK(9, 8), 0,
++					    priv->io_base + _REG(G12_VD1_IF0_GEN_REG3));
++		dovi_commit_core1a(priv, st, load_core1a_lut);
++	} else {
++		dovi_wr(priv, DOLBY_CORE1A_SWAP_CTRL0, 0);
++	}
++
++	if (load_core1a_lut)
++		dovi_commit_core3(priv, ctx, st);
++
++	/*
++	 * Program G12B VPP clip bounds (0x1dd9/0x1dda) and VPP_DOLBY_CTRL so
++	 * Core 3 output is never clamped to zero and BIT(14)=1 ("cut low 2
++	 * bits" on U12->U10) stays asserted.
++	 */
++	{
++		bool tunnel = dovi_is_tunnel_mode(st->core3_op_mode);
++		u32 dolby_ctrl = dovi_rd(priv, VPP_DOLBY_CTRL) & ~0xceu;
++
++		dovi_wr(priv, VPP_CLIP_MISC0, 0x3fffffffu);
++		dovi_wr(priv, VPP_CLIP_MISC1, 0);
++
++		if (tunnel) {
++			dovi_wr(priv, VPP_MATRIX_CTRL, 0);
++			dovi_wr(priv, VPP_DOLBY_CTRL, 0x0000f818u);
++		} else if (st->core3_diag_ctrl == 0x20u) {
++			dovi_setup_vpp_post_matrix(priv, &st->dm_reg3);
++			dovi_wr(priv, VPP_DOLBY_CTRL,
++				dolby_ctrl | BIT(3) | BIT(1) | (3u << 6) | BIT(14));
++		} else {
++			dovi_wr(priv, VPP_MATRIX_CTRL, 0);
++			dovi_wr(priv, VPP_DOLBY_CTRL,
++				dolby_ctrl | BIT(3) | BIT(14));
++		}
++	}
 +}
 diff --git a/drivers/gpu/drm/meson/meson_dovi_rpu.c b/drivers/gpu/drm/meson/meson_dovi_rpu.c
 new file mode 100644
-index 0000000..ea52a8d
+index 000000000000..ea52a8da9f42
 --- /dev/null
 +++ b/drivers/gpu/drm/meson/meson_dovi_rpu.c
 @@ -0,0 +1,868 @@
@@ -3237,7 +4547,7 @@ index 0000000..ea52a8d
 +	return (int)pos;
 +}
 diff --git a/drivers/gpu/drm/meson/meson_drv.h b/drivers/gpu/drm/meson/meson_drv.h
-index be4b0e4..938d97c 100644
+index be4b0e4df6e1..938d97cd8636 100644
 --- a/drivers/gpu/drm/meson/meson_drv.h
 +++ b/drivers/gpu/drm/meson/meson_drv.h
 @@ -16,6 +16,7 @@ struct drm_device;

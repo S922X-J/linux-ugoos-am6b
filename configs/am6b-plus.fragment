@@ -52,5 +52,15 @@ CONFIG_ZRAM=m
 # Match CoreELEC/vendor 200 ms delayed forced emergency thermal poweroff fallback.
 CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS=200
 
+# Build RC core, keymaps, and NEC decoder in so rc-khadas (scancode-identical
+# to the stock Ugoos UR-01 NEC remote) works out of the box in initramfs and
+# Armbian without falling back to rc-empty.
+CONFIG_RC_CORE=y
+CONFIG_RC_MAP=y
+CONFIG_IR_NEC_DECODER=y
+
+# Simple GPIO audio amplifier driver for GPIOAO_2 analog line-out unmute.
+CONFIG_SND_SOC_SIMPLE_AMPLIFIER=m
+
 # Enable clean-room G12A/G12B Dolby Vision RPU/display engine in drm/meson.
 CONFIG_DRM_MESON_DOVI=y

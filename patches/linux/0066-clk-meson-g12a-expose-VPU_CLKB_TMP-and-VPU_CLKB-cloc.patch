@@ -16,7 +16,7 @@ g12a-clkc dt-bindings header without altering any existing clock IDs, and
 register all five clocks in g12a_hw_clks, g12b_hw_clks, and sm1_hw_clks.
 These clocks are required by the G12B hardware deinterlacer (DI).
 
-Signed-off-by: Steve Hay <github@stevenhay.com>
+Assisted-by: Antigravity:gemini-4-neon-high
 ---
  drivers/clk/meson/g12a.c              | 104 ++++++++++++++++++++++++++
  include/dt-bindings/clock/g12a-clkc.h |   5 ++

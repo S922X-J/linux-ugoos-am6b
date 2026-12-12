@@ -1,0 +1,42 @@
+Subject: [PATCH] ASoC: es8328: allow slave-mode MCLK rates and ES8388 rate limits
+
+To: Liam Girdwood <lgirdwood@gmail.com>
+To: Mark Brown <broonie@kernel.org>
+Cc: Jaroslav Kysela <perex@perex.cz>
+Cc: Takashi Iwai <tiwai@suse.com>
+Cc: linux-sound@vger.kernel.org
+Cc: linux-kernel@vger.kernel.org
+
+Base: Linux v7.2.11 (a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea)
+Target tree: asoc/for-next
+
+Summary
+-------
+Allows Everest ES8328/ES8388 codecs running in I2S consumer (slave) mode with
+dynamic mclk-fs clocks (such as Amlogic axg-sound-card at 256fs) to accept
+standard 8/11.025/16/22.05/32 kHz slave MCLK rates (validating Single-Speed
+256..1536fs and Double-Speed 128..512fs MCLK/LRCK ratios in hw_params), while
+preserving the four-crystal lookup table for provider mode and provider-after-
+set_sysclk ordering.
+
+Also differentiates everest,es8388 (SNDRV_PCM_RATE_8000_96000 per hardware spec)
+from everest,es8328 via typed match data across both es8328-i2c.c and
+es8328-spi.c.
+
+AI / Generated-Content Disclosure (Documentation/process/generated-content.rst)
+-------------------------------------------------------------------------------
+- Tool/Model: Antigravity (gemini-4-neon-high)
+- Scope: Audited sound/soc/codecs/es8328*.{c,h} against axg-sound-card and
+  ES8388 hardware specs, authored the patch, and verified checkpatch/apply.
+- Observed verification: Offline code review, zero-fuzz apply, and
+  checkpatch.pl --strict (0 style errors).
+- Untested / pending: ARM64 W=1 build (including es8328-spi.c / allmodconfig)
+  and live audible playback across 8..96 kHz on Ugoos AM6B+ 3.5 mm jack.
+
+Human Sign-Off Checklist
+------------------------
+[ ] Review every line of 0001-ASoC-es8328-allow-slave-mode-MCLK-rates-and-ES8388-r.patch
+[ ] Build `make ARCH=arm64 W=1 sound/soc/codecs/snd-soc-es8328{,-i2c,-spi}.o`
+[ ] Verify live 3.5 mm analog playback at 32/44.1/48/96 kHz on AM6B+
+[ ] Rebase onto asoc/for-next and certify DCO with `git commit -s`
+[ ] Run `scripts/checkpatch.pl --strict` (0 errors) and `b4 send --dry-run`

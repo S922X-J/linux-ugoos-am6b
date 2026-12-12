@@ -268,7 +268,7 @@ diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts b/arch/a
 index bf31f62..ba37aab 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
-@@ -343,7 +343,7 @@
+@@ -362,7 +362,7 @@
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
  			codec {

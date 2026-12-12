@@ -13,7 +13,7 @@ Acknowledge HEVC_SEI_DAT with HEVC_SEI_DAT_DONE instead of aborting the
 session, and reset HEVC_AUX_DATA_SIZE after each slice/resync so the
 16 KiB AUX buffer cannot overflow during long playback.
 
-Signed-off-by: Steve Hay <github@stevenhay.com>
+Assisted-by: Antigravity:gemini-4-neon-high
 ---
  drivers/staging/media/meson/vdec/codec_hevc.c | 16 ++++++++++++++++
  1 file changed, 16 insertions(+)

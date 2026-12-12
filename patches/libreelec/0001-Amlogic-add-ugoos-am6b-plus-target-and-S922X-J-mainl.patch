@@ -1,0 +1,413 @@
+From 195fd10c8f2e5faa80db6da6cd29c9b88ea554ed Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Fri, 11 Dec 2026 21:42:28 -0500
+Subject: [PATCH 1/3] Amlogic: add ugoos-am6b-plus target and S922X-J mainline
+ kernel
+
+Add the Ugoos AM6B+ (Amlogic S922X-J / G12B) board target to LibreELEC's
+Amlogic project (UBOOT_SYSTEM=ugoos-am6b-plus):
+
+- Register ugoos-am6b-plus -> meson-g12b-ugoos-am6b-plus.dtb in
+  scripts/uboot_helper.
+- Add LINUX=amlogic-s922xj in packages/linux/package.mk pointing at
+  S922X-J/linux (AM6B_LINUX_REF, defaulting to am6b-v7.2.11) with
+  CONFIG_DRM_MESON_DOVI=y, CONFIG_CMA_SIZE_MBYTES=512, built-in
+  CONFIG_RC_MAP/CONFIG_IR_NEC_DECODER, and CONFIG_PSTORE_RAM/CONSOLE.
+- Boot non-destructively from stock eMMC U-Boot 2015.01 via compiled
+  cfgload + uEnv.ini (0x08080000 kernel / 0x10000000 FDT) without
+  overwriting USB MBR or touching eMMC / aml_autoscript.
+- Stage upstream-formatted ALSA UCM2 profiles for UGOOS-AM6B-PLUS
+  (HDMI1 LPCM, HDMI2 IEC958/8ch HBR, SPDIF TOSLINK, Line ES8388).
+
+Verification: Verified clean patch application against S922X-J/LibreELEC.tv
+master (e5bcf09); full LibreELEC cross-build and live boot pending CI run.
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ packages/linux/package.mk                     |  7 ++
+ projects/Amlogic/bootloader/install           |  6 +-
+ projects/Amlogic/bootloader/mkimage           | 16 ++++
+ projects/Amlogic/bootloader/release           |  3 +
+ .../Amlogic/bootloader/scripts/cfgload.src    | 10 ++
+ projects/Amlogic/bootloader/update.sh         |  2 +-
+ .../ucm2/Amlogic/ugoos-am6b-plus/HiFi.conf    | 94 +++++++++++++++++++
+ .../ugoos-am6b-plus/ugoos-am6b-plus.conf      | 64 +++++++++++++
+ .../axg-sound-card/UGOOS-AM6B-PLUS.conf       |  1 +
+ projects/Amlogic/linux/linux.aarch64.conf     | 11 ++-
+ projects/Amlogic/options                      |  6 +-
+ scripts/uboot_helper                          |  4 +
+ 12 files changed, 215 insertions(+), 9 deletions(-)
+ create mode 100644 projects/Amlogic/bootloader/scripts/cfgload.src
+ create mode 100644 projects/Amlogic/filesystem/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/HiFi.conf
+ create mode 100644 projects/Amlogic/filesystem/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/ugoos-am6b-plus.conf
+ create mode 120000 projects/Amlogic/filesystem/usr/share/alsa/ucm2/conf.d/axg-sound-card/UGOOS-AM6B-PLUS.conf
+
+diff --git a/packages/linux/package.mk b/packages/linux/package.mk
+index 904bc42..3affffe 100644
+--- a/packages/linux/package.mk
++++ b/packages/linux/package.mk
+@@ -15,6 +15,13 @@ PKG_STAMP="${KERNEL_TARGET} ${KERNEL_MAKE_EXTRACMD}"
+ PKG_PATCH_DIRS="${LINUX}"
+ 
+ case "${LINUX}" in
++  amlogic-s922xj)
++    PKG_VERSION="${AM6B_LINUX_REF:-am6b-v7.2.11}"
++    PKG_SHA256=""
++    PKG_URL="https://github.com/S922X-J/linux/archive/${PKG_VERSION}.tar.gz"
++    PKG_SOURCE_NAME="linux-${LINUX}-${PKG_VERSION}.tar.gz"
++    PKG_PATCH_DIRS=""
++    ;;
+   amlogic)
+     PKG_VERSION="292ac9b693fa0ccb541abb54c60a8507507ce364" # 7.4-rc6
+     PKG_SHA256="4b2e091fcdad03f9dacd75578aa4d9ba848c0d31cff4e8c1e805eca9398408bd"
+diff --git a/projects/Amlogic/bootloader/install b/projects/Amlogic/bootloader/install
+index 8ae0cf9..25b7815 100644
+--- a/projects/Amlogic/bootloader/install
++++ b/projects/Amlogic/bootloader/install
+@@ -9,8 +9,8 @@ mkdir -p "${DESTDIR}"
+ FIPDIR="$(get_build_dir amlogic-boot-fip)"
+ 
+ case "${UBOOT_SYSTEM}" in
+-  box|"")
+-    # no-op, use vendor bootloader
++  box|ugoos-am6b-plus|"")
++    # no-op, use vendor stock eMMC bootloader
+     ;;
+   *)
+     mkdir "${DESTDIR}/tmp"
+@@ -24,7 +24,7 @@ rm -rf "${INSTALL}"/usr/share/bootloader/boot.ini
+ rm -rf "${INSTALL}"/usr/share/bootloader/u-boot*
+ 
+ # Install u-boot
+-if [ "${UBOOT_SYSTEM}" != "box" ]; then
++if [ "${UBOOT_SYSTEM}" != "box" ] && [ "${UBOOT_SYSTEM}" != "ugoos-am6b-plus" ]; then
+   if [ -f "${DESTDIR}/u-boot.bin.sd.bin.signed" ]; then
+     UBOOT="u-boot.bin.sd.bin.signed"
+   elif [ -f "${DESTDIR}/u-boot.bin.sd.bin" ]; then
+diff --git a/projects/Amlogic/bootloader/mkimage b/projects/Amlogic/bootloader/mkimage
+index bfa80b9..9e0f53f 100644
+--- a/projects/Amlogic/bootloader/mkimage
++++ b/projects/Amlogic/bootloader/mkimage
+@@ -83,6 +83,22 @@ case "${UBOOT_SYSTEM}" in
+     mkimage_bootini
+     mkimage_dtb
+     ;;
++  ugoos-am6b-plus)
++    # Boot directly from stock eMMC U-Boot 2015.01 via non-persistent cfgload
++    # + uEnv.ini without overwriting MBR or mutating eMMC U-Boot env.
++    mkimage_uEnv
++    if [ -f "${RELEASE_DIR}/3rdparty/bootloader/cfgload" ]; then
++      echo "image: copying cfgload"
++      mcopy -s -o "${RELEASE_DIR}/3rdparty/bootloader/cfgload" ::
++    fi
++    if [ -f "${RELEASE_DIR}/3rdparty/bootloader/s905_autoscript" ]; then
++      mcopy -s -o "${RELEASE_DIR}/3rdparty/bootloader/s905_autoscript" ::
++    fi
++    if [ -f "${RELEASE_DIR}/3rdparty/bootloader/boot.scr" ]; then
++      mcopy -s -o "${RELEASE_DIR}/3rdparty/bootloader/boot.scr" ::
++    fi
++    mkimage_dtb
++    ;;
+   odroid-n2|odroid-c4)
+     mkimage_uboot
+     mkimage_extlinux_fdtdir
+diff --git a/projects/Amlogic/bootloader/release b/projects/Amlogic/bootloader/release
+index 5e31231..fea330d 100644
+--- a/projects/Amlogic/bootloader/release
++++ b/projects/Amlogic/bootloader/release
+@@ -6,6 +6,9 @@ DSTDIR="$RELEASE_DIR/3rdparty/bootloader"
+ 
+ mkdir -p "$DSTDIR"
+   cp -a "$SRCDIR"/*.scr "$SRCDIR"/*script "$DSTDIR"
++  if [ -f "$SRCDIR/cfgload" ]; then
++    cp -a "$SRCDIR/cfgload" "$DSTDIR"
++  fi
+ 
+   if find_file_path "bootloader/${UBOOT_SYSTEM}.ini"; then
+     cp -av "${FOUND_PATH}" "$DSTDIR/boot.ini"
+diff --git a/projects/Amlogic/bootloader/scripts/cfgload.src b/projects/Amlogic/bootloader/scripts/cfgload.src
+new file mode 100644
+index 0000000..1d816cd
+--- /dev/null
++++ b/projects/Amlogic/bootloader/scripts/cfgload.src
+@@ -0,0 +1,10 @@
++setenv env_addr 0x1040000
++setenv kaddr 0x08080000
++setenv fdtaddr 0x10000000
++setenv addmac 'if printenv mac; then setenv bootargs ${bootargs} mac=${mac}; elif printenv eth_mac; then setenv bootargs ${bootargs} mac=${eth_mac}; fi'
++setenv boot_le 'if fatload ${devtype} ${devnum} ${kaddr} KERNEL; then fatload ${devtype} ${devnum} ${env_addr} uEnv.ini && env import -t ${env_addr} ${filesize} && run addmac; fatload ${devtype} ${devnum} ${fdtaddr} ${dtb_name} && bootm ${kaddr} - ${fdtaddr}; fi'
++setenv devtype mmc
++setenv devnum 0
++run boot_le
++setenv devtype usb
++for devnum in 0 1 2 3; do run boot_le; done
+diff --git a/projects/Amlogic/bootloader/update.sh b/projects/Amlogic/bootloader/update.sh
+index bf787dd..d7b45d4 100644
+--- a/projects/Amlogic/bootloader/update.sh
++++ b/projects/Amlogic/bootloader/update.sh
+@@ -52,7 +52,7 @@ fi
+ # update u-boot scripts
+ if [ -f $BOOT_ROOT/uEnv.ini ]; then
+   echo "Updating u-boot scripts"
+-  for scriptfile in $SYSTEM_ROOT/usr/share/bootloader/*_autoscript* $SYSTEM_ROOT/usr/share/bootloader/*.scr; do
++  for scriptfile in $SYSTEM_ROOT/usr/share/bootloader/*_autoscript* $SYSTEM_ROOT/usr/share/bootloader/*.scr $SYSTEM_ROOT/usr/share/bootloader/cfgload; do
+     script=$(basename $scriptfile)
+     if [ -f $SYSTEM_ROOT/usr/share/bootloader/$script ]; then
+       cp -p $SYSTEM_ROOT/usr/share/bootloader/$script $BOOT_ROOT/
+diff --git a/projects/Amlogic/filesystem/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/HiFi.conf b/projects/Amlogic/filesystem/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/HiFi.conf
+new file mode 100644
+index 0000000..5d65153
+--- /dev/null
++++ b/projects/Amlogic/filesystem/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/HiFi.conf
+@@ -0,0 +1,94 @@
++# SPDX-License-Identifier: BSD-3-Clause
++# HiFi Use Case for Ugoos AM6B+ (Amlogic S922X-J / G12B)
++
++Syntax 4
++
++SectionVerb {
++	Value {
++		TQ "HiFi"
++	}
++}
++
++SectionDevice."HDMI1" {
++	Comment "HDMI Audio (LPCM)"
++
++	ConflictingDevice [
++		"HDMI2"
++	]
++
++	EnableSequence [
++		cset "name='FRDDR_A SINK 1 SEL' 'OUT 2'"
++		cset "name='TDMOUT_C SRC SEL' 'IN 0'"
++		cset "name='TOHDMITX I2S SRC' 'I2S C'"
++		cset "name='TOHDMITX Switch' on"
++		cset "name='FRDDR_A SRC 1 EN Switch' on"
++	]
++
++	Value {
++		PlaybackPriority 300
++		PlaybackPCM "hw:${CardId},0"
++		PlaybackChannels 2
++	}
++}
++
++SectionDevice."HDMI2" {
++	Comment "HDMI IEC958 / HBR Passthrough"
++
++	ConflictingDevice [
++		"HDMI1"
++		"SPDIF"
++	]
++
++	EnableSequence [
++		cset "name='FRDDR_B SINK 1 SEL' 'OUT 4'"
++		cset "name='SPDIFOUT_B SRC SEL' 'IN 1'"
++		cset "name='SPDIFOUT_B Playback Switch' on"
++		cset "name='TOHDMITX SPDIF SRC' 'SPDIF B'"
++		cset "name='TOHDMITX Switch' on"
++		cset "name='FRDDR_B SRC 1 EN Switch' on"
++	]
++
++	Value {
++		PlaybackPriority 200
++		PlaybackPCM "hw:${CardId},1"
++		PlaybackChannels 2
++	}
++}
++
++SectionDevice."SPDIF" {
++	Comment "Optical S/PDIF (TOSLINK)"
++
++	ConflictingDevice [
++		"HDMI2"
++	]
++
++	EnableSequence [
++		cset "name='FRDDR_B SINK 1 SEL' 'OUT 3'"
++		cset "name='SPDIFOUT_A SRC SEL' 'IN 1'"
++		cset "name='SPDIFOUT_A Playback Switch' on"
++		cset "name='FRDDR_B SRC 1 EN Switch' on"
++	]
++
++	Value {
++		PlaybackPriority 150
++		PlaybackPCM "hw:${CardId},1"
++		PlaybackChannels 2
++	}
++}
++
++SectionDevice."Line" {
++	Comment "3.5mm Analog Line Out (ES8388)"
++
++	EnableSequence [
++		cset "name='FRDDR_C SINK 1 SEL' 'OUT 1'"
++		cset "name='TDMOUT_B SRC SEL' 'IN 2'"
++		cset "name='FRDDR_C SRC 1 EN Switch' on"
++	]
++
++	Value {
++		PlaybackPriority 100
++		PlaybackPCM "hw:${CardId},2"
++		PlaybackChannels 2
++		PlaybackMixerElem "PCM"
++	}
++}
+diff --git a/projects/Amlogic/filesystem/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/ugoos-am6b-plus.conf b/projects/Amlogic/filesystem/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/ugoos-am6b-plus.conf
+new file mode 100644
+index 0000000..40d0d55
+--- /dev/null
++++ b/projects/Amlogic/filesystem/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/ugoos-am6b-plus.conf
+@@ -0,0 +1,64 @@
++# SPDX-License-Identifier: BSD-3-Clause
++# Use Case Configuration for Ugoos AM6B+ (Amlogic S922X-J / G12B)
++
++Syntax 4
++
++Comment "Ugoos AM6B+ (Amlogic S922X-J / G12B)"
++
++SectionUseCase."HiFi" {
++	File "/Amlogic/ugoos-am6b-plus/HiFi.conf"
++	Comment "Default (HDMI, Optical S/PDIF, 3.5mm Line Out)"
++}
++
++FixedBootSequence [
++	# Reset unused front-end FIFO source enables
++	cset "name='FRDDR_A SRC 1 EN Switch' off"
++	cset "name='FRDDR_A SRC 2 EN Switch' off"
++	cset "name='FRDDR_A SRC 3 EN Switch' off"
++	cset "name='FRDDR_B SRC 1 EN Switch' off"
++	cset "name='FRDDR_B SRC 2 EN Switch' off"
++	cset "name='FRDDR_B SRC 3 EN Switch' off"
++	cset "name='FRDDR_C SRC 1 EN Switch' off"
++	cset "name='FRDDR_C SRC 2 EN Switch' off"
++	cset "name='FRDDR_C SRC 3 EN Switch' off"
++
++	# Front-end 0 (FRDDR_A) -> TDMOUT_C -> TOHDMITX I2S C (up to 8ch LPCM)
++	cset "name='FRDDR_A SINK 1 SEL' 'OUT 2'"
++	cset "name='TDMOUT_C SRC SEL' 'IN 0'"
++	cset "name='TOHDMITX I2S SRC' 'I2S C'"
++	cset "name='TOHDMITX Switch' on"
++	cset "name='FRDDR_A SRC 1 EN Switch' on"
++
++	# Front-end 1 (FRDDR_B) -> SPDIFOUT_B (HDMI IEC958 / 8ch HBR) by default;
++	# Optical TOSLINK (SPDIFOUT_A) shares FRDDR_B via ConflictingDevice.
++	cset "name='FRDDR_B SINK 1 SEL' 'OUT 4'"
++	cset "name='SPDIFOUT_B SRC SEL' 'IN 1'"
++	cset "name='SPDIFOUT_B Playback Switch' on"
++	cset "name='SPDIFOUT_A SRC SEL' 'IN 1'"
++	cset "name='SPDIFOUT_A Playback Switch' on"
++	cset "name='TOHDMITX SPDIF SRC' 'SPDIF B'"
++	cset "name='FRDDR_B SRC 1 EN Switch' on"
++
++	# Front-end 2 (FRDDR_C) -> TDMOUT_B -> ES8388 3.5mm Analog Line Out
++	cset "name='FRDDR_C SINK 1 SEL' 'OUT 1'"
++	cset "name='TDMOUT_B SRC SEL' 'IN 2'"
++	cset "name='FRDDR_C SRC 1 EN Switch' on"
++]
++
++BootSequence [
++	# Bring Everest ES8388 out of hardware reset mute (-96 dB DAC / -30 dB out)
++	# PCM Volume: 0..192 (-96.00..0.00 dB, 0.50 dB/step) -> 192 = 0 dB
++	# Output 1/2 Playback Volume: 0..36 (-30.00..+6.00 dB, 1 dB/step) -> 30 = 0 dB
++	cset "name='PCM Volume' 192,192"
++	cset "name='Output 1 Playback Volume' 30,30"
++	cset "name='Output 2 Playback Volume' 30,30"
++	cset "name='DAC Deemphasis Switch' off"
++
++	# Keep stereo separation clean and disable analog bypass paths
++	cset "name='Left Mixer Right Playback Switch' off"
++	cset "name='Right Mixer Left Playback Switch' off"
++	cset "name='Left Mixer Left Bypass Switch' off"
++	cset "name='Left Mixer Right Bypass Switch' off"
++	cset "name='Right Mixer Left Bypass Switch' off"
++	cset "name='Right Mixer Right Bypass Switch' off"
++]
+diff --git a/projects/Amlogic/filesystem/usr/share/alsa/ucm2/conf.d/axg-sound-card/UGOOS-AM6B-PLUS.conf b/projects/Amlogic/filesystem/usr/share/alsa/ucm2/conf.d/axg-sound-card/UGOOS-AM6B-PLUS.conf
+new file mode 120000
+index 0000000..0a5f2de
+--- /dev/null
++++ b/projects/Amlogic/filesystem/usr/share/alsa/ucm2/conf.d/axg-sound-card/UGOOS-AM6B-PLUS.conf
+@@ -0,0 +1 @@
++../../Amlogic/ugoos-am6b-plus/ugoos-am6b-plus.conf
+\ No newline at end of file
+diff --git a/projects/Amlogic/linux/linux.aarch64.conf b/projects/Amlogic/linux/linux.aarch64.conf
+index acd3096..a3b7171 100644
+--- a/projects/Amlogic/linux/linux.aarch64.conf
++++ b/projects/Amlogic/linux/linux.aarch64.conf
+@@ -3942,12 +3942,12 @@ CONFIG_REGULATOR_PWM=y
+ CONFIG_RC_CORE=y
+ CONFIG_BPF_LIRC_MODE2=y
+ CONFIG_LIRC=y
+-CONFIG_RC_MAP=m
++CONFIG_RC_MAP=y
+ CONFIG_RC_DECODERS=y
+ CONFIG_IR_IMON_DECODER=m
+ CONFIG_IR_JVC_DECODER=m
+ CONFIG_IR_MCE_KBD_DECODER=m
+-CONFIG_IR_NEC_DECODER=m
++CONFIG_IR_NEC_DECODER=y
+ CONFIG_IR_RC5_DECODER=m
+ CONFIG_IR_RC6_DECODER=m
+ CONFIG_IR_RCMM_DECODER=m
+@@ -4831,6 +4831,7 @@ CONFIG_DRM_LIMA=m
+ CONFIG_DRM_MESON=y
+ CONFIG_DRM_MESON_DW_HDMI=y
+ CONFIG_DRM_MESON_DW_MIPI_DSI=y
++CONFIG_DRM_MESON_DOVI=y
+ # CONFIG_DRM_MGAG200 is not set
+ # CONFIG_DRM_NOUVEAU is not set
+ CONFIG_DRM_PANEL=y
+@@ -7632,7 +7633,9 @@ CONFIG_SQUASHFS_FRAGMENT_CACHE_SIZE=3
+ # CONFIG_QNX4FS_FS is not set
+ # CONFIG_QNX6FS_FS is not set
+ # CONFIG_ROMFS_FS is not set
+-# CONFIG_PSTORE is not set
++CONFIG_PSTORE=y
++CONFIG_PSTORE_CONSOLE=y
++CONFIG_PSTORE_RAM=y
+ # CONFIG_UFS_FS is not set
+ # CONFIG_EROFS_FS is not set
+ CONFIG_NETWORK_FILESYSTEMS=y
+@@ -8136,7 +8139,7 @@ CONFIG_DMA_CMA=y
+ #
+ # Default contiguous memory area size:
+ #
+-CONFIG_CMA_SIZE_MBYTES=384
++CONFIG_CMA_SIZE_MBYTES=512
+ CONFIG_CMA_SIZE_SEL_MBYTES=y
+ # CONFIG_CMA_SIZE_SEL_PERCENTAGE is not set
+ # CONFIG_CMA_SIZE_SEL_MIN is not set
+diff --git a/projects/Amlogic/options b/projects/Amlogic/options
+index d2a6c11..c5c42fd 100644
+--- a/projects/Amlogic/options
++++ b/projects/Amlogic/options
+@@ -9,7 +9,11 @@
+     UBOOT_FIRMWARE="amlogic-boot-fip u-boot-script"
+ 
+   # Kernel to use
+-    LINUX="amlogic"
++    if [ "${UBOOT_SYSTEM}" = "ugoos-am6b-plus" ]; then
++      LINUX="amlogic-s922xj"
++    else
++      LINUX="amlogic"
++    fi
+ 
+   # Kernel target
+     KERNEL_TARGET="uImage.lzo"
+diff --git a/scripts/uboot_helper b/scripts/uboot_helper
+index 3b4da62..71e52b1 100755
+--- a/scripts/uboot_helper
++++ b/scripts/uboot_helper
+@@ -278,6 +278,10 @@ devices = \
+         'dtb': 'meson-sm1-s905d3-libretech-cc.dtb',
+         'config': 'aml-s905d3-cc_defconfig'
+       },
++      'ugoos-am6b-plus': {
++        'dtb': 'meson-g12b-ugoos-am6b-plus.dtb',
++        'config': 'p212_defconfig'
++      },
+       'vero4k-plus': {
+         'dtb': 'meson-gxl-s905d-vero4k-plus.dtb',
+         'config': 'osmc-vero4k-plus_defconfig'

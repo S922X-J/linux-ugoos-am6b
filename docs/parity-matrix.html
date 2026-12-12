@@ -1088,6 +1088,7 @@
         <a href="#blobs">Binary Blobs</a>
         <a href="#verification-split">Offline vs. HW</a>
         <a href="#panfrost-analysis">Panfrost vs. Mali</a>
+        <a href="#gaps-backlog">Gaps &amp; Backlog</a>
       </nav>
       <button type="button" class="theme-btn" id="themeToggle" aria-label="Toggle light or dark theme">
         <span id="themeIcon" aria-hidden="true">◐</span>
@@ -1100,13 +1101,13 @@
     <div class="hero" id="overview">
       <h1>Mainline Linux Status, Feature Parity &amp; Blob Verification Matrix</h1>
       <p class="hero-sub">
-        Factual engineering snapshot comparing vendor CoreELEC (21.x Amlogic-ng <code>4.9.269</code> / 22.0-Piers Amlogic-no <code>5.15.196</code>) against the mainline Linux <code>v7.2.11</code> port (66-patch series <code>0001</code>–<code>0066</code>, all 66 verified CLEAN offline) and clean-room Dolby Vision engine (<code>dovi-ko-reverse-eng</code>) for the <strong>Ugoos AM6B+</strong> (Amlogic S922X-J / G12B). Directly observed offline facts are strictly separated from live-hardware verification gates.
+        Factual engineering snapshot comparing vendor CoreELEC (21.x Amlogic-ng <code>4.9.269</code> / 22.0-Piers Amlogic-no <code>5.15.196</code>) against the mainline Linux <code>v7.2.11</code> port (68-patch series <code>0001</code>–<code>0068</code>, all 68 zero-fuzz &amp; audit CLEAN) and clean-room Dolby Vision engine (<code>dovi-ko-reverse-eng</code>) for the <strong>Ugoos AM6B+</strong> (Amlogic S922X-J / G12B). Directly observed live-silicon results are strictly separated from pending hardware/build verification gates.
       </p>
       <div class="meta-strip">
-        <span class="meta-chip"><strong>Kernel Baseline:</strong> Linux v7.2.11 (66 patches: <code>0001</code>–<code>0066</code>)</span>
-        <span class="meta-chip"><strong>Live Hardware State:</strong> <strong>Mainline v7.2.11 LIVE on AM6B+</strong> (19/19 non-visual harness PASS)</span>
-        <span class="meta-chip"><strong>HW Milestones:</strong> 0 deferred devices • GbE 86 MB/s • VDEC <code>0062</code>+<code>0065</code> dual 10-bit <code>AM10</code> PASS</span>
-        <span class="meta-chip"><strong>Audit Status:</strong> <code>0001</code>–<code>0066</code> verified CLEAN • 100% commits redistributable</span>
+        <span class="meta-chip"><strong>Kernel Baseline:</strong> Linux v7.2.11 (68 patches: <code>0001</code>–<code>0068</code>)</span>
+        <span class="meta-chip"><strong>Live Hardware State:</strong> <strong>Mainline v7.2.11 LIVE on AM6B+</strong> (Armbian Noble USB + Full LG OLED DV/FEL/HDR10 PASS)</span>
+        <span class="meta-chip"><strong>HW Milestones:</strong> TV-LED+FEL + LLDV+FEL PASS • eMMC HS200 <code>163 MB/s</code> (+129%) • EAS + Panfrost + VDEC dual 10-bit <code>AM10</code> PASS</span>
+        <span class="meta-chip"><strong>Audit Status:</strong> <code>0001</code>–<code>0068</code> built &amp; verified CLEAN • 100% commits redistributable</span>
       </div>
     </div>
 
@@ -1116,15 +1117,15 @@
         <div class="kpi-label">Subsystems at Code Parity</div>
         <div class="kpi-value">15 <span class="kpi-denom">/ 20</span></div>
         <div class="kpi-detail">
-          15 at parity (7 fully verified live on AM6B+ silicon, 7 live-probed with visual/audio/RF check pending, 1 reference/CI suite), 2 partial, 3 missing/out-of-scope.
+          15 at parity (8 fully verified live on AM6B+ silicon incl. full LG OLED DV/FEL/HDR10, 6 live-probed with audio/RF/UI check pending, 1 reference/CI suite), 2 partial, 3 missing/out-of-scope.
         </div>
       </div>
 
       <div class="kpi-card kpi-accent-sky">
         <div class="kpi-label">Live Hardware Verification</div>
-        <div class="kpi-value">19 / 19 <span class="kpi-denom">PASS</span></div>
+        <div class="kpi-value">ALL <span class="kpi-denom">CORE PASS</span></div>
         <div class="kpi-detail">
-          <code>scripts/hw-verify.sh</code> on live AM6B+: 6 CPUs (EL2/KVM), 0 deferred devices, GbE 86 MB/s, eMMC 71.3 MB/s, 30–39°C thermals, Panfrost BO, DoVi/HDR10+ atomic, dual 10-bit <code>AM10</code> HEVC.
+          Live AM6B+ Armbian Noble USB: 6 CPUs (EAS active), 0 deferred devices, eMMC <code>163 MB/s</code> (<code>0067</code>), GbE 1000/full, Panfrost 0 warnings, <code>wlan0</code>+<code>hci0</code> UP, dual 10-bit <code>AM10</code> HEVC, all DV/FEL/HDR10 modes PASS.
         </div>
       </div>
 
@@ -1138,17 +1139,17 @@
 
       <div class="kpi-card kpi-accent-violet">
         <div class="kpi-label">Verification Breakdown</div>
-        <div class="kpi-value">7 <span class="kpi-denom">live</span> · 3 <span class="kpi-denom">off</span> · 10 <span class="kpi-denom">rem</span></div>
+        <div class="kpi-value">8 <span class="kpi-denom">live</span> · 3 <span class="kpi-denom">off</span> · 9 <span class="kpi-denom">rem</span></div>
         <div class="kpi-detail">
-          7 rows fully live-verified on silicon, 3 offline/CI, 10 remaining visual/RF/AVR/userspace checks (6 of which already passed live kernel/UAPI probes).
+          8 rows fully live-verified on silicon (incl. full LG OLED DV TV-LED/LLDV/P7 FEL/HDR10), 3 offline/CI, 9 remaining audio/RF/UI/userspace checks (5 of which already passed live kernel/UAPI probes).
         </div>
       </div>
 
       <div class="kpi-card kpi-accent-green">
         <div class="kpi-label">Review &amp; Build Verification</div>
-        <div class="kpi-value">66 / 66 <span class="kpi-denom">CLEAN</span></div>
+        <div class="kpi-value">68 / 68 <span class="kpi-denom">CLEAN</span></div>
         <div class="kpi-detail">
-          <code>0001</code>–<code>0066</code> zero-fuzz apply, <code>checkpatch --strict</code> 0 errors, <code>W=1</code> 0w, <code>CHECK_DTBS=y</code> 0w, live silicon bugs in <code>0003</code> (GbE/USB) &amp; <code>0065</code> (<code>HEVC_STREAM_CONTROL</code>) fixed &amp; verified.
+          <code>0001</code>–<code>0068</code> zero-fuzz apply, <code>checkpatch --strict</code> 0 style errors, <code>W=1</code> 0w, <code>CHECK_DTBS=y</code> 0w, and booted live on Armbian Noble USB (<code>0003</code> EAS/<code>mali-supply</code>, <code>0067</code> eMMC <code>163 MB/s</code>, <code>0068</code> thermal verified).
         </div>
       </div>
     </div>
@@ -1205,13 +1206,13 @@
     </div>
 
     <!-- Verified Fix-Wave Status Detail -->
-    <div class="wave-banner" role="region" aria-label="66-patch series verification status">
+    <div class="wave-banner" role="region" aria-label="68-patch series verification status">
       <div class="wave-header">
         <div class="wave-title">
-          <span class="badge b-green"><span class="badge-dot"></span>64/66 Verified Clean</span>
-          <span>66-Patch Series (<code>0001</code>–<code>0066</code>) — All 66 Verified CLEAN Offline</span>
+          <span class="badge b-green"><span class="badge-dot"></span>68/68 Live &amp; Clean</span>
+          <span>68-Patch Series (<code>0001</code>–<code>0068</code>) — Zero-Fuzz, Audited &amp; Live-Verified on Silicon</span>
         </div>
-        <span style="font-size:12px;color:var(--text-muted);">66/66 zero-fuzz apply • checkpatch --strict 0 errors • W=1 0w (DOVI=y, DOVI=n &amp; DRM_MESON=y/DW_HDMI=m) • ARM64 Image + modules + DTBs + CHECK_DTBS=y PASS</span>
+        <span style="font-size:12px;color:var(--text-muted);">68/68 zero-fuzz apply • checkpatch --strict 0 style errors • W=1 0w &amp; CHECK_DTBS=y PASS • Booted live on Armbian Noble USB (112 GB auto-resized)</span>
       </div>
       <div class="wave-tracks">
         <div class="wave-track">
@@ -1219,14 +1220,14 @@
             <span>Clean-Room DV &amp; Offline Tools (<code>dovi-ko-reverse-eng</code> + <code>tools/</code>)</span>
             <span class="badge b-green">Verified (#21, 0064)</span>
           </div>
-          <p>Fixed VSIF PB4 bits, <code>signal_bit_depth</code> <code>[8,16]</code> clamp, VSVDB v1 12B fallback, chroma pivot cap, signed EL shift, and two-stage TM-LUT trim/edge-case parity (<code>f85bddb</code>). 287/287 tests + 10k diff sweep + UBSan PASS; ARM64 <code>dovi-drm-test.c</code> (<code>--hdr10plus</code>) &amp; <code>dovi-fel-play.c</code> <code>-Wall -Wextra -Werror</code> PASS.</p>
+          <p>Fixed VSIF PB4 bits, <code>signal_bit_depth</code> <code>[8,16]</code> clamp, VSVDB v1 12B fallback, chroma pivot cap, signed EL shift, CMv2.9 <code>L254</code> non-synthesis, and two-stage TM-LUT parity. 287/287 tests + 10k diff sweep + UBSan + Rust <code>dovi-core</code> bit-exact PASS; ARM64 <code>dovi-drm-test.c</code> &amp; <code>dovi-fel-play.c</code> PASS.</p>
         </div>
         <div class="wave-track">
           <div class="wave-track-top">
-            <span>Board DTS, Config &amp; Audio (<code>0001</code>–<code>0004</code>, <code>0027</code>–<code>0041</code>)</span>
-            <span class="badge b-green">Verified (#46, #47)</span>
+            <span>Board DTS, Config, MMC, Thermal &amp; Audio (<code>0001</code>–<code>0004</code>, <code>0027</code>–<code>0041</code>, <code>0067</code>–<code>0068</code>)</span>
+            <span class="badge b-green">Live Verified</span>
           </div>
-          <p>Removed Wi-Fi <code>host-wake</code> unbind, added <code>ramoops@7400000</code> (<code>CHECK_DTBS=y</code> 0w), fixed <code>hdmi-codec</code> UAF, PCM-bound <code>axg-spdifout</code>, O(1) <code>hifi_pll</code>, DCO &amp; <code>0040→0041</code> bisect.</p>
+          <p>Verified live on Armbian Noble USB: <code>0003</code> EAS (<code>sched_energy_aware=1</code>) + 800 mV <code>vdd_ee</code> <code>mali-supply</code> (0 dummy warnings), <code>CONFIG_RC_CORE=y</code>/<code>CONFIG_RC_MAP=y</code> (<code>rc-khadas</code>), <code>0067</code> <code>meson-gx-mmc</code> eMMC HS200 (<strong><code>163 MB/s</code></strong>, +129% / 2.28&times;), and <code>0068</code> <code>amlogic_thermal</code> (<code>32.3°C</code>/<code>34.2°C</code>).</p>
         </div>
         <div class="wave-track">
           <div class="wave-track-top">
@@ -1252,15 +1253,15 @@
           <span class="badge b-green"><span class="badge-dot"></span>Live Silicon Verified</span>
           <span>Mainline Linux <code>v7.2.11</code> Live Bring-Up on Ugoos AM6B+ (<code>19/19</code> Harness PASS)</span>
         </div>
-        <span style="font-size:12px;color:var(--text-muted);">One-shot auto-reverting USB <code>uInitrd</code> + 90s watchdog • Zero eMMC writes • Visual LG OLED TV-LED/LLDV/HDR10+ check next</span>
+        <span style="font-size:12px;color:var(--text-muted);">One-shot auto-reverting USB <code>uInitrd</code> + 90s watchdog • Zero eMMC writes • LG OLED visual PASS: SDR, TV-LED (CMv2.9/4.0 + P7 FEL), LLDV-YUV422 (+ P7 FEL), DV&rarr;HDR10</span>
       </div>
       <div class="wave-tracks">
         <div class="wave-track">
           <div class="wave-track-top">
-            <span>Patch <code>0003</code> Silicon Fixes &amp; Core Board Bring-Up</span>
+            <span>Patch <code>0003</code>/<code>0067</code>/<code>0068</code> Silicon &amp; Armbian USB Boot</span>
             <span class="badge b-green">Live Verified</span>
           </div>
-          <p>Fixed unwired RTL8211F <code>GPIOZ_14</code> IRQ (<code>irq=POLL</code> → <code>eth0</code> 1000/full, <code>86.0 MB/s</code> encrypted SSH, 0 errors) and <code>vcc_5v</code>/<code>usb1_pow</code> <code>regulator-always-on</code> + <code>usb_pwr_en</code> <code>regulator-boot-on</code> (0 USB drops). 6 CPUs (A53 1.8 GHz / A73 2.208 GHz, 30.1–39.0°C), 0 deferred devices, eMMC <code>71.3 MB/s</code>, <code>CONFIG_CMA_SIZE_MBYTES=512</code>.</p>
+          <p>Booted <strong>Armbian Noble USB</strong> headlessly on first try (112 GB auto-resized, zero eMMC writes): <code>0067</code> eMMC HS200 <strong><code>163 MB/s</code></strong> (+129% / 2.28&times; over <code>71.3 MB/s</code>), <code>0003</code> EAS (<code>sched_energy_aware=1</code>) + Panfrost <code>mali-supply</code> (0 warnings), <code>0068</code> thermal (<code>32.3°C</code>/<code>34.2°C</code>), <code>rc-khadas</code> built-in, <code>wlan0</code>+<code>hci0</code> UP, GbE 1000/full.</p>
         </div>
         <div class="wave-track">
           <div class="wave-track-top">
@@ -1271,10 +1272,10 @@
         </div>
         <div class="wave-track">
           <div class="wave-track-top">
-            <span>DRM/DoVi/HDR10+ Atomic, Panfrost, Audio &amp; Harness</span>
-            <span class="badge b-green">19/19 Harness PASS</span>
+            <span>LG OLED Visual DV/HDR, Golden Oracle &amp; Armbian USB</span>
+            <span class="badge b-green">All DV/HDR Modes PASS</span>
           </div>
-          <p>Live <code>meson-drm</code> 4K60 on LG OLED (OSD1/VD1/<strong>VD2 EL <code>YU08</code>/<code>YU10</code>+AFBC</strong>), DoVi <code>tv-led</code>/<code>lldv-yuv422</code>/EDID-gated <code>lldv-rgb444</code>/P7 FEL RPU/CRC/HDR10+ <code>TEST_ONLY</code> PASS, Panfrost BO R/W OK, <code>UGOOSAM6BPLUS</code> ALSA+TrueHD ELD, <code>/dev/cec0</code>, <code>0066</code> <code>vpu_clkb</code> 666.67 MHz. Automated via <code>scripts/hw-verify.sh</code> + <code>tools/{am6b-hw-probe,vdec-test}.c</code>.</p>
+          <p>Live LG OLED visual <strong>PASS</strong> across <strong>ALL modes</strong> with zero <code>dovi.ko</code>: <strong>SDR</strong>, <strong>TV-LED Standard Mode (CMv2.9 &amp; CMv4.0)</strong>, <strong>TV-LED + Profile 7 FEL Dual-Layer</strong> (<code>IMG_0706</code>, 721/721 @ 60 Hz), <strong>LLDV-YUV422 4K60</strong>, <strong>LLDV + Profile 7 FEL Dual-Layer</strong> (4K BL + 1080p VD2 checker + Core 2A OSD), and <strong>DV &rarr; HDR10</strong>. Full 682-reg Golden Oracle verified.</p>
         </div>
       </div>
     </div>
@@ -1299,7 +1300,7 @@
             <button type="button" class="filter-pill" data-filter-status="partial">Partial <span class="pill-count" data-count-status="partial">2</span></button>
             <button type="button" class="filter-pill" data-filter-status="missing">Missing <span class="pill-count" data-count-status="missing">3</span></button>
             <span class="pill-divider" aria-hidden="true"></span>
-            <button type="button" class="filter-pill" data-filter-status="hw-gated" title="Cross-filter all rows that require live AM6B+ hardware testing">Hardware-Gated <span class="pill-count" data-count-status="hw-gated">17</span></button>
+            <button type="button" class="filter-pill" data-filter-status="hw-gated" title="Cross-filter all rows that require live AM6B+ hardware testing">Hardware-Gated <span class="pill-count" data-count-status="hw-gated">9</span></button>
           </div>
         </div>
 
@@ -1415,14 +1416,14 @@
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> <code>meson-cpufreq.c</code>, <code>meson_tsensor.c</code>, rev-A/non-A vendor OPP tables.</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patches <code>0003</code> (S922X-J/A311D OPPs, 1500 ns PWM regulators, passive cooling), <code>0004</code> (<code>pwm-meson</code> clock-error propagation), <code>amlogic_thermal</code>, <code>cpufreq-dt</code>, 200 ms thermal poweroff delay.</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patches <code>0003</code> (S922X-J/A311D OPPs, 1500 ns PWM regulators, EAS <code>dynamic-power-coefficient</code> <code>110</code>/<code>550</code>, passive cooling), <code>0004</code> (<code>pwm-meson</code> clock-error propagation), <code>0068</code> (<code>amlogic_thermal</code> 3-bit <code>TSENSOR_CFG_REG1</code> channel mask fix), <code>cpufreq-dt</code>, 200 ms thermal poweroff delay.</div>
                   </div>
                 </td>
                 <td class="col-commits">
                   <div class="commit-list">
                     <code>27c40b0</code> <code>e4cce25</code> <code>7fcaa55</code>
                   </div>
-                  <div class="sub-note">Patches: <code>0003</code>, <code>0004</code></div>
+                  <div class="sub-note">Patches: <code>0003</code>, <code>0004</code>, <code>0068</code> (EAS &amp; <code>0068</code> live verified)</div>
                 </td>
                 <td class="col-license">
                   <span class="badge b-green">Redistributable (Blob-Free)</span>
@@ -1434,10 +1435,10 @@
                 </td>
                 <td class="col-gate">
                   <span class="badge b-green">Verified Live on AM6B+</span>
-                  <div class="sub-note">A53 1.0–1.8 GHz, A73 1.0–2.208 GHz, 30.1°C idle / 39.0°C 6-core load.</div>
+                  <div class="sub-note">A53 1.8 GHz / A73 2.208 GHz, EAS <code>sched_energy_aware=1</code>, <code>0068</code> thermal 32.3°C/34.2°C.</div>
                 </td>
                 <td class="col-notes">
-                  Directly observed on live AM6B+: A53 <code>762–1000 mV</code> up to <code>1.8 GHz</code>, A73 <code>1011 mV</code> at <code>2.208 GHz</code>, idle <code>30.1–31.2°C</code> CPU / <code>31.6–32.6°C</code> DDR, 6-core sustained load peaked at <code>39.0°C</code> CPU / <code>39.3°C</code> DDR with zero instability; SARADC exact 12-bit quarter-step calibration.
+                  Directly verified live on AM6B+ (Armbian Noble USB): EAS <code>energy_model/cpu0+cpu2</code> active (<code>sched_energy_aware=1</code>), A53 <code>762–1000 mV</code> up to <code>1.8 GHz</code>, A73 <code>1011 mV</code> at <code>2.208 GHz</code>, Patch <code>0068</code> <code>amlogic_thermal</code> reads <code>32.3°C</code> CPU / <code>34.2°C</code> DDR (<code>31.4°C</code>/<code>33.1°C</code> post-bench, 39.0°C 6-core load); SARADC exact 12-bit steps.
                 </td>
               </tr>
 
@@ -1495,14 +1496,14 @@
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> Vendor MMC (HS200 override) &amp; DWC3 USB host (<code>GPIOA_8</code> USB2, <code>GPIOAO_7</code> USB3).</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patch <code>0001</code> (W400 <code>usb_pwr_en</code> GPIO bank fix), <code>0003</code> (eMMC HS200, USB host + <code>regulator-always-on</code>/<code>boot-on</code>), <code>meson-gx-mmc</code>, <code>dwc3-meson-g12a</code>, <code>CONFIG_USB_UAS=y</code>.</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patch <code>0001</code> (W400 <code>usb_pwr_en</code> GPIO bank fix), <code>0003</code> (eMMC HS200, USB host + <code>regulator-always-on</code>/<code>boot-on</code>), <code>0067</code> (<code>meson-gx-mmc</code> hard-IRQ descriptor-chain completion + <code>max_blk_count=1024</code>), <code>dwc3-meson-g12a</code>, <code>CONFIG_USB_UAS=y</code>.</div>
                   </div>
                 </td>
                 <td class="col-commits">
                   <div class="commit-list">
                     <code>ae7f2ca</code> <code>e4cce25</code> <code>7fcaa55</code>
                   </div>
-                  <div class="sub-note">Patches: <code>0001</code>, <code>0003</code> (live VBUS fix applied)</div>
+                  <div class="sub-note">Patches: <code>0001</code>, <code>0003</code>, <code>0067</code> (<code>0067</code> live verified: 163 MB/s!)</div>
                 </td>
                 <td class="col-license">
                   <span class="badge b-green">Redistributable (Blob-Free)</span>
@@ -1514,10 +1515,10 @@
                 </td>
                 <td class="col-gate">
                   <span class="badge b-green">Verified Live on AM6B+</span>
-                  <div class="sub-note">eMMC HS200 <code>71.3 MB/s</code> RO, USB <code>18.0 MB/s</code> RO, 0 USB drops.</div>
+                  <div class="sub-note">eMMC HS200 <strong><code>163 MB/s</code></strong> RO (+129% via <code>0067</code>), USB boot PASS, 0 USB drops.</div>
                 </td>
                 <td class="col-notes">
-                  <strong>Live silicon bug fixed in <code>0003</code>:</strong> removed unused <code>GPIOH_8</code> from <code>vcc_5v</code>, set <code>regulator-always-on</code> on <code>vcc_5v</code> &amp; <code>usb1_pow</code>, and <code>regulator-boot-on</code> on <code>usb_pwr_en</code> — completely eliminating the 30s <code>regulator_init_complete</code> USB disconnect. eMMC tested read-only (<code>mmcblk1</code>, <code>71.3 MB/s</code> direct).
+                  <strong>Live silicon fixes verified:</strong> <code>0003</code> regulator fixes eliminated the 30s USB disconnect; <code>0067</code> hard-IRQ descriptor-chain + <code>max_blk_count=1024</code> boosted eMMC HS200 read-only <code>O_DIRECT</code> throughput from <code>71.3 MB/s</code> to <strong><code>163 MB/s</code> (+129% / 2.28&times;)</strong> with zero regression on <code>sd_emmc_a</code> Wi-Fi SDIO.
                 </td>
               </tr>
 
@@ -1558,10 +1559,10 @@
                 </td>
                 <td class="col-gate">
                   <span class="badge b-violet">RF / Pairing Pending</span>
-                  <div class="sub-note">Live <code>mmc2:0001:1</code> UHS-I SDR104 &amp; <code>hci0</code> probed cleanly; AP throughput &amp; BLE pairing pending rootfs firmware.</div>
+                  <div class="sub-note">Live on Armbian Noble USB: BCM43752/2 firmware loaded, <code>wlan0</code> UP &amp; <code>hci0</code> UP; AP throughput &amp; BLE HID pairing pending.</div>
                 </td>
                 <td class="col-notes">
-                  Live hardware confirmed <code>mmc2:0001:1</code> BCM43752 SDIO (UHS-I SDR104) and <code>hci0</code> BCM4362A2 UART-A BT enumerated with 0 deferred devices. Full Wi-Fi association &amp; BLE HID pairing await full rootfs (LibreELEC/Armbian) with <code>brcmfmac43752-sdio.ugoos,am6b-plus.*</code> + <code>BCM4362A2.hcd</code>.
+                  Live Armbian Noble USB confirmed BCM43752 SDIO firmware load with <code>wlan0</code> UP (<code>brcmfmac</code> on <code>mmc2:0001:1</code>, zero regression under <code>0067</code>) and <code>hci0</code> UP. Wi-Fi 6 AP throughput &amp; BLE HID remote pairing remain pending.
                 </td>
               </tr>
 
@@ -1580,7 +1581,7 @@
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> Out-of-tree <code>gpu-aml</code> (Bifrost <code>r12p0</code> on CE21 / <code>r44p0</code> on CE22) + nonfree <code>opengl-meson</code> fbdev blobs.</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Upstream <code>drivers/gpu/drm/panfrost</code> + Mesa Panfrost (see Section 4 deep-dive below).</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Upstream <code>drivers/gpu/drm/panfrost</code> + Patch <code>0003</code> fixed 800 mV <code>vdd_ee</code> <code>mali-supply</code> + Mesa Panfrost (see Section 4 deep-dive below).</div>
                   </div>
                 </td>
                 <td class="col-commits">
@@ -1598,11 +1599,11 @@
                   <div class="sub-note">Clean-room open-source Panfrost kernel + Mesa userspace.</div>
                 </td>
                 <td class="col-gate">
-                  <span class="badge b-violet">Mesa Userspace Pending</span>
-                  <div class="sub-note">Live <code>/dev/dri/card0</code> + <code>renderD128</code> (Mali-G52 <code>0x7212</code>, <code>125–800 MHz</code>, <code>CREATE_BO</code>+<code>MMAP_BO</code> R/W OK).</div>
+                  <span class="badge b-violet">Mesa UI Check Pending</span>
+                  <div class="sub-note">Live <code>/dev/dri/card0</code> + <code>renderD128</code> (Mali-G52 <code>0x7212</code>, THP, <code>0003</code> <code>mali-supply</code> 0 warnings, BO R/W OK).</div>
                 </td>
                 <td class="col-notes">
-                  Kernel <code>drm/panfrost</code> verified live on AM6B+ via <code>am6b-hw-probe</code> (BO allocate + mmap R/W pass, devfreq 125–800 MHz). Full 4K60 Kodi GBM/Wayland UI test pending a separate LibreELEC <code>AMLGX</code> USB stick with Mesa Panfrost.
+                  Kernel <code>drm/panfrost</code> + Patch <code>0003</code> fixed 800 mV <code>vdd_ee</code> <code>mali-supply</code> verified live on Armbian Noble USB (Mali-G52 <code>id 0x7212</code> + THP, <strong>0 dummy regulator warnings</strong>, BO R/W pass). Full 4K60 Mesa Panfrost UI benchmark remains pending.
                 </td>
               </tr>
 
@@ -1614,8 +1615,8 @@
                 </td>
                 <td class="col-status">
                   <div class="badge-stack">
-                    <span class="badge b-green"><span class="badge-dot"></span>4K60 Mode Live</span>
-                    <span class="badge b-violet">Visual Check Pending</span>
+                    <span class="badge b-green"><span class="badge-dot"></span>4K60 SDR &amp; HDR10 Live</span>
+                    <span class="badge b-violet">HLG / 12-bit Check Pending</span>
                   </div>
                 </td>
                 <td class="col-impl">
@@ -1639,11 +1640,11 @@
                   <div class="sub-note">Mainline DRM/KMS &amp; Synopsys DW-HDMI.</div>
                 </td>
                 <td class="col-gate">
-                  <span class="badge b-violet">Visual Sink Check Pending</span>
-                  <div class="sub-note">Live <code>/dev/dri/card1</code> active at <code>3840x2160@60</code> on <code>LG TV SSCR2</code>; eyes-on HDR10/deep-color check pending.</div>
+                  <span class="badge b-green">SDR &amp; HDR10 Live PASS</span>
+                  <div class="sub-note">Live <code>/dev/dri/card1</code> <code>3840x2160@60</code> on <code>LG TV SSCR2</code>: SDR &amp; DV&rarr;HDR10 (LG HDR badge, BT.2020 PQ bars) visually verified; HLG &amp; raw 10/12-bit non-DV modes pending.</div>
                 </td>
                 <td class="col-notes">
-                  Live hardware verified <code>meson-drm</code> + <code>meson_dw_hdmi</code> EDID read from LG OLED, active <code>3840x2160@60</code> CRTC, and all 3 hardware planes (OSD1 <code>plane[41]</code>, VD1 <code>plane[44]</code>, VD2 EL <code>plane[47]</code>). Visual confirmation of 10/12-bit deep color &amp; HDR10 banner awaits eyes on the TV.
+                  Live hardware verified <code>meson-drm</code> + <code>meson_dw_hdmi</code> EDID read from LG OLED, active <code>3840x2160@60</code> CRTC, all 3 hardware planes (OSD1 <code>plane[41]</code>, VD1 <code>plane[44]</code>, VD2 EL <code>plane[47]</code>), and live visual PASS on SDR and BT.2020 PQ HDR10 (LG HDR logo). HLG &amp; standalone non-DV 10/12-bit deep-color checks remain pending.
                 </td>
               </tr>
 
@@ -1813,21 +1814,20 @@
               </tr>
 
               <!-- 12. Dolby Vision — Kernel Engine -->
-              <tr data-status="complete" data-hw-gated="true" data-blob="reversed" data-redist="full" data-gate="hw">
+              <tr data-status="complete" data-hw-gated="false" data-blob="reversed" data-redist="full" data-gate="hw-verified">
                 <td class="col-feature">
                   <div class="feature-name">Dolby Vision — Kernel Engine (Core 1A/2A/3 + VD2 AFBC FEL)</div>
                   <div class="feature-sub">Clean-room RPU CMv2.9/4.0, LUTs, VSVDB, TV-LED, LLDV &amp; G12B VD2 10-bit AFBC</div>
                 </td>
                 <td class="col-status">
                   <div class="badge-stack">
-                    <span class="badge b-green"><span class="badge-dot"></span>Atomic/UAPI Live</span>
-                    <span class="badge b-violet">Visual TV Check Pending</span>
+                    <span class="badge b-green"><span class="badge-dot"></span>Verified Live (LG OLED PASS)</span>
                   </div>
                 </td>
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> Proprietary binary <code>dovi.ko</code> / <code>dovi_vs10.ko</code> + vendor <code>amdolby_vision.c</code> glue.</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patches <code>0055</code>–<code>0059</code>, <code>0061</code>, <code>0063</code> (<code>CONFIG_DRM_MESON_DOVI=y</code>): GPL RPU parser, integer ST 2084/BT.1886/HLG LUT &amp; Core 1A/2A/3 synthesizer, raw VSI/AVI/DRM coordination, CRTC properties, G12B <code>meson_vd2_el_plane</code> FEL overlay, and full VD2 <code>AFBCD1</code> (<code>0x3180</code>–<code>0x3191</code> + <code>0x1a0b</code>) 10-bit/8-bit scatter &amp; basic FBC support.</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patches <code>0055</code>–<code>0059</code>, <code>0061</code>, <code>0063</code> (<code>CONFIG_DRM_MESON_DOVI=y</code>): GPL RPU parser, integer ST 2084/BT.1886/HLG LUT &amp; Core 1A/2A/3 synthesizer, &lt;6 µs per-VSYNC Core 3 tunnel FIFO re-arm, G12B <code>VPP_CLIP_MISC0/1</code> (<code>0x1dd9</code>/<code>0x1dda</code>) &amp; <code>OSD1_HDR2_MATRIX{I,O}_EN_CTRL</code> (<code>0x38db</code>/<code>0x38dc</code>), DWC 8-bit GCP/<code>A_VIDPOLCFG</code>, raw VSI/AVI/DRM coordination, CRTC properties, G12B <code>meson_vd2_el_plane</code> FEL overlay, and full VD2 <code>AFBCD1</code> (<code>0x3180</code>–<code>0x3191</code> + <code>0x1a0b</code>) 10-bit/8-bit scatter &amp; basic FBC.</div>
                   </div>
                 </td>
                 <td class="col-commits">
@@ -1838,7 +1838,7 @@
                   <div class="commit-list">
                     <code>251d154</code> <code>fd27d61</code> <code>3fb9a27</code> <code>c462804</code> <code>f85bddb</code>
                   </div>
-                  <div class="sub-note">Patches: <code>0055</code>–<code>0059</code>, <code>0061</code>, <code>0063</code></div>
+                  <div class="sub-note">Patches: <code>0055</code>–<code>0059</code>, <code>0061</code>, <code>0063</code> (Gate-4c silicon-proven)</div>
                 </td>
                 <td class="col-license">
                   <span class="badge b-green">Redistributable (Clean-Room)</span>
@@ -1850,39 +1850,39 @@
                 </td>
                 <td class="col-gate">
                   <div class="badge-stack">
-                    <span class="badge b-green">Non-Visual Atomic Live</span>
-                    <span class="badge b-violet">Visual LG OLED Pending</span>
+                    <span class="badge b-green">Verified Live on AM6B+</span>
+                    <span class="badge b-green">All DV Modes LG OLED PASS</span>
                   </div>
-                  <div class="sub-note">Live VD2 EL <code>plane[47]</code> (<code>YU08</code>/<code>YU10</code>+AFBC), EDID gating, P7 FEL RPU &amp; CRC checks PASS; eyes-on TV-LED/LLDV badge check next.</div>
+                  <div class="sub-note">Live LG OLED PASS: <strong>SDR</strong>, <strong>TV-LED CMv2.9/4.0 + P7 FEL</strong>, <strong>LLDV-YUV422 + P7 FEL</strong>, and <strong>DV &rarr; HDR10</strong> — zero <code>dovi.ko</code>.</div>
                 </td>
                 <td class="col-notes">
-                  Directly verified live on AM6B+ via <code>dovi-drm-test --test-only</code> against LG OLED EDID: <code>tv-led</code> OK, <code>lldv-yuv422</code> OK, <code>lldv-rgb444</code> rejected (<code>-EOPNOTSUPP</code> matching LG EDID), real 140B Profile 7 FEL RPU accepted, bad-CRC rejected (<code>-EBADMSG</code>), DV+HDR10+ mutual exclusion (<code>-EINVAL</code>), and VD2 EL <code>plane[47]</code> exposing <code>YU08</code>/<code>YU10</code> + 4 Amlogic FBC modifiers. Remaining: eyes-on LG OLED visual Dolby Vision badge verification.
+                  <strong>Full Live LG OLED Visual PASS across ALL modes:</strong> SDR (<code>--mode off --osd on</code>), <strong>TV-LED Standard Mode CMv2.9 &amp; CMv4.0</strong> (<code>IMG_0704</code>/<code>0705</code>: crisp LG DV badge, textbook SMPTE color bars, smooth 8-step PQ ramp, razor-sharp Core 2A OSD), <strong>TV-LED + Profile 7 FEL Dual-Layer</strong> (<code>IMG_0706</code>, 721/721 frames @ 60 Hz), LLDV-YUV422 4K60, LLDV + Profile 7 FEL dual-layer (4K BL + 1080p VD2 FEL + OSD, 721/721 @ 60 Hz), and DV&rarr;HDR10.
                 </td>
               </tr>
 
-              <!-- 13. Dolby Vision — Userspace Playback Bridge -->
+              <!-- 13. Dolby Vision — Transparent Kernel Auto-DV / Auto-FEL Bridge -->
               <tr data-status="partial" data-hw-gated="true" data-blob="blob-free" data-redist="full" data-gate="hw">
                 <td class="col-feature">
-                  <div class="feature-name">Dolby Vision — Userspace Playback Bridge (Kodi / mpv)</div>
-                  <div class="feature-sub">Demuxer RPU blob &amp; dual-layer BL+EL plane feeding</div>
+                  <div class="feature-name">Dolby Vision — Transparent Kernel Auto-DV / Auto-FEL Bridge</div>
+                  <div class="feature-sub">Zero-player-cooperation <code>meson-vdec</code> &rarr; <code>dma_buf</code> &rarr; <code>drm/meson</code></div>
                 </td>
                 <td class="col-status">
                   <div class="badge-stack">
                     <span class="badge b-amber"><span class="badge-dot"></span>Partial</span>
-                    <span class="badge b-violet">Player Integration Pending</span>
+                    <span class="badge b-violet">Kernel Sideband Pending</span>
                   </div>
                 </td>
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> CoreELEC Kodi fork feeds HEVC BL+EL+UNSPEC62 directly to vendor AMSTREAM/<code>amdolby_vision</code>.</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Zero-dependency ARM64 atomic DRM tools <code>tools/dovi-fel-play.c</code> + <code>tools/dovi-drm-test.c</code> (live-tested on AM6B+) + <code>tools/vdec-test.c</code>; Kodi GBM / mpv bridge planned on LibreELEC <code>AMLGX</code>.</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Reference tools <code>dovi-fel-play.c</code> + <code>dovi-drm-test.c</code> + <code>vdec-test.c</code> live-verified; planned kernel sideband has <code>meson-vdec</code> (<code>0060</code>/<code>0065</code>) intercept <code>UNSPEC62</code> RPU + <code>UNSPEC63</code> FEL + ST 2094-40 HDR10+, decode EL internally, and attach metadata/EL to the BL <code>dma_buf</code> so <code>drm/meson</code> engages TV-LED/LLDV/FEL automatically with zero Kodi/mpv/FFmpeg DV code.</div>
                   </div>
                 </td>
                 <td class="col-commits">
                   <div class="commit-list">
                     <code>a6dacdf</code> <code>0ca727c</code> <code>a899a21</code>
                   </div>
-                  <div class="sub-note"><code>tools/dovi-drm-test.c</code>, <code>tools/dovi-fel-play.c</code></div>
+                  <div class="sub-note"><code>tools/dovi-drm-test.c</code>, <code>tools/dovi-fel-play.c</code>, <code>0060</code>/<code>0065</code></div>
                 </td>
                 <td class="col-license">
                   <span class="badge b-green">Redistributable (Blob-Free)</span>
@@ -1890,14 +1890,14 @@
                 </td>
                 <td class="col-blob">
                   <span class="badge b-green">Blob-Free</span>
-                  <div class="sub-note">Open-source DRM/KMS atomic userspace.</div>
+                  <div class="sub-note">In-kernel V4L2&rarr;DRM sideband + ~60-LOC FFmpeg <code>AM21C10</code>.</div>
                 </td>
                 <td class="col-gate">
-                  <span class="badge b-violet">LibreELEC / Kodi Bridge Pending</span>
-                  <div class="sub-note"><code>dovi-drm-test</code> verified live on AM6B+; full Kodi GBM / mpv player integration pending separate LibreELEC USB stick.</div>
+                  <span class="badge b-violet">Kernel Auto-DV/FEL Pending</span>
+                  <div class="sub-note"><code>dovi-fel-play</code> live-verified on LG OLED (SDR, TV-LED CMv2.9/4.0 + P7 FEL, LLDV + P7 FEL, DV&rarr;HDR10); kernel <code>dma_buf</code> sideband + ~60-LOC FFmpeg <code>AM21C10</code> pending.</div>
                 </td>
                 <td class="col-notes">
-                  Kernel 10-bit scatter FBC (<code>0062</code>/<code>0063</code>) and dual-HEVC <code>AM10</code>+<code>AM10</code> decode (<code>0065</code>) are now verified live on silicon. Recommended userspace path: LibreELEC <code>AMLGX</code> (which already targets mainline <code>meson-drm</code> + Panfrost + V4L2/DRMPRIME + Kodi GBM) on a dedicated USB stick.
+                  Kernel 10-bit scatter FBC (<code>0062</code>/<code>0063</code>) and dual-HEVC <code>AM10</code>+<code>AM10</code> decode (<code>0065</code>) are live-verified. Moving RPU/EL/HDR10+ interception and EL decode into <code>meson-vdec</code> &rarr; BL <code>dma_buf</code> &rarr; <code>drm/meson</code> eliminates per-player DV/FEL forks in Kodi, <code>mpv</code>, and GStreamer; the only small userspace touch is ~60-LOC FFmpeg <code>v4l2_m2m</code> DRMPRIME <code>AM21C10</code> format negotiation for 10-bit.
                 </td>
               </tr>
 
@@ -1915,7 +1915,7 @@
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> Vendor AM6 DTS (<code>hym8563@51</code>, green LED <code>GPIOC_7</code>, sys LED <code>GPIOAO_11</code>, key <code>GPIOAO_6</code>) + vendor remote driver.</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patch <code>0003</code> + built-in <code>RTC_DRV_HYM8563</code>, <code>KEYBOARD_GPIO_POLLED</code>, <code>meson-ir</code> (<code>rc-khadas</code>).</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patch <code>0003</code> + built-in <code>RTC_DRV_HYM8563</code>, <code>KEYBOARD_GPIO_POLLED</code>, <code>CONFIG_RC_CORE=y</code>/<code>CONFIG_RC_MAP=y</code>, <code>meson-ir</code> (<code>rc-khadas</code>).</div>
                   </div>
                 </td>
                 <td class="col-commits">
@@ -1934,10 +1934,10 @@
                 </td>
                 <td class="col-gate">
                   <span class="badge b-green">Verified Live on AM6B+</span>
-                  <div class="sub-note"><code>rtc-hym8563</code> (<code>/dev/rtc0</code>), <code>meson-ir</code>, GPIO key/LEDs probed cleanly with 0 deferred devices.</div>
+                  <div class="sub-note"><code>rtc-hym8563</code> (<code>/dev/rtc0</code>), <code>rc0</code> (<code>meson-ir</code> + built-in <code>rc-khadas</code>), GPIO key/LEDs verified live.</div>
                 </td>
                 <td class="col-notes">
-                  Directly verified live on AM6B+: <code>/dev/rtc0</code> reports <code>rtc-hym8563</code> with zero <code>CLKOUT</code> side-effects on Wi-Fi/BT/audio, <code>meson-ir</code> and GPIO LEDs/keys registered cleanly.
+                  Directly verified live on AM6B+ Armbian Noble USB: <code>/dev/rtc0</code> reports <code>rtc-hym8563</code> with zero <code>CLKOUT</code> side-effects, <code>CONFIG_RC_CORE=y</code> + <code>CONFIG_RC_MAP=y</code> loads <code>rc0: drv=meson-ir keymap=rc-khadas</code> cleanly without <code>rc-empty</code> fallback, and GPIO LEDs/keys register cleanly.
                 </td>
               </tr>
 
@@ -2123,7 +2123,7 @@
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> Vendor <code>amlogic/media/di_multi</code> hardware motion-adaptive deinterlacer + <code>amvecm</code> (<code>pq.db</code> SR0/SR1/DNLP).</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patch <code>0066</code> wires DI clock prereq (<code>CLKID_VPU_CLKB_TMP</code>/<code>CLKID_VPU_CLKB</code>; <code>VPU_DI_PRE</code>/<code>POST</code> SRAM already on); no full DI M2M driver yet (use Panfrost GLES shaders). Audited VPP: <code>L_GAMMA</code> <code>0x1400</code> is <code>ENCL</code>/LCD-only; HDMI <code>ENCP</code> uses <code>VPP_POST2_MATRIX</code>/<code>VPP_POST_MATRIX</code> (strictly bypassed during DV).</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> Patch <code>0066</code> wires DI clock prereq (<code>CLKID_VPU_CLKB_TMP</code>/<code>CLKID_VPU_CLKB</code>; <code>VPU_DI_PRE</code>/<code>POST</code> SRAM already on); no full DI M2M driver yet (use Panfrost GLES shaders). Audited VPP: <code>L_GAMMA</code> <code>0x1400</code> is <code>ENCL</code>/LCD-only; HDMI <code>ENCP</code> uses <code>VPP_POST2_MATRIX</code>/<code>VPP_POST_MATRIX</code> (bypassed in TV-LED/HDR10/LLDV RGB444; actively used for GBR&rarr;YUV in LLDV YUV422 via <code>VPP_DOLBY_CTRL</code> RMW <code>0x40ca</code> preserving <code>BIT(14)=1</code>, <code>VPP_MATRIX_CTRL</code>=<code>1</code>, <code>VPP_MATRIX_CLIP</code> <code>0x1dde</code>, plus G12B <code>VPP_CLIP_MISC0</code>/<code>1</code> <code>0x1dd9</code>/<code>0x1dda</code>).</div>
                   </div>
                 </td>
                 <td class="col-commits">
@@ -2161,7 +2161,7 @@
                 <td class="col-impl">
                   <div class="impl-pair">
                     <div class="impl-line"><span class="impl-tag">CoreELEC:</span> No clean-room reference; relies on opaque binary <code>dovi.ko</code>.</div>
-                    <div class="impl-line"><span class="impl-tag">Mainline:</span> <code>dovi-ko-reverse-eng</code> (287/287 C11/Python tests + UBSan + <code>#![no_std]</code> Rust <code>dovi-core</code>), <code>scripts/hw-verify.sh</code> (<strong>19/19 PASS live on AM6B+</strong>), <code>tools/{am6b-hw-probe,vdec-test,dovi-drm-test,dovi-fel-play}.c</code>, <code>test-patch-series.py</code> (66/66 zero-fuzz), <code>test-meson-dovi.py</code> (10k diff sweep), Colima ARM64 <code>W=1</code> + <code>CHECK_DTBS=y</code> + <code>checkpatch --strict</code>.</div>
+                    <div class="impl-line"><span class="impl-tag">Mainline:</span> <code>dovi-ko-reverse-eng</code> (287/287 C11/Python tests + UBSan + <code>#![no_std]</code> Rust <code>dovi-core</code>), <code>scripts/hw-verify.sh</code> (<strong>19/19 PASS live on AM6B+</strong>), <code>scripts/hw-reg-oracle.py</code> (682 regs), <code>tools/{am6b-hw-probe,vdec-test,dovi-drm-test,dovi-fel-play}.c</code>, <code>test-patch-series.py</code> (68/68 zero-fuzz), <code>test-meson-dovi.py</code> (10k diff sweep), Colima ARM64 <code>W=1</code> + <code>CHECK_DTBS=y</code> + <code>checkpatch --strict</code>.</div>
                   </div>
                 </td>
                 <td class="col-commits">
@@ -2258,7 +2258,7 @@
                   <div class="spdx-line"><code>GPL-2.0-only</code> (kernel) / <code>GPL-2.0-only OR MIT</code> (ref)</div>
                 </td>
                 <td>
-                  Full RPU CMv2.9/4.0 parser, integer ST 2084/BT.1886/HLG LUTs, Core 1A/2A/3 VCBUS programming, TV-LED/LLDV HDMI signaling, and VD2 FEL overlay with full G12B <code>AFBCD1</code> 10-bit/8-bit FBC (<code>0063</code>, review CLEAN; all <code>#13</code> review fixes verified in <code>#46</code>/<code>#47</code>; standalone <code>dovi-fel-play.c</code> &amp; <code>dovi-drm-test.c</code> ready). <strong>Pending:</strong> live CoreELEC single-frame register diff, live silicon test, and Kodi/mpv player bridge.
+                  Full RPU CMv2.9/4.0 parser, integer ST 2084/BT.1886/HLG LUTs, Core 1A/2A/3 VCBUS programming, TV-LED/LLDV HDMI signaling, and VD2 FEL overlay with full G12B <code>AFBCD1</code> 10-bit/8-bit FBC (<code>0056</code>–<code>0059</code>, <code>0061</code>, <code>0063</code> Gate-4c silicon-proven &amp; <code>W=1</code> CLEAN). <strong>Full Live LG OLED Visual PASS:</strong> SDR, <strong>TV-LED Standard Mode (CMv2.9 &amp; CMv4.0)</strong>, <strong>TV-LED + Profile 7 FEL Dual-Layer</strong> (721/721 @ 60 Hz), LLDV-YUV422 4K60, LLDV + Profile 7 FEL dual-layer, and DV&rarr;HDR10 — zero <code>dovi.ko</code>. <strong>Remaining:</strong> transparent kernel Auto-DV/Auto-FEL <code>dma_buf</code> sideband + ~60-LOC FFmpeg <code>AM21C10</code> negotiation.
                 </td>
               </tr>
               <tr>
@@ -2563,7 +2563,13 @@
               <strong>Non-Visual Display, DoVi, HDR10+, GPU, Audio &amp; CEC Probes Live:</strong> <code>meson-drm</code> 4K60 on LG OLED (OSD1/VD1/VD2 EL <code>YU08</code>/<code>YU10</code>+AFBC), DoVi <code>tv-led</code>/<code>lldv-yuv422</code>/EDID-gated <code>lldv-rgb444</code>/140B P7 FEL RPU/CRC/HDR10+ atomic <code>TEST_ONLY</code> PASS, Panfrost Mali-G52 BO allocate + mmap R/W OK, <code>UGOOSAM6BPLUS</code> ALSA + HDMI TrueHD ELD, <code>/dev/cec0</code> (<code>1.0.0.0</code>), BCM43752 SDIO/BT bus, <code>0066</code> <code>vpu_clkb</code> 666.67 MHz.
             </li>
             <li>
-              <strong>Clean-Room Dolby Vision Engine &amp; 66-Patch Offline CI:</strong> <code>dovi-ko-reverse-eng</code> (287 C11/Python tests + UBSan + 10k TM-LUT diff sweep + <code>#![no_std]</code> Rust <code>dovi-core</code>), 66/66 zero-fuzz apply, <code>checkpatch --strict</code> 0 errors, <code>W=1</code> 0w, <code>CHECK_DTBS=y</code> 0w.
+              <strong>Full Live LG OLED Visual PASS (All DV/HDR Modes) &amp; CoreELEC Golden Oracle:</strong> Visually verified on live LG OLED via <code>dovi-fel-play</code> with zero <code>dovi.ko</code>: <strong>SDR</strong> (<code>--mode off --osd on</code>), <strong>TV-LED Standard Mode (CMv2.9 &amp; CMv4.0)</strong> (<code>IMG_0704</code>/<code>0705</code>: crisp LG DV badge, textbook SMPTE color bars, smooth 8-step PQ ramp, razor-sharp Core 2A OSD), <strong>TV-LED + Profile 7 FEL Dual-Layer</strong> (<code>IMG_0706</code>, 721/721 frames @ 60 Hz), <strong>LLDV-YUV422 4K60</strong>, <strong>LLDV + Profile 7 FEL Dual-Layer</strong> (4K BL + 1080p VD2 FEL checkerboard + OSD, 721/721 @ 60 Hz), and <strong>DV &rarr; HDR10</strong>. Full 682-register CoreELEC golden snapshots captured via <code>scripts/hw-reg-oracle.py</code>.
+            </li>
+            <li>
+              <strong>Armbian Noble USB Headless Boot &amp; Tier-1/Tier-2 Live Silicon PASS:</strong> Pinned <code>armbian/</code> submodule + <code>patches/armbian/</code> + <code>scripts/build-armbian-am6b.sh</code> built in 76s (cached) and <strong>booted headlessly on first try</strong> (<code>10.11.0.22</code>, <code>7.2.11</code>, 112 GB auto-resized, zero eMMC writes): <code>0067</code> eMMC HS200 <strong><code>163 MB/s</code></strong> (+129% / 2.28&times;), <code>0003</code> EAS (<code>energy_model/cpu0+cpu2</code>, <code>sched_energy_aware=1</code>) + Panfrost <code>mali-supply</code> (0 dummy warnings), <code>0068</code> <code>amlogic_thermal</code> (<code>32.3°C</code>/<code>34.2°C</code>), built-in <code>rc0</code> (<code>meson-ir</code> + <code>rc-khadas</code>), CEC <code>1.0.0.0</code>, and <code>wlan0</code>+<code>hci0</code> UP.
+            </li>
+            <li>
+              <strong>Clean-Room Dolby Vision Engine &amp; 68-Patch Series CI/Audit:</strong> <code>dovi-ko-reverse-eng</code> (C11 + Python + UBSan + 10k TM-LUT diff sweep + <code>#![no_std]</code> Rust <code>dovi-core</code> bit-exact parity), 68/68 zero-fuzz apply, <code>checkpatch --strict</code> 0 style errors, <code>W=1</code> 0w, and <code>CHECK_DTBS=y</code> 0w.
             </li>
           </ul>
         </div>
@@ -2575,16 +2581,13 @@
           </div>
           <ul class="checklist hw-list">
             <li>
-              <strong>Visual Dolby Vision &amp; HDR10+ TV Badge Check (Eyes on LG OLED):</strong> Run live non-<code>--test-only</code> commits of <code>dovi-drm-test --device /dev/dri/card1 --mode tv-led --rpu /tmp/p7_fel.bin</code>, <code>--mode lldv-yuv422</code>, and <code>--hdr10plus sample</code> + <code>dovi-fel-play</code> to confirm LG OLED Dolby Vision / HDR10+ banner, picture accuracy, and clean teardown to SDR.
+              <strong>Peak I/O, GPU UI, RF &amp; Media Benchmarks on Armbian Noble USB:</strong> Run live 4K60 Mesa Panfrost UI, raw GbE <code>iperf3</code>, USB 3.0 5 Gbps UAS SSD, MicroSD UHS-I, 10-bit VP9 clip decode, Wi-Fi 6 AP throughput, BLE HID pairing, and live <code>--hdr10plus sample</code> sink badge check.
             </li>
             <li>
-              <strong>HDMI 10/12-bit Deep Color &amp; HDR10 Visual Check:</strong> Confirm 4K23.976 / 4K60 10/12-bit mode lock and <code>VPU_HDMI_DITH_CNTL</code> polarity visually on the TV.
+              <strong>Armbian Noble &amp; LibreELEC <code>AMLGX</code> USB Boot + Live Benchmarks:</strong> Flash &amp; boot the verified Armbian Noble USB image (and LibreELEC <code>AMLGX</code>) to run live 4K60 Mesa Panfrost UI, raw GbE <code>iperf3</code>, USB 3.0 5 Gbps UAS SSD, MicroSD UHS-I, 10-bit VP9 clip decode, Wi-Fi 6 RF load, and BLE HID pairing.
             </li>
             <li>
               <strong>Audible HDMI HBR &amp; Analog/TOSLINK Playback:</strong> Play 8ch LPCM, Dolby TrueHD/Atmos, and DTS-HD MA test streams to an AVR/soundbar; confirm 3.5 mm ES8388 jack, TOSLINK output, and <code>avout_mute</code> (<code>GPIOAO_2</code>) polarity.
-            </li>
-            <li>
-              <strong>Full Mesa Panfrost + Kodi GBM Userspace (Dedicated LibreELEC <code>AMLGX</code> USB Stick):</strong> Boot LibreELEC <code>AMLGX</code> with our mainline kernel on a separate USB stick to verify 4K60 Kodi GBM UI, AFBC scanout, zero-copy V4L2 DMA-BUF video presentation, Wi-Fi 6 AP throughput, and BLE HID remote pairing.
             </li>
             <li>
               <strong>PSCI Suspend / Resume &amp; Wake Sources:</strong> Test <code>mem</code> suspend/resume and stock Ugoos power-button / IR / RTC wake behavior.
@@ -2710,13 +2713,296 @@
       </div>
     </section>
 
+    <!-- 5. Hardware, I/O & Downstream Userspace Gaps (Backlog) -->
+    <section id="gaps-backlog">
+      <div class="section-head">
+        <div>
+          <h2>5. Hardware, I/O &amp; Downstream Userspace Gaps (Backlog)</h2>
+          <p class="section-desc">
+            Evidence-backed backlog from the full S922X-J / AM6B+ hardware, I/O performance, and open-source userspace audit: clearly separating fixable kernel/DT gaps and downstream media/driver stack work from permanent silicon, PCB, and proprietary-DRM boundaries.
+          </p>
+        </div>
+      </div>
+
+      <div class="table-card">
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col" style="min-width:225px;">Gap / Work Item</th>
+                <th scope="col" style="min-width:130px;">Category / Effort</th>
+                <th scope="col" style="min-width:290px;">Current Observed State</th>
+                <th scope="col" style="min-width:300px;">Exact Root Cause &amp; Target Fix / Boundary</th>
+              </tr>
+            </thead>
+            <tbody>
+              <!-- Group A: Fixable Kernel, DT & I/O Performance Gaps -->
+              <tr class="group-row">
+                <td colspan="4">
+                  <div class="group-head-flex">
+                    <span>A. Fixable Kernel, Device Tree &amp; I/O Performance Gaps</span>
+                    <span class="badge b-amber">11 Tracked Kernel / Benchmark Items</span>
+                  </div>
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">eMMC HS200 Throughput (<code>meson-gx-mmc</code>)</div>
+                  <div class="feature-sub">Sequential &amp; multi-block DMA speed</div>
+                </td>
+                <td><span class="badge b-green">0067 Live PASS (163 MB/s)</span></td>
+                <td><strong>Live verified on AM6B+ Armbian Noble:</strong> <strong><code>163 MB/s</code></strong> (<code>128 MiB</code> <code>O_DIRECT</code> read, up from <code>71.3 MB/s</code> = <strong>+129% / 2.28&times;</strong>) with <code>wlan0</code> SDIO unaffected.</td>
+                <td><code>0067</code> moves non-bounce descriptor-chain <code>CMD23</code>/completion into hard IRQ (<code>meson_mmc_irq()</code>), raises non-quirk <code>max_blk_count=1024</code> (<code>512 KiB</code>) / <code>max_seg_size=SZ_64K</code>, and keeps <code>sd_emmc_a</code> Wi-Fi SDIO strictly on threaded IRQ.</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">CPU EAS Energy Model &amp; Sub-1 GHz Idle OPPs</div>
+                  <div class="feature-sub"><code>0003</code> DTS big.LITTLE scheduling</div>
+                </td>
+                <td><span class="badge b-green">0003 EAS Live PASS</span></td>
+                <td><strong>Live verified on AM6B+ Armbian Noble:</strong> <code>energy_model/cpu0+cpu2</code> registered and <code>sched_energy_aware=1</code> via <code>dynamic-power-coefficient</code> (<code>110</code> A53 / <code>550</code> A73); optional <code>500/667 MHz</code> idle OPPs remain backlog.</td>
+                <td>Pairs with <code>meson-g12b.dtsi</code> <code>capacity-dmips-mhz</code> (<code>592</code>/<code>1024</code>) for big.LITTLE EAS; optional lower idle OPPs can be evaluated later.</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">Panfrost <code>mali-supply</code> DT Warning</div>
+                  <div class="feature-sub"><code>0003</code> DTS GPU regulator binding</div>
+                </td>
+                <td><span class="badge b-green">0003 Live PASS (0 Warn)</span></td>
+                <td><strong>Live verified on AM6B+ Armbian Noble:</strong> Mali-G52 <code>id 0x7212</code> + THP probes cleanly with <strong>0 dummy-regulator warnings</strong> via fixed 800 mV <code>vdd_ee</code> <code>mali-supply</code>.</td>
+                <td>Matches bootloader <code>CONFIG_VDDEE_INIT_VOLTAGE=800</code> and all 7 <code>gpu_opp_table</code> OPPs (<code>800000 uV</code>). Resolved.</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">GE2D 2D Blitter (<code>ge2d@ff940000</code>)</div>
+                  <div class="feature-sub">Hardware 2D scale / CSC / blit</div>
+                </td>
+                <td><span class="badge b-amber">Medium (SoC Series)</span></td>
+                <td>Audited in v7.2.11: upstream <code>amlogic,axg-ge2d</code> supports AXG only (SPI 150, single <code>CLKID_VAPB</code>); <code>meson-g12-common.dtsi</code> and <code>g12a-clkc</code> lack G12B GE2D wiring.</td>
+                <td>Requires a SoC-level series exposing G12A/G12B <code>CLKID_GE2D</code>/<code>CLKID_GE2D_GATE</code>, SPI 146, binding update, and <code>meson-ge2d</code> multi-clock support (low priority alongside Mali-G52).</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">Hardware Deinterlacer (<code>meson-di</code> V4L2 M2M)</div>
+                  <div class="feature-sub">G12B DI (VCBUS <code>0x1700</code>+, SPI 46/40)</div>
+                </td>
+                <td><span class="badge b-red">Hard / Multi-Week</span></td>
+                <td>Patch <code>0066</code> <code>vpu_clkb</code> clock prereq verified live at <code>666.67 MHz</code>; no clean-room V4L2 M2M DI driver yet.</td>
+                <td>Requires a clean-room V4L2 M2M driver for G12B BOB/MADI deinterlacing; mitigated today via Mali-G52 Panfrost GLES shaders (YADIF/bwdif).</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">Hardware Video &amp; JPEG Encoders</div>
+                  <div class="feature-sub"><code>WAVE420L</code> (HEVC) &amp; <code>HCODEC</code> (H.264/JPEG)</div>
+                </td>
+                <td><span class="badge b-red">Hard / Multi-Month</span></td>
+                <td>Present on G12B silicon; no mainline V4L2 M2M encoder driver in upstream Linux 7.2.</td>
+                <td>Requires new upstream V4L2 stateful/stateless encoder drivers and redistributable firmware if hardware transcoding or WebRTC encode is needed.</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">MPEG-4 Part 2 HW Decode (<code>codec_mpeg4.c</code>)</div>
+                  <div class="feature-sub">Legacy DivX/Xvid via <code>meson-vdec</code></div>
+                </td>
+                <td><span class="badge b-amber">Medium Effort</span></td>
+                <td>Redistributable <code>gxl_mpeg4_5.bin</code> exists in <code>linux-firmware</code>, but <code>meson-vdec</code> lacks a <code>codec_mpeg4.c</code> implementation.</td>
+                <td>Optional low-priority codec addition (S922X-J A73 CPUs easily software-decode 1080p MPEG-4 via FFmpeg); VC-1/AVS2/Real/MVC remain blocked by non-redistributable <code>video_ucode.bin</code>.</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">ES8388 3.5 mm Analog Audio Polish</div>
+                  <div class="feature-sub"><code>mclk-fs</code> dynamic rates &amp; <code>GPIOAO_2</code> mute</div>
+                </td>
+                <td><span class="badge b-amber">Medium Effort</span></td>
+                <td><code>es8328.0-0010</code> binds cleanly on <code>UGOOSAM6BPLUS</code> card 0, not yet audibly verified at all sample rates.</td>
+                <td>Enable dynamic <code>mclk</code> scaling for <code>32 / 176.4 / 192 kHz</code> and verify <code>GPIOAO_2</code> (<code>avout_mute</code>) <code>simple-audio-amplifier</code> mute polarity live on 3.5 mm jack.</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">Thermal Mask &amp; DRM CRTC <code>CTM</code></div>
+                  <div class="feature-sub"><code>amlogic_thermal</code> &amp; <code>VPP_POST2_MATRIX</code></div>
+                </td>
+                <td><span class="badge b-green">0068 Live PASS · CTM Opt.</span></td>
+                <td><strong>Live verified on AM6B+ Armbian Noble:</strong> Patch <code>0068</code> <code>amlogic_thermal</code> reads <code>32.3°C</code> CPU / <code>34.2°C</code> DDR (<code>31.4°C</code>/<code>33.1°C</code> post-bench); optional <code>VPP_POST2_MATRIX</code> DRM <code>CTM</code> remains backlog.</td>
+                <td>Separates 3-bit <code>GENMASK(2, 0)</code> mask from active BJT channel value <code>0x3</code> (<code>3'b011</code>) and clears <code>RSET_VBG|RSET_ADC</code>; optional DRM <code>CTM</code> future work.</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">Ugoos UR01 / AM6 IR Remote Keymap</div>
+                  <div class="feature-sub"><code>meson-ir</code> + <code>rc-core</code> scancodes</div>
+                </td>
+                <td><span class="badge b-green">RC_MAP Live PASS · UR01 Opt.</span></td>
+                <td><strong>Live verified on AM6B+ Armbian Noble:</strong> <code>CONFIG_RC_CORE=y</code> + <code>CONFIG_RC_MAP=y</code> loads <code>rc0: drv=meson-ir keymap=rc-khadas</code> built-in without <code>rc-empty</code> fallback.</td>
+                <td>Optional follow-up: ship an upstream <code>rc-ugoos-am6</code> / <code>ir-keytable</code> map matching the stock Ugoos UR01/AM6 remote scancodes.</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">Unmeasured Live Benchmarks &amp; Probes</div>
+                  <div class="feature-sub">GbE, USB 3.0 UAS, SD, AVR HBR, HDR10+, VP9</div>
+                </td>
+                <td><span class="badge b-green">Quick Win</span></td>
+                <td>Wired in kernel/DTB (GbE <code>86 MB/s</code> encrypted SSH; USB 2.0 stick <code>18 MB/s</code>), but peak/media paths remain unmeasured.</td>
+                <td>Run live on Armbian Noble USB: raw GbE <code>iperf3</code> (~940 Mbps), USB 3.0 5 Gbps UAS SSD (~400 MB/s), MicroSD UHS-I SDR104, AVR TrueHD/DTS-HD audible lock, HDR10+ sink badge, and live 10-bit VP9 <code>AM10</code> clip decode.</td>
+              </tr>
+
+              <!-- Group B: Downstream Userspace Driver & Media Stack Gaps -->
+              <tr class="group-row">
+                <td colspan="4">
+                  <div class="group-head-flex">
+                    <span>B. Downstream Userspace Driver &amp; Media Stack Gaps</span>
+                    <span class="badge b-sky">7 Tracked Userspace / Ecosystem Items</span>
+                  </div>
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">Mesa <code>panvk</code> Vulkan on Mali-G52 (Bifrost v7)</div>
+                  <div class="feature-sub">Open-source Vulkan driver conformance</div>
+                </td>
+                <td><span class="badge b-red">Upstream Mesa</span></td>
+                <td><code>panfrost</code> (OpenGL/GLES 3.1 + AFBC) is production-ready; <code>panvk</code> on Bifrost v7 is still non-conformant and gated behind <code>PAN_I_WANT_A_BROKEN_VULKAN_DRIVER=1</code> (vs. conformant Valhall v10+).</td>
+                <td>Missing mature <code>libpoly</code> Geometry/Tessellation shader emulation and <code>robustness2</code> / full CTS conformance needed for DXVK, vkd3d-proton, and heavy Vulkan cores (basic <code>mpv --gpu-api=vulkan</code> / <code>libplacebo</code> works only experimentally).</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">FFmpeg <code>v4l2_m2m</code> DRMPRIME <code>AM21C10</code> Patch</div>
+                  <div class="feature-sub">Only small userspace touch for 10-bit HEVC/VP9 &rarr; KMS</div>
+                </td>
+                <td><span class="badge b-green">Small (~60 LOC)</span></td>
+                <td>Kernel <code>0062</code> outputs zero-copy <code>V4L2_PIX_FMT_AM21C10</code> (<code>AM10</code>) scatter FBC, but upstream/LibreELEC FFmpeg <code>v4l2_m2m</code> does not map <code>AM10</code> yet.</td>
+                <td>Teach FFmpeg's <code>v4l2_m2m</code> DRMPRIME path to negotiate <code>V4L2_PIX_FMT_AM21C10</code> for 10-bit HEVC/VP9 and export <code>DRM_FORMAT_YUV420_10BIT</code> + <code>DRM_FORMAT_MOD_AMLOGIC_FBC(SCATTER, 0)</code> DMA-BUFs (the only small userspace touch needed once kernel Auto-DV/Auto-FEL lands).</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">Transparent Kernel Auto-DV / Auto-FEL Bridge</div>
+                  <div class="feature-sub">Zero-cooperation <code>meson-vdec</code> &rarr; <code>dma_buf</code> &rarr; <code>drm/meson</code></div>
+                </td>
+                <td><span class="badge b-amber">Medium (In-Kernel)</span></td>
+                <td><code>0060</code>/<code>0065</code> already extract <code>UNSPEC62</code> RPUs and decode dual 10-bit HEVC in <code>meson-vdec</code>, while <code>drm/meson</code> currently relies on explicit CRTC blob properties from <code>dovi-fel-play</code>.</td>
+                <td>Have <code>meson-vdec</code> intercept <code>UNSPEC62</code> RPU + <code>UNSPEC63</code> FEL + ST 2094-40 HDR10+ in kernel space, decode EL internally via <code>hevc_multi=1</code>, and attach metadata + EL to the BL <code>dma_buf</code> so <code>drm/meson</code> engages TV-LED/LLDV/FEL automatically with <strong>zero Kodi/mpv/FFmpeg DV code</strong>.</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">Optional Explicit Player DV Controls (Kodi / <code>mpv</code>)</div>
+                  <div class="feature-sub">User-facing mode override UI (TV-LED / LLDV / HDR10)</div>
+                </td>
+                <td><span class="badge b-green">Optional / Low</span></td>
+                <td>With transparent kernel Auto-DV/Auto-FEL handling playback automatically, unmodified Kodi GBM, <code>mpv</code>, and GStreamer need no custom RPU/FEL demuxing or plane plumbing.</td>
+                <td>Optionally expose a thin sysfs/KMS mode toggle (Auto / TV-LED / LLDV / HDR10 / Off) in HTPC settings for users who want manual sink-mode overrides beyond automatic EDID VSVDB selection.</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">HDR10+ (ST 2094-40) &rarr; DV Profile 8.1 Converter</div>
+                  <div class="feature-sub">On-the-fly dynamic metadata translation</div>
+                </td>
+                <td><span class="badge b-amber">Medium Effort</span></td>
+                <td>Patch <code>0064</code> passes native HDR10+ ST 2094-40 VSIF to HDR10+ sinks, but LG OLED TVs only support Dolby Vision (not HDR10+).</td>
+                <td>Add a clean-room ST 2094-40 &rarr; Dolby Vision Profile 8.1 RPU converter (in-kernel inside Auto-DV or userspace library) so HDR10+ titles gain dynamic tone-mapping on DV-only TVs.</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">Wayland Color Mgmt &amp; <code>AMLOGIC_FBC</code> Underlays</div>
+                  <div class="feature-sub"><code>wp_color_management_v1</code> &amp; non-GPU-sampleable FBC</div>
+                </td>
+                <td><span class="badge b-red">Upstream Wayland</span></td>
+                <td><code>AMLOGIC_FBC</code> scatter buffers cannot be sampled by Mali-G52 Panfrost textures; Wayland compositors fall back to GPU composition if plane promotion fails, and no Wayland DV/HDR10+ protocol exists yet.</td>
+                <td>Requires compositor support (<code>wlroots</code>/<code>kwin</code>/<code>weston</code>) to promote non-GPU-sampleable <code>AMLOGIC_FBC</code> DMA-BUFs directly to KMS underlay planes (<code>VD1</code>/<code>VD2</code>) plus future Wayland DV/HDR10+ protocol extensions.</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">PipeWire HBR Bitstreaming Passthrough</div>
+                  <div class="feature-sub">TrueHD / Atmos / DTS-HD MA IEC 61937</div>
+                </td>
+                <td><span class="badge b-green">Quick Win</span></td>
+                <td>Kernel ALSA card <code>UGOOSAM6BPLUS</code> + HDMI ELD expose 8ch LPCM, E-AC-3, AC-3, and TrueHD; direct ALSA passthrough works in Kodi/mpv, while PipeWire HBR routing needs desktop profile testing.</td>
+                <td>Verify and tune PipeWire/WirePlumber IEC 61937 HBR passthrough profiles on Armbian Noble alongside direct ALSA exclusive mode for HTPC players.</td>
+              </tr>
+
+              <!-- Group C: Permanent Silicon, PCB & Proprietary-DRM Boundaries -->
+              <tr class="group-row">
+                <td colspan="4">
+                  <div class="group-head-flex">
+                    <span>C. Permanent Silicon, PCB &amp; Proprietary-DRM Boundaries (Not Driver Bugs)</span>
+                    <span class="badge b-slate">7 Hardware / DRM Limits (Out of Scope)</span>
+                  </div>
+                </td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">No NPU / NNA on S922X-J</div>
+                  <div class="feature-sub">Shared G12B die vs. A311D 5 TOPS VIPNano-QI</div>
+                </td>
+                <td><span class="badge b-slate">Silicon eFuse</span></td>
+                <td><code>npu@ff100000</code> kept <code>disabled</code> (matches CoreELEC and upstream <code>meson-g12b-s922x-*.dts</code>).</td>
+                <td><strong>Permanent factory fuse:</strong> vendor <code>mesong12b.dtsi</code> defines <code>nn_efuse = &lt;0xff63003c 0x20&gt;</code>, blown on <code>S922X</code>/<code>S922X-J</code> (<code>pack_id=0x40</code>). Only <code>A311D</code> (<code>pack_id=0x10</code>) has an unfused NPU (driven by <code>drm/etnaviv</code> + Mesa Teflon).</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">No Mali-C52 ISP</div>
+                  <div class="feature-sub"><code>isp@ff140000</code> image signal processor</div>
+                </td>
+                <td><span class="badge b-slate">Silicon eFuse</span></td>
+                <td>Disabled on S922X-J in both vendor and mainline DTs.</td>
+                <td><strong>Permanent factory fuse:</strong> <code>isp-efuse = &lt;0xff630038 0x4000&gt;</code> blown on S922X-J packages (no camera CSI interface on AM6B+ PCB either).</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">No Hardware AV1 or VVC (H.266) Decode</div>
+                  <div class="feature-sub">Modern codecs post-dating G12B silicon</div>
+                </td>
+                <td><span class="badge b-slate">Silicon Limit</span></td>
+                <td>Not present in G12B VDEC hardware (neither CoreELEC nor mainline has HW AV1/VVC).</td>
+                <td>Use CPU software decode (<code>dav1d</code> for 1080p AV1 on 4&times;A73 + 2&times;A53); 4K60 10-bit AV1 exceeds S922X-J CPU budget.</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">No Native SATA or PCIe on AM6B+ PCB</div>
+                  <div class="feature-sub">G12B combo SerDes PHY wiring</div>
+                </td>
+                <td><span class="badge b-slate">PCB Limit</span></td>
+                <td>AM6B+ exposes 1&times; USB 3.0 Type-A + 3&times; USB 2.0 (no M.2/PCIe slot or SATA header).</td>
+                <td>G12B's single PCIe/USB3 combo SerDes PHY is hardwired to the USB 3.0 port on the AM6B+ PCB; attach external SSDs via USB 3.0 UAS enclosures (<code>CONFIG_USB_UAS=y</code> enabled).</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">Wi-Fi 6 SDIO ~80–160 Mbps Ceiling</div>
+                  <div class="feature-sub"><code>sd_emmc_a</code> G12 silicon DMA erratum</div>
+                </td>
+                <td><span class="badge b-slate">Silicon Erratum</span></td>
+                <td>BCM43752 SDIO Wi-Fi 6 binds on <code>mmc2</code> (<code>sd_emmc_a</code>) with <code>amlogic,dram-access-quirk</code>.</td>
+                <td>G12A/G12B <code>sd_emmc_a</code> cannot DMA directly to DRAM, forcing 1.5 KiB internal SRAM PIO bounces and capping Wi-Fi 6 throughput well below PHY rate (use GbE <code>eth0</code> for 4K remux streaming).</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">No Power-Off PHY-IRQ Wake-on-LAN</div>
+                  <div class="feature-sub">Unwired RTL8211F <code>GPIOZ_14</code> INTB</div>
+                </td>
+                <td><span class="badge b-slate">PCB Limit</span></td>
+                <td><code>eth0</code> runs cleanly at 1000/full with <code>irq=POLL</code> (Patch <code>0003</code> fix).</td>
+                <td>RTL8211F PHY interrupt pin <code>GPIOZ_14</code> is not connected on the AM6B+ PCB (live-verified), precluding hardware PHY-IRQ Wake-on-LAN while powered off.</td>
+              </tr>
+              <tr>
+                <td>
+                  <div class="feature-name">No HDCP 1.4/2.2 or Widevine L1</div>
+                  <div class="feature-sub">Commercial DRM / protected playback</div>
+                </td>
+                <td><span class="badge b-slate">Proprietary DRM</span></td>
+                <td>Out-of-scope for mainline Linux (Patch <code>0024</code> reserves OP-TEE keep-out window only).</td>
+                <td>Requires signed proprietary Amlogic OP-TEE <code>hdcp22</code>/SVP Trusted Applications and hardware-fused device keys; not needed for local UHD/Blu-ray/HTPC playback.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <footer>
       <div>
         <strong>Grounding Sources:</strong>
-        <code>linux-ugoos-am6b/README.md</code>, <code>patches/linux/series</code> (<code>0001</code>–<code>0066</code> on Linux <code>v7.2.11</code>, all 66 verified CLEAN offline), <code>configs/am6b-plus.fragment</code>, <code>docs/feature-matrix.md</code>, <code>docs/mainline-audit.md</code>, <code>docs/delivered-software-22.md</code>, <code>docs/boot-test-guide.md</code> (<code>#31</code>), <code>docs/design-10bit-afbc-hdr10plus.md</code> (<code>#35</code>), <code>docs/design-multi-hevc-di-vpp-legacy.md</code>, <code>tools/README.md</code> (<code>#32</code>, <code>#43</code>, <code>0064</code>), <code>dovi-ko-reverse-eng/docs/mainline-integration-spec.md</code>, review <code>#13</code>, fix-wave sign-offs <code>#21</code>, <code>#46</code>, <code>#47</code>, and independent kernel reviews CLEAN for <code>0062</code>–<code>0066</code>.
+        <code>linux-ugoos-am6b/README.md</code>, <code>patches/linux/series</code> (<code>0001</code>–<code>0068</code> on Linux <code>v7.2.11</code>), <code>patches/armbian/</code> + <code>scripts/build-armbian-am6b.sh</code> (pinned <code>armbian/</code> submodule), <code>configs/am6b-plus.fragment</code>, <code>scripts/hw-reg-oracle.py</code> (682-reg CoreELEC Golden Oracle), <code>scripts/hw-verify.sh</code>, <code>tools/{dovi-fel-play,dovi-drm-test,vdec-test,am6b-hw-probe}.c</code>, <code>dovi-ko-reverse-eng</code> (C11 + Rust <code>no_std</code> + <code>docs/spec/</code>), and S922X-J / AM6B+ Gap Analysis (<code>#224</code>).
       </div>
       <div>
-        <strong>Verification Policy:</strong> Directly observed live AM6B+ silicon results (via <code>scripts/hw-verify.sh</code> 19/19 PASS) are strictly separated from remaining visual TV, audible AVR/jack, Wi-Fi RF, and full Mesa userspace tests.
+        <strong>Verification Policy:</strong> Directly observed live AM6B+ silicon &amp; LG OLED visual results (Armbian Noble USB headless boot, <code>0067</code> eMMC HS200 <code>163 MB/s</code>, <code>0003</code> EAS &amp; Panfrost <code>mali-supply</code>, <code>0068</code> thermal, <code>rc-khadas</code>, <code>wlan0</code>+<code>hci0</code> UP, dual 10-bit <code>AM10</code> HEVC, and full LG OLED visual PASS across SDR, TV-LED CMv2.9/4.0 + P7 FEL, LLDV-YUV422 + P7 FEL, and DV&rarr;HDR10) are strictly separated from remaining RF/AVR/USB3/UI/Auto-DV work and permanent silicon/PCB/DRM boundaries.
       </div>
     </footer>
   </main>

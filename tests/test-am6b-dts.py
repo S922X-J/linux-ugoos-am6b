@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Verify AM6B+ DTS source and (optionally) compiled DTB properties.
 
 Usage: python3 tests/test-am6b-dts.py [DTB [PATCHED_LINUX_SOURCE]]

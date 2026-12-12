@@ -1,0 +1,76 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Fri, 11 Dec 2026 20:06:31 -0500
+Subject: [PATCH] thermal/drivers/amlogic: fix 3-bit TSENSOR_CFG_REG1 channel
+ select mask
+
+The BJT channel-select field in TSENSOR_CFG_REG1 (0x4) is 3 bits wide
+(bits [2:0], active value 3'b011 = 0x3). Previously TSENSOR_CFG_REG1_CH_SEL
+was defined as GENMASK(1, 0) and reused for both the regmap_update_bits()
+mask and value, leaving bit 2 uncleared if set by the bootloader or a
+warm reset (and simply widening the value macro to GENMASK(2, 0) would
+erroneously program 3'b111).
+
+Separate TSENSOR_CFG_REG1_CH_SEL_MASK (GENMASK(2, 0)) from
+TSENSOR_CFG_REG1_CH_SEL_BJT (0x3), introduce TSENSOR_CFG_REG1_MASK
+(also clearing TSENSOR_CFG_REG1_RSET_VBG and TSENSOR_CFG_REG1_RSET_ADC
+on enable), and pass TSENSOR_CFG_REG1_MASK as the mask argument in
+amlogic_thermal_enable() and amlogic_thermal_disable().
+
+Verification: checkpatch.pl --strict and zero-fuzz patch-series apply
+checked; Colima arm64 W=1 build and live AM6B+ thermal sensor readout
+verification pending (human review/sign-off required before upstreaming).
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ drivers/thermal/amlogic_thermal.c | 18 ++++++++++++++----
+ 1 file changed, 14 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/thermal/amlogic_thermal.c b/drivers/thermal/amlogic_thermal.c
+index a0b530624b60..46100e758424 100644
+--- a/drivers/thermal/amlogic_thermal.c
++++ b/drivers/thermal/amlogic_thermal.c
+@@ -37,13 +37,23 @@
+ 	#define TSENSOR_CFG_REG1_OUT_CTL	BIT(6)
+ 	#define TSENSOR_CFG_REG1_FILTER_EN	BIT(5)
+ 	#define TSENSOR_CFG_REG1_DEM_EN		BIT(3)
+-	#define TSENSOR_CFG_REG1_CH_SEL		GENMASK(1, 0)
++	#define TSENSOR_CFG_REG1_CH_SEL_MASK	GENMASK(2, 0)
++	#define TSENSOR_CFG_REG1_CH_SEL_BJT	0x3
++	#define TSENSOR_CFG_REG1_MASK		\
++		(TSENSOR_CFG_REG1_RSET_VBG |	\
++		 TSENSOR_CFG_REG1_RSET_ADC |	\
++		 TSENSOR_CFG_REG1_FILTER_EN |	\
++		 TSENSOR_CFG_REG1_VCM_EN |	\
++		 TSENSOR_CFG_REG1_VBG_EN |	\
++		 TSENSOR_CFG_REG1_DEM_EN |	\
++		 TSENSOR_CFG_REG1_CH_SEL_MASK)
+ 	#define TSENSOR_CFG_REG1_ENABLE		\
+ 		(TSENSOR_CFG_REG1_FILTER_EN |	\
+ 		 TSENSOR_CFG_REG1_VCM_EN |	\
+ 		 TSENSOR_CFG_REG1_VBG_EN |	\
+ 		 TSENSOR_CFG_REG1_DEM_EN |	\
+-		 TSENSOR_CFG_REG1_CH_SEL)
++		 FIELD_PREP(TSENSOR_CFG_REG1_CH_SEL_MASK,	\
++			    TSENSOR_CFG_REG1_CH_SEL_BJT))
+ 
+ #define TSENSOR_STAT0			0x40
+ 
+@@ -147,7 +157,7 @@ static int amlogic_thermal_enable(struct amlogic_thermal *data)
+ 		return ret;
+ 
+ 	regmap_update_bits(data->regmap, TSENSOR_CFG_REG1,
+-			   TSENSOR_CFG_REG1_ENABLE, TSENSOR_CFG_REG1_ENABLE);
++			   TSENSOR_CFG_REG1_MASK, TSENSOR_CFG_REG1_ENABLE);
+ 
+ 	return 0;
+ }
+@@ -155,7 +165,7 @@ static int amlogic_thermal_enable(struct amlogic_thermal *data)
+ static void amlogic_thermal_disable(struct amlogic_thermal *data)
+ {
+ 	regmap_update_bits(data->regmap, TSENSOR_CFG_REG1,
+-			   TSENSOR_CFG_REG1_ENABLE, 0);
++			   TSENSOR_CFG_REG1_MASK, 0);
+ 	clk_disable_unprepare(data->clk);
+ }
+ 

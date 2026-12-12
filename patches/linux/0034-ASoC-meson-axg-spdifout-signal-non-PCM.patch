@@ -21,7 +21,6 @@ alsa-lib's iec958 device sets the control after hw_params has returned.
 Assisted-by: Claude:claude-opus-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
 Signed-off-by: Steve Hay <github@stevenhay.com>
-Signed-off-by: Test <test@example.com>
 ---
  sound/soc/meson/axg-spdifout.c | 166 ++++++++++++++++++++++++++++-----
  1 file changed, 142 insertions(+), 24 deletions(-)

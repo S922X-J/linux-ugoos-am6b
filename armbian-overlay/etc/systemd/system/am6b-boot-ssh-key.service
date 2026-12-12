@@ -1,0 +1,13 @@
+[Unit]
+Description=Import SSH authorized_keys from FAT32 /boot partition
+ConditionPathExists=/boot/authorized_keys
+After=local-fs.target boot.mount
+Before=ssh.service sshd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/am6b-import-boot-ssh-keys.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

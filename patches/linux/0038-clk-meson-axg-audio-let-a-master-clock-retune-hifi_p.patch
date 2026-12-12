@@ -32,7 +32,6 @@ bounds.
 Assisted-by: Claude:claude-opus-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
 Signed-off-by: Steve Hay <github@stevenhay.com>
-Signed-off-by: Test <test@example.com>
 ---
  drivers/clk/meson/axg-audio.c | 393 +++++++++++++++++++++++++++++++++-
  1 file changed, 389 insertions(+), 4 deletions(-)

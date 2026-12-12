@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Verify that patches/linux/series applies cleanly to pinned v7.2.11."""
 import os
 from pathlib import Path

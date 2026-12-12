@@ -12,14 +12,20 @@ all 24 VSDPAYLOAD registers and expose dw_hdmi_bridge_write_vsi_infoframe()
 and dw_hdmi_bridge_clear_vsi_infoframe() so downstream display drivers can
 update vendor InfoFrames dynamically on an enabled output.
 
-Signed-off-by: Steve Hay <github@stevenhay.com>
+For custom dynamic vendor VSIFs, configure FC_DATAUTO1=0, FC_DATAUTO2=0x10,
+and FC_PACKET_TX_EN[4]=1 so the Frame Composer transmits the VSIF on every
+frame, and update VSDSIZE/IEEE/payload in place when VSD auto-transmit is
+already active rather than toggling FC_DATAUTO0[3] off and back on.
+
+Assisted-by: Antigravity:gemini-4-neon-high
 ---
- drivers/gpu/drm/bridge/synopsys/dw-hdmi.c | 114 +++++++++++++++++-----
- include/drm/bridge/dw_hdmi.h              |  18 ++++
- 2 files changed, 106 insertions(+), 26 deletions(-)
+ drivers/gpu/drm/bridge/synopsys/dw-hdmi.c | 135 +++++++++++++++++-----
+ drivers/gpu/drm/bridge/synopsys/dw-hdmi.h |   2 +
+ include/drm/bridge/dw_hdmi.h              |  18 +++
+ 3 files changed, 129 insertions(+), 26 deletions(-)
 
 diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
-index 7d7d753..ffa6da2 100644
+index 7d7d75336c6c..f550e90d636b 100644
 --- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
 +++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.c
 @@ -171,6 +171,9 @@ struct dw_hdmi {
@@ -32,7 +38,7 @@ index 7d7d753..ffa6da2 100644
  	u8 phy_mask;			/* desired phy int mask settings */
  	u8 mc_clkdis;			/* clock disable register */
  
-@@ -1933,6 +1936,44 @@ static void hdmi_config_AVI(struct dw_hdmi *hdmi,
+@@ -1933,6 +1936,58 @@ static void hdmi_config_AVI(struct dw_hdmi *hdmi,
  	hdmi_writeb(hdmi, (frame.right_bar >> 8) & 0xff, HDMI_FC_AVISRB1);
  }
  
@@ -43,11 +49,13 @@ index 7d7d753..ffa6da2 100644
 +}
 +
 +static void hdmi_write_vsi_infoframe(struct dw_hdmi *hdmi,
-+				     const u8 *buffer, size_t len)
++				     const u8 *buffer, size_t len,
++				     bool in_place)
 +{
 +	size_t payload_len, i;
 +
-+	hdmi_clear_vsi_infoframe(hdmi);
++	if (!in_place)
++		hdmi_clear_vsi_infoframe(hdmi);
 +
 +	/* Set the length of HDMI vendor specific InfoFrame payload */
 +	hdmi_writeb(hdmi, buffer[2], HDMI_FC_VSDSIZE);
@@ -63,34 +71,46 @@ index 7d7d753..ffa6da2 100644
 +	for (; i < 24; i++)
 +		hdmi_writeb(hdmi, 0, HDMI_FC_VSDPAYLOAD0 + i);
 +
-+	/* Packet frame interpolation */
-+	hdmi_writeb(hdmi, 1, HDMI_FC_DATAUTO1);
++	if (!in_place) {
++		if (hdmi->custom_vsi_active) {
++			/* Transmit dynamic vendor metadata on every frame */
++			hdmi_writeb(hdmi, 0, HDMI_FC_DATAUTO1);
++			hdmi_writeb(hdmi, 0x10, HDMI_FC_DATAUTO2);
++			hdmi_modb(hdmi, HDMI_FC_PACKET_TX_EN_VSD_ENABLE,
++				  HDMI_FC_PACKET_TX_EN_VSD_MASK,
++				  HDMI_FC_PACKET_TX_EN);
++		} else {
++			/* Packet frame interpolation */
++			hdmi_writeb(hdmi, 1, HDMI_FC_DATAUTO1);
 +
-+	/* Auto packets per frame and line spacing */
-+	hdmi_writeb(hdmi, 0x11, HDMI_FC_DATAUTO2);
++			/* Auto packets per frame and line spacing */
++			hdmi_writeb(hdmi, 0x11, HDMI_FC_DATAUTO2);
++		}
 +
-+	/* Configures the Frame Composer On RDRB mode */
-+	hdmi_mask_writeb(hdmi, 1, HDMI_FC_DATAUTO0, HDMI_FC_DATAUTO0_VSD_OFFSET,
-+			 HDMI_FC_DATAUTO0_VSD_MASK);
++		/* Configures the Frame Composer On RDRB mode */
++		hdmi_mask_writeb(hdmi, 1, HDMI_FC_DATAUTO0,
++				 HDMI_FC_DATAUTO0_VSD_OFFSET,
++				 HDMI_FC_DATAUTO0_VSD_MASK);
++	}
 +}
 +
  static void hdmi_config_vendor_specific_infoframe(struct dw_hdmi *hdmi,
  						  const struct drm_connector *connector,
  						  const struct drm_display_mode *mode)
-@@ -1941,6 +1982,12 @@ static void hdmi_config_vendor_specific_infoframe(struct dw_hdmi *hdmi,
+@@ -1941,6 +1996,12 @@ static void hdmi_config_vendor_specific_infoframe(struct dw_hdmi *hdmi,
  	u8 buffer[10];
  	ssize_t err;
  
 +	if (hdmi->custom_vsi_active) {
 +		hdmi_write_vsi_infoframe(hdmi, hdmi->custom_vsi,
-+					 hdmi->custom_vsi_len);
++					 hdmi->custom_vsi_len, false);
 +		return;
 +	}
 +
  	err = drm_hdmi_vendor_infoframe_from_display_mode(&frame, connector,
  							  mode);
  	if (err < 0)
-@@ -1958,33 +2005,8 @@ static void hdmi_config_vendor_specific_infoframe(struct dw_hdmi *hdmi,
+@@ -1958,33 +2019,8 @@ static void hdmi_config_vendor_specific_infoframe(struct dw_hdmi *hdmi,
  			err);
  		return;
  	}
@@ -114,18 +134,18 @@ index 7d7d753..ffa6da2 100644
 -
 -	/* Packet frame interpolation */
 -	hdmi_writeb(hdmi, 1, HDMI_FC_DATAUTO1);
- 
+-
 -	/* Auto packets per frame and line spacing */
 -	hdmi_writeb(hdmi, 0x11, HDMI_FC_DATAUTO2);
--
+ 
 -	/* Configures the Frame Composer On RDRB mode */
 -	hdmi_mask_writeb(hdmi, 1, HDMI_FC_DATAUTO0, HDMI_FC_DATAUTO0_VSD_OFFSET,
 -			HDMI_FC_DATAUTO0_VSD_MASK);
-+	hdmi_write_vsi_infoframe(hdmi, buffer, err);
++	hdmi_write_vsi_infoframe(hdmi, buffer, err, false);
  }
  
  static void hdmi_clear_drm_infoframe(struct dw_hdmi *hdmi)
-@@ -3117,6 +3139,46 @@ static const struct drm_bridge_funcs dw_hdmi_bridge_funcs = {
+@@ -3117,6 +3153,53 @@ static const struct drm_bridge_funcs dw_hdmi_bridge_funcs = {
  	.hdmi_write_hdr_drm_infoframe = dw_hdmi_bridge_hdmi_write_hdr_drm_infoframe,
  };
  
@@ -133,6 +153,7 @@ index 7d7d753..ffa6da2 100644
 +				       const u8 *buffer, size_t len)
 +{
 +	struct dw_hdmi *hdmi;
++	bool was_custom;
 +
 +	if (!bridge || bridge->funcs != &dw_hdmi_bridge_funcs)
 +		return -ENODEV;
@@ -141,11 +162,17 @@ index 7d7d753..ffa6da2 100644
 +
 +	hdmi = bridge->driver_private;
 +	mutex_lock(&hdmi->mutex);
++	was_custom = hdmi->custom_vsi_active;
 +	memcpy(hdmi->custom_vsi, buffer, len);
 +	hdmi->custom_vsi_len = len;
 +	hdmi->custom_vsi_active = true;
-+	if (hdmi->bridge_is_on && hdmi->sink_is_hdmi)
-+		hdmi_write_vsi_infoframe(hdmi, buffer, len);
++	if (hdmi->bridge_is_on && hdmi->sink_is_hdmi) {
++		bool in_place = was_custom &&
++			(hdmi_readb(hdmi, HDMI_FC_DATAUTO0) &
++			 HDMI_FC_DATAUTO0_VSD_MASK);
++
++		hdmi_write_vsi_infoframe(hdmi, buffer, len, in_place);
++	}
 +	mutex_unlock(&hdmi->mutex);
 +
 +	return 0;
@@ -172,8 +199,21 @@ index 7d7d753..ffa6da2 100644
  /* -----------------------------------------------------------------------------
   * IRQ Handling
   */
+diff --git a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h
+index 33e326a2a009..b1ba442860bc 100644
+--- a/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h
++++ b/drivers/gpu/drm/bridge/synopsys/dw-hdmi.h
+@@ -792,6 +792,8 @@ enum {
+ 	HDMI_FC_PACKET_TX_EN_DRM_MASK = 0x80,
+ 	HDMI_FC_PACKET_TX_EN_DRM_ENABLE = 0x80,
+ 	HDMI_FC_PACKET_TX_EN_DRM_DISABLE = 0x00,
++	HDMI_FC_PACKET_TX_EN_VSD_MASK = 0x10,
++	HDMI_FC_PACKET_TX_EN_VSD_ENABLE = 0x10,
+ 
+ /* FC_AVICONF0-FC_AVICONF3 field values */
+ 	HDMI_FC_AVICONF0_PIX_FMT_MASK = 0x03,
 diff --git a/include/drm/bridge/dw_hdmi.h b/include/drm/bridge/dw_hdmi.h
-index 8fa5e21..8be59e4 100644
+index 8fa5e2145c0a..8be59e4ceb9a 100644
 --- a/include/drm/bridge/dw_hdmi.h
 +++ b/include/drm/bridge/dw_hdmi.h
 @@ -6,10 +6,12 @@

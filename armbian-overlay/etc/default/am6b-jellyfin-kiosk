@@ -1,0 +1,27 @@
+# Configuration for am6b-jellyfin-kiosk.service (opt-in; disabled by default
+# so headless SSH first-boot is never affected).
+
+# URL of your Jellyfin server web/TV UI (edit before enabling the service).
+JELLYFIN_URL="http://127.0.0.1:8096/web/index.html#!/home.html"
+
+# Non-root user account that owns PipeWire/WirePlumber, cage, and mpv.
+# Add this user to the 'video', 'render', 'audio', 'input', and 'tty' groups.
+KIOSK_USER="am6b"
+
+# Virtual terminal used for cage Wayland UI and mpv DRM handoff.
+KIOSK_VT="1"
+
+# Kiosk browser binary (leave empty to auto-detect chromium/cog/epiphany/firefox).
+KIOSK_BROWSER=""
+
+# Run jellyfin-mpv-shim alongside the kiosk UI for direct cast/playback via mpv.
+ENABLE_MPV_SHIM="yes"
+
+# Configure meson-ir (rc-khadas / UR-01 NEC remote) on startup if present.
+ENABLE_IR_REMOTE="yes"
+
+# Optional HDMI-CEC key bridge to mpv IPC socket during playback.
+ENABLE_CEC_BRIDGE="yes"
+
+# Optional DRM connector override passed to mpv (e.g. HDMI-A-1; empty = auto).
+MPV_DRM_CONNECTOR=""

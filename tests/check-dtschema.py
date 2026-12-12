@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 """Run inside the Linux kernel shell; catch missing dtc distribution metadata."""
 from importlib.metadata import version
 

@@ -1,0 +1,44 @@
+Subject: [PATCH] thermal/drivers/amlogic: fix 3-bit TSENSOR_CFG_REG1 channel select mask
+
+To: Guillaume La Roque <glaroque@baylibre.com>
+To: "Rafael J. Wysocki" <rafael@kernel.org>
+To: Daniel Lezcano <daniel.lezcano@kernel.org>
+Cc: Zhang Rui <rui.zhang@intel.com>
+Cc: Lukasz Luba <lukasz.luba@arm.com>
+Cc: linux-pm@vger.kernel.org
+Cc: linux-amlogic@lists.infradead.org
+Cc: linux-kernel@vger.kernel.org
+
+Base: Linux v7.2.11 (a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea)
+Target tree: thermal/linux-next
+
+Summary
+-------
+Fixes a register field width bug in drivers/thermal/amlogic_thermal.c where
+TSENSOR_CFG_REG1_CH_SEL (hardware bits [2:0], active BJT channel 3'b011 = 0x3)
+was masked with GENMASK(1, 0), leaving bit 2 uncleared if set by bootloader or
+warm reset. Also clears TSENSOR_CFG_REG1_RSET_VBG and TSENSOR_CFG_REG1_RSET_ADC
+in TSENSOR_CFG_REG1_MASK on enable.
+
+Single-patch submission: no separate cover letter email is required when
+sending via `b4 send` / `git send-email`; move any extra notes below `---` in
+the patch itself.
+
+AI / Generated-Content Disclosure (Documentation/process/generated-content.rst)
+-------------------------------------------------------------------------------
+- Tool/Model: Antigravity (gemini-4-neon-high)
+- Scope: Audited drivers/thermal/amlogic_thermal.c against vendor
+  meson_tsensor.c, authored the mask/value split patch, and verified apply and
+  checkpatch output.
+- Observed verification: Built for ARM64 and booted live on Ugoos AM6B+
+  (Amlogic S922X-J / G12B, Armbian Noble): cpu-thermal=32.3C, ddr-thermal=34.2C
+  (31.4C / 33.1C post-benchmark).
+- Untested / review items: Not yet tested on G12A/SM1 boards other than G12B
+  S922X-J; rebase onto thermal/linux-next before sending.
+
+Human Sign-Off Checklist
+------------------------
+[ ] Review every line of 0001-thermal-drivers-amlogic-fix-3-bit-TSENSOR_CFG_REG1-c.patch
+[ ] Rebase onto thermal/linux-next and run `make ARCH=arm64 W=1 drivers/thermal/amlogic_thermal.o`
+[ ] Certify DCO with `git commit -s` (`Signed-off-by:`)
+[ ] Run `scripts/checkpatch.pl --strict` (0 errors) and `b4 send --dry-run`

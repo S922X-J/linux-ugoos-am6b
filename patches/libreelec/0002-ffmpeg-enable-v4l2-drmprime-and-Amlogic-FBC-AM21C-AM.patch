@@ -1,0 +1,360 @@
+From 280b1cedb9f0e12b52141d948947fb4e8e24e106 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Fri, 11 Dec 2026 21:42:59 -0500
+Subject: [PATCH 2/3] ffmpeg: enable v4l2-drmprime and Amlogic FBC
+ (AM21C/AM21C10) for AM6B+
+
+Enable LibreELEC's v4l2-drmprime patch directory when building
+PROJECT=Amlogic UBOOT_SYSTEM=ugoos-am6b-plus and add a minimal,
+zero-Dolby-Vision-code 0002 patch adding V4L2_PIX_FMT_AM21C10 /
+V4L2_PIX_FMT_AM21C capture selection, DRM_FORMAT_YUV420_10BIT /
+DRM_FORMAT_MOD_AMLOGIC_FBC(SCATTER, 0) mapping, V4L2_EVENT_SOURCE_CHANGE
+re-selection, and direct VIDIOC_G_SELECTION(V4L2_SEL_TGT_COMPOSE) crop.
+
+Verification: Verified clean zero-fuzz application of both 0001 and 0002
+v4l2-drmprime patches against chewitt/ffmpeg ad8c2e36ee2d (armsoc-9.0.2).
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ packages/multimedia/ffmpeg/package.mk         |   3 +
+ ...c-FBC-AM21C-AM21C10-and-compose-crop.patch | 317 ++++++++++++++++++
+ 2 files changed, 320 insertions(+)
+ create mode 100644 packages/multimedia/ffmpeg/patches/v4l2-drmprime/0002-v4l2m2m-add-Amlogic-FBC-AM21C-AM21C10-and-compose-crop.patch
+
+diff --git a/packages/multimedia/ffmpeg/package.mk b/packages/multimedia/ffmpeg/package.mk
+index 4bb7dc9..39c134a 100644
+--- a/packages/multimedia/ffmpeg/package.mk
++++ b/packages/multimedia/ffmpeg/package.mk
+@@ -23,6 +23,9 @@ case "${PROJECT}" in
+     PKG_URL="https://github.com/chewitt/ffmpeg/archive/${PKG_VERSION}.tar.gz"
+     PKG_FFMPEG_BRANCH="armsoc-9.0.2"
+     PKG_SOURCE_NAME="ffmpeg-${PKG_VERSION}.tar.gz"
++    if [ "${UBOOT_SYSTEM}" = "ugoos-am6b-plus" ]; then
++      PKG_PATCH_DIRS+=" v4l2-drmprime"
++    fi
+     ;;
+   Generic)
+     PKG_FFMPEG_REQUEST_DISABLE=""
+diff --git a/packages/multimedia/ffmpeg/patches/v4l2-drmprime/0002-v4l2m2m-add-Amlogic-FBC-AM21C-AM21C10-and-compose-crop.patch b/packages/multimedia/ffmpeg/patches/v4l2-drmprime/0002-v4l2m2m-add-Amlogic-FBC-AM21C-AM21C10-and-compose-crop.patch
+new file mode 100644
+index 0000000..67d9b6b
+--- /dev/null
++++ b/packages/multimedia/ffmpeg/patches/v4l2-drmprime/0002-v4l2m2m-add-Amlogic-FBC-AM21C-AM21C10-and-compose-crop.patch
+@@ -0,0 +1,317 @@
++From 2d2bc3935427c1448ad567af8c26157eb320f5b7 Mon Sep 17 00:00:00 2001
++From: Steve Hay <github@stevenhay.com>
++Date: Fri, 11 Dec 2026 21:42:28 -0500
++Subject: [PATCH] avcodec/v4l2_m2m: add Amlogic FBC (AM21C/AM21C10) and compose
++ crop
++
++Add minimal generic Amlogic FBC capture format support on top of
++LibreELEC's v4l2-drmprime patch series (zero Dolby Vision code):
++
++- Map V4L2_PIX_FMT_AM21C10 ('AM10', 10-bit) -> DRM_FORMAT_YUV420_10BIT +
++  DRM_FORMAT_MOD_AMLOGIC_FBC(AMLOGIC_FBC_LAYOUT_SCATTER, 0) (MEM_SAVING=0).
++- Map V4L2_PIX_FMT_AM21C ('AM21', 8-bit) -> DRM_FORMAT_YUV420_8BIT +
++  DRM_FORMAT_MOD_AMLOGIC_FBC(AMLOGIC_FBC_LAYOUT_SCATTER,
++                             AMLOGIC_FBC_OPTION_MEM_SAVING).
++- Prefer AM21C10/AM21C when DRM_PRIME output is active and re-select on
++  V4L2_EVENT_SOURCE_CHANGE (so 10-bit HEVC/VP9 picks AM21C10 once
++  meson-vdec publishes bitdepth=10 before REQBUFS).
++- Query VIDIOC_G_SELECTION(V4L2_SEL_TGT_COMPOSE) directly without
++  requiring VIDIOC_S_SELECTION so padded 3840x2176 frames crop to 3840x2160.
++
++Assisted-by: Antigravity:gemini-4-neon-high
++---
++ libavcodec/v4l2_buffers.c |  40 ++++++++++++++
++ libavcodec/v4l2_context.c | 108 +++++++++++++++++++++++++++++++++++---
++ libavcodec/v4l2_fmt.c     |   2 +
++ libavcodec/v4l2_fmt.h     |   9 ++++
++ libavcodec/v4l2_m2m_dec.c |  34 ++++++------
++ 5 files changed, 168 insertions(+), 25 deletions(-)
++
++diff --git a/libavcodec/v4l2_buffers.c b/libavcodec/v4l2_buffers.c
++index 8dd7fb4..ac0925d 100644
++--- a/libavcodec/v4l2_buffers.c
+++++ b/libavcodec/v4l2_buffers.c
++@@ -35,8 +35,28 @@
++ #include "libavutil/refstruct.h"
++ #include "v4l2_context.h"
++ #include "v4l2_buffers.h"
+++#include "v4l2_fmt.h"
++ #include "v4l2_m2m.h"
++ 
+++#ifndef DRM_FORMAT_YUV420_8BIT
+++#define DRM_FORMAT_YUV420_8BIT  fourcc_code('Y', 'U', '0', '8')
+++#endif
+++#ifndef DRM_FORMAT_YUV420_10BIT
+++#define DRM_FORMAT_YUV420_10BIT fourcc_code('Y', 'U', '1', '0')
+++#endif
+++#ifndef AMLOGIC_FBC_LAYOUT_SCATTER
+++#define AMLOGIC_FBC_LAYOUT_SCATTER    2ULL
+++#endif
+++#ifndef AMLOGIC_FBC_OPTION_MEM_SAVING
+++#define AMLOGIC_FBC_OPTION_MEM_SAVING (1ULL << 0)
+++#endif
+++#ifndef DRM_FORMAT_MOD_AMLOGIC_FBC
+++#define DRM_FORMAT_MOD_AMLOGIC_FBC(__layout, __options) \
+++    (((uint64_t)0x0aULL << 56) | \
+++     ((uint64_t)(__layout) & 0xffULL) | \
+++     (((uint64_t)(__options) & 0xffULL) << 8))
+++#endif
+++
++ #ifndef USEC_PER_SEC
++ #define USEC_PER_SEC 1000000
++ #endif
++@@ -240,6 +260,9 @@ static uint8_t * v4l2_get_drm_frame(V4L2Buffer *avbuf)
++ {
++     AVDRMFrameDescriptor *drm_desc = &avbuf->drm_frame;
++     AVDRMLayerDescriptor *layer;
+++    uint32_t v4l2_fmt = V4L2_TYPE_IS_MULTIPLANAR(avbuf->context->type) ?
+++        avbuf->context->format.fmt.pix_mp.pixelformat :
+++        avbuf->context->format.fmt.pix.pixelformat;
++ 
++     /* fill the DRM frame descriptor */
++     drm_desc->nb_objects = avbuf->num_planes;
++@@ -254,6 +277,23 @@ static uint8_t * v4l2_get_drm_frame(V4L2Buffer *avbuf)
++         layer->planes[i].pitch = avbuf->plane_info[i].bytesperline;
++     }
++ 
+++    if (v4l2_fmt == V4L2_PIX_FMT_AM21C10) {
+++        drm_desc->objects[0].format_modifier =
+++            DRM_FORMAT_MOD_AMLOGIC_FBC(AMLOGIC_FBC_LAYOUT_SCATTER, 0);
+++        layer->format = DRM_FORMAT_YUV420_10BIT;
+++        layer->nb_planes = 1;
+++        return (uint8_t *) drm_desc;
+++    }
+++
+++    if (v4l2_fmt == V4L2_PIX_FMT_AM21C) {
+++        drm_desc->objects[0].format_modifier =
+++            DRM_FORMAT_MOD_AMLOGIC_FBC(AMLOGIC_FBC_LAYOUT_SCATTER,
+++                                       AMLOGIC_FBC_OPTION_MEM_SAVING);
+++        layer->format = DRM_FORMAT_YUV420_8BIT;
+++        layer->nb_planes = 1;
+++        return (uint8_t *) drm_desc;
+++    }
+++
++     switch (avbuf->context->av_pix_fmt) {
++     case AV_PIX_FMT_YUYV422:
++ 
++diff --git a/libavcodec/v4l2_context.c b/libavcodec/v4l2_context.c
++index 1f1fd6d..0f99274 100644
++--- a/libavcodec/v4l2_context.c
+++++ b/libavcodec/v4l2_context.c
++@@ -169,6 +169,59 @@ static int v4l2_start_decode(V4L2Context *ctx)
++     return 0;
++ }
++ 
+++static inline uint32_t v4l2_get_pixelformat(struct v4l2_format *fmt)
+++{
+++    return V4L2_TYPE_IS_MULTIPLANAR(fmt->type) ?
+++        fmt->fmt.pix_mp.pixelformat : fmt->fmt.pix.pixelformat;
+++}
+++
+++static int v4l2_is_10bit_hint(AVCodecContext *avctx)
+++{
+++    if (!avctx)
+++        return 0;
+++    if (avctx->bits_per_raw_sample > 8)
+++        return 1;
+++#ifdef AV_PROFILE_HEVC_MAIN_10
+++    if (avctx->codec_id == AV_CODEC_ID_HEVC &&
+++        (avctx->profile == AV_PROFILE_HEVC_MAIN_10 ||
+++         avctx->profile == AV_PROFILE_HEVC_REXT))
+++        return 1;
+++    if (avctx->codec_id == AV_CODEC_ID_VP9 &&
+++        (avctx->profile == AV_PROFILE_VP9_2 ||
+++         avctx->profile == AV_PROFILE_VP9_3))
+++        return 1;
+++#endif
+++    return 0;
+++}
+++
+++static uint32_t v4l2_pick_amfbc_fourcc(V4L2Context *ctx)
+++{
+++    V4L2m2mContext *s = ctx_to_m2mctx(ctx);
+++    struct v4l2_fmtdesc fdesc;
+++    int has_am10 = 0, has_am21 = 0;
+++
+++    if (!s->output_drm)
+++        return 0;
+++
+++    memset(&fdesc, 0, sizeof(fdesc));
+++    fdesc.type = ctx->type;
+++    while (ioctl(s->fd, VIDIOC_ENUM_FMT, &fdesc) == 0) {
+++        if (fdesc.pixelformat == V4L2_PIX_FMT_AM21C10)
+++            has_am10 = 1;
+++        else if (fdesc.pixelformat == V4L2_PIX_FMT_AM21C)
+++            has_am21 = 1;
+++        fdesc.index++;
+++    }
+++
+++    if (has_am10 && !has_am21)
+++        return V4L2_PIX_FMT_AM21C10;
+++    if (has_am21 && !has_am10)
+++        return V4L2_PIX_FMT_AM21C;
+++    if (has_am10 && has_am21)
+++        return v4l2_is_10bit_hint(s->avctx) ? V4L2_PIX_FMT_AM21C10 : V4L2_PIX_FMT_AM21C;
+++    return 0;
+++}
+++
++ /**
++  * handle resolution change event and end of stream event
++  * returns 1 if reinit was successful, negative if it failed
++@@ -201,13 +254,31 @@ static int v4l2_handle_event(V4L2Context *ctx)
++         return 0;
++     }
++ 
++-    if (v4l2_resolution_changed(&s->capture, &cap_fmt)) {
++-        s->capture.height = v4l2_get_height(&cap_fmt);
++-        s->capture.width = v4l2_get_width(&cap_fmt);
++-        s->capture.sample_aspect_ratio = v4l2_get_sar(&s->capture);
++-    } else {
++-        v4l2_start_decode(ctx);
++-        return 0;
+++    {
+++        struct v4l2_selection sel = {
+++            .type   = V4L2_BUF_TYPE_VIDEO_CAPTURE,
+++            .target = V4L2_SEL_TGT_COMPOSE,
+++        };
+++        int sel_ok = (ioctl(s->fd, VIDIOC_G_SELECTION, &sel) == 0 &&
+++                      sel.r.width > 0 && sel.r.height > 0);
+++        uint32_t want_fbc = v4l2_pick_amfbc_fourcc(&s->capture);
+++        int fmt_changed = (v4l2_get_pixelformat(&s->capture.format) !=
+++                           v4l2_get_pixelformat(&cap_fmt)) ||
+++                          (want_fbc && want_fbc != v4l2_get_pixelformat(&s->capture.format));
+++        int crop_changed = sel_ok && (sel.r.width != s->capture.width ||
+++                                      sel.r.height != s->capture.height);
+++
+++        if (v4l2_resolution_changed(&s->capture, &cap_fmt) ||
+++            fmt_changed || crop_changed) {
+++            s->capture.height = sel_ok ? sel.r.height : v4l2_get_height(&cap_fmt);
+++            s->capture.width  = sel_ok ? sel.r.width  : v4l2_get_width(&cap_fmt);
+++            s->capture.sample_aspect_ratio = v4l2_get_sar(&s->capture);
+++            if (want_fbc)
+++                s->capture.av_pix_fmt = AV_PIX_FMT_NONE;
+++        } else {
+++            v4l2_start_decode(ctx);
+++            return 0;
+++        }
++     }
++ 
++     s->reinit = 1;
++@@ -531,6 +602,22 @@ static int v4l2_get_raw_format(V4L2Context* ctx, enum AVPixelFormat *p)
++     memset(&fdesc, 0, sizeof(fdesc));
++     fdesc.type = ctx->type;
++ 
+++    if (priv->pix_fmt == AV_PIX_FMT_NONE && s->output_drm) {
+++        uint32_t want_fbc = v4l2_pick_amfbc_fourcc(ctx);
+++        if (want_fbc) {
+++            struct v4l2_format *fmt = &ctx->format;
+++            if (V4L2_TYPE_IS_MULTIPLANAR(ctx->type))
+++                fmt->fmt.pix_mp.pixelformat = want_fbc;
+++            else
+++                fmt->fmt.pix.pixelformat = want_fbc;
+++            fmt->type = ctx->type;
+++            if (ioctl(s->fd, VIDIOC_TRY_FMT, fmt) == 0) {
+++                *p = ff_v4l2_format_v4l2_to_avfmt(want_fbc, AV_CODEC_ID_RAWVIDEO);
+++                return 0;
+++            }
+++        }
+++    }
+++
++     if (pixfmt != AV_PIX_FMT_NONE) {
++         ret = v4l2_try_raw_format(ctx, pixfmt);
++         if (!ret)
++@@ -542,6 +629,13 @@ static int v4l2_get_raw_format(V4L2Context* ctx, enum AVPixelFormat *p)
++         if (ret)
++             return AVERROR(EINVAL);
++ 
+++        if (!s->output_drm &&
+++            (fdesc.pixelformat == V4L2_PIX_FMT_AM21C ||
+++             fdesc.pixelformat == V4L2_PIX_FMT_AM21C10)) {
+++            fdesc.index++;
+++            continue;
+++        }
+++
++         if (priv->pix_fmt != AV_PIX_FMT_NONE) {
++             if (fdesc.pixelformat != ff_v4l2_format_avfmt_to_v4l2(priv->pix_fmt)) {
++                 fdesc.index++;
++diff --git a/libavcodec/v4l2_fmt.c b/libavcodec/v4l2_fmt.c
++index 6df47e3..2896017 100644
++--- a/libavcodec/v4l2_fmt.c
+++++ b/libavcodec/v4l2_fmt.c
++@@ -74,6 +74,8 @@ static const struct fmt_conversion {
++ #ifdef V4L2_PIX_FMT_NV16M
++     { AV_FMT(NV16),        AV_CODEC(RAWVIDEO),    V4L2_FMT(NV16M) },
++ #endif
+++    { AV_FMT(YUV420P10LE), AV_CODEC(RAWVIDEO),    V4L2_FMT(AM21C10) },
+++    { AV_FMT(NV12),        AV_CODEC(RAWVIDEO),    V4L2_FMT(AM21C) },
++ #ifdef V4L2_PIX_FMT_H263
++     { AV_FMT(NONE),        AV_CODEC(H263),        V4L2_FMT(H263) },
++ #endif
++diff --git a/libavcodec/v4l2_fmt.h b/libavcodec/v4l2_fmt.h
++index 577e03a..2b9c54f 100644
++--- a/libavcodec/v4l2_fmt.h
+++++ b/libavcodec/v4l2_fmt.h
++@@ -25,9 +25,18 @@
++ #define AVCODEC_V4L2_FMT_H
++ 
++ #include <stdint.h>
+++#include <linux/videodev2.h>
++ #include "libavutil/pixfmt.h"
++ #include "codec_id.h"
++ 
+++#ifndef V4L2_PIX_FMT_AM21C
+++#define V4L2_PIX_FMT_AM21C    v4l2_fourcc('A', 'M', '2', '1')
+++#endif
+++
+++#ifndef V4L2_PIX_FMT_AM21C10
+++#define V4L2_PIX_FMT_AM21C10  v4l2_fourcc('A', 'M', '1', '0')
+++#endif
+++
++ enum AVPixelFormat ff_v4l2_format_v4l2_to_avfmt(uint32_t v4l2_fmt, enum AVCodecID avcodec);
++ uint32_t ff_v4l2_format_avcodec_to_v4l2(enum AVCodecID avcodec);
++ uint32_t ff_v4l2_format_avfmt_to_v4l2(enum AVPixelFormat avfmt);
++diff --git a/libavcodec/v4l2_m2m_dec.c b/libavcodec/v4l2_m2m_dec.c
++index 3d6a3a5..4f13391 100644
++--- a/libavcodec/v4l2_m2m_dec.c
+++++ b/libavcodec/v4l2_m2m_dec.c
++@@ -76,24 +76,22 @@ static int v4l2_try_start(AVCodecContext *avctx)
++     }
++ 
++     /* 2.1 update the AVCodecContext */
++-    avctx->pix_fmt = ff_v4l2_format_v4l2_to_avfmt(capture->format.fmt.pix_mp.pixelformat, AV_CODEC_ID_RAWVIDEO);
++-    capture->av_pix_fmt = avctx->pix_fmt;
++-
++-    /* 3. set the crop parameters */
++-    selection.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
++-    selection.r.height = avctx->coded_height;
++-    selection.r.width = avctx->coded_width;
++-    ret = ioctl(s->fd, VIDIOC_S_SELECTION, &selection);
++-    if (!ret) {
++-        ret = ioctl(s->fd, VIDIOC_G_SELECTION, &selection);
++-        if (ret) {
++-            av_log(avctx, AV_LOG_WARNING, "VIDIOC_G_SELECTION ioctl\n");
++-        } else {
++-            av_log(avctx, AV_LOG_DEBUG, "crop output %dx%d\n", selection.r.width, selection.r.height);
++-            /* update the size of the resulting frame */
++-            capture->height = selection.r.height;
++-            capture->width  = selection.r.width;
++-        }
+++    capture->av_pix_fmt = ff_v4l2_format_v4l2_to_avfmt(
+++        V4L2_TYPE_IS_MULTIPLANAR(capture->type) ?
+++            capture->format.fmt.pix_mp.pixelformat :
+++            capture->format.fmt.pix.pixelformat,
+++        AV_CODEC_ID_RAWVIDEO);
+++    avctx->pix_fmt = s->output_drm ? AV_PIX_FMT_DRM_PRIME : capture->av_pix_fmt;
+++
+++    /* 3. query visible compose crop directly (meson-vdec implements g_selection only) */
+++    selection.type   = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+++    selection.target = V4L2_SEL_TGT_COMPOSE;
+++    ret = ioctl(s->fd, VIDIOC_G_SELECTION, &selection);
+++    if (!ret && selection.r.width > 0 && selection.r.height > 0) {
+++        av_log(avctx, AV_LOG_DEBUG, "crop output %dx%d\n",
+++               selection.r.width, selection.r.height);
+++        capture->height = selection.r.height;
+++        capture->width  = selection.r.width;
++     }
++ 
++     /* 4. init the capture context now that we have the capture format */

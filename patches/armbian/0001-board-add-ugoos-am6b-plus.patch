@@ -1,0 +1,354 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Fri, 11 Dec 2026 18:15:00 +0000
+Subject: [PATCH] board: add Ugoos AM6B+ (S922X-J / meson-g12b) USB mainline
+ target
+
+Add Armbian board configuration and U-Boot 2015.01 cfgload bootscript for
+the Ugoos AM6B+ (Amlogic S922X-J / G12B) booting directly from an MBR
+FAT32 + ext4 USB stick or microSD card via the stock eMMC U-Boot without
+modifying eMMC or persistent bootloader environment.
+
+Key details:
+- Uses BOARDFAMILY="meson-g12b", BOOTSIZE="512", BOOTFS_TYPE="fat", and
+  BOOTCONFIG="none" (never writes mainline U-Boot over MBR).
+- Pins the edge kernel target to mainline Linux v7.2.11
+  (a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea) with KERNELPATCHDIR="am6b-v7.2.11"
+  and EXTRAWIFI="no", layering configs/am6b-plus.fragment options (including
+  CONFIG_DRM_MESON_DOVI=y and CONFIG_CMA_SIZE_MBYTES=512) via
+  custom_kernel_config__ugoos_am6b_plus().
+- Generates non-persistent /boot/cfgload (mkimage legacy script) and
+  /boot/cfgload_env using verified RAM load addresses above secmon and
+  ramoops@7400000 (0x08080000 Image, 0x10000000 FDT, 0x13000000 uInitrd).
+- Guards CONFIG_RTL8822CS in meson64_common.inc when EXTRAWIFI="no" and
+  registers ugoos-am6b-plus for Panfrost/glamor modesetting X11 config.
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ config/boards/ugoos-am6b-plus.wip             | 231 ++++++++++++++++++
+ config/bootscripts/boot-ugoos-am6b-plus.cmd   |  51 ++++
+ .../families/include/meson64_common.inc       |   6 +-
+ 3 files changed, 286 insertions(+), 2 deletions(-)
+ create mode 100644 config/boards/ugoos-am6b-plus.wip
+ create mode 100644 config/bootscripts/boot-ugoos-am6b-plus.cmd
+
+diff --git a/config/boards/ugoos-am6b-plus.wip b/config/boards/ugoos-am6b-plus.wip
+new file mode 100644
+index 000000000..111111111
+--- /dev/null
++++ b/config/boards/ugoos-am6b-plus.wip
+@@ -0,0 +1,231 @@
++# Amlogic S922X-J hexa-core 4GB RAM 32GB eMMC GbE USB3 Wi-Fi6/BT5 (BCM43752)
++BOARD_NAME="Ugoos AM6B+"
++BOARD_VENDOR="ugoos"
++BOARDFAMILY="meson-g12b"
++BOARD_MAINTAINER="linux-ugoos-am6b"
++INTRODUCED="2026"
++BOOTSIZE="512"
++BOOTFS_TYPE="fat"
++BOOTCONFIG="none"
++KERNEL_TARGET="edge"
++KERNEL_TEST_TARGET="edge"
++SERIALCON="ttyAML0"
++MODULES_BLACKLIST="simpledrm"
++FULL_DESKTOP="yes"
++BOOT_LOGO="desktop"
++BOOT_FDT_FILE="amlogic/meson-g12b-ugoos-am6b-plus.dtb"
++BOOTSCRIPT="boot-ugoos-am6b-plus.cmd:cfgload.txt"
++BOOTENV_FILE="meson.txt"
++SRC_EXTLINUX="no"
++EXTRAWIFI="no"
++ASOUND_STATE="asound.state.meson64"
++CPUMIN=1000000
++CPUMAX=2208000
++GOVERNOR="schedutil"
++
++function post_family_config__ugoos_am6b_plus() {
++	display_alert "${BOARD}" "Configuring stock eMMC U-Boot (cfgload) + v7.2.11 AM6B+ kernel" "info"
++	unset BOOTSOURCE
++	declare -g BOOTCONFIG="none"
++	declare -g EXTRAWIFI="no"
++
++	# Optional fast-iteration path: set AM6B_PREBUILT_KERNEL_DIR to a directory
++	# containing Image, meson-g12b-ugoos-am6b-plus.dtb, and modules/ to skip
++	# compiling Linux while still generating a full bootable Armbian USB image.
++	if [[ -n "${AM6B_PREBUILT_KERNEL_DIR:-}" ]]; then
++		display_alert "${BOARD}" "Using prebuilt AM6B+ kernel from ${AM6B_PREBUILT_KERNEL_DIR}" "info"
++		declare -g KERNELSOURCE="none"
++	else
++		declare -g KERNEL_MAJOR_MINOR="7.2"
++		local ksrc="${AM6B_KERNELSOURCE:-https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git}"
++		if [[ "${ksrc}" == "userpatches/"* ]]; then
++			ksrc="${USERPATCHES_PATH}/${ksrc#userpatches/}"
++		fi
++		declare -g KERNELSOURCE="${ksrc}"
++		declare -g KERNELBRANCH="${AM6B_KERNELBRANCH:-commit:a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea}"
++		declare -g KERNELPATCHDIR="am6b-v7.2.11"
++		declare -g LINUXCONFIG="linux-meson64-edge"
++	fi
++}
++
++function custom_kernel_config__ugoos_am6b_plus() {
++	# Mirror configs/am6b-plus.fragment on top of Armbian's meson64 edge config.
++	opts_y+=(
++		CONFIG_PWM_MESON
++		CONFIG_RTC_DRV_HYM8563
++		CONFIG_KEYBOARD_GPIO_POLLED
++		CONFIG_MESON_GXBB_WATCHDOG
++		CONFIG_STMMAC_ETH
++		CONFIG_STMMAC_PLATFORM
++		CONFIG_DWMAC_MESON
++		CONFIG_MDIO_BUS_MUX_MESON_G12A
++		CONFIG_PSTORE_RAM
++		CONFIG_PSTORE_CONSOLE
++		CONFIG_BT_LE
++		CONFIG_FW_LOADER_COMPRESS
++		CONFIG_FW_LOADER_COMPRESS_XZ
++		CONFIG_FW_LOADER_COMPRESS_ZSTD
++		CONFIG_OVERLAY_FS
++		CONFIG_FUSE_FS
++		CONFIG_SQUASHFS_LZ4
++		CONFIG_SQUASHFS_LZO
++		CONFIG_SQUASHFS_XZ
++		CONFIG_SQUASHFS_ZSTD
++		CONFIG_USB_UAS
++		CONFIG_RC_CORE
++		CONFIG_RC_MAP
++		CONFIG_IR_NEC_DECODER
++		CONFIG_DRM_MESON_DOVI
++		CONFIG_BRCMFMAC_SDIO
++		CONFIG_BT_HCIUART_BCM
++	)
++	opts_m+=(
++		CONFIG_EXFAT_FS
++		CONFIG_ZRAM
++		CONFIG_VIDEO_MESON_VDEC
++		CONFIG_BRCMFMAC
++		CONFIG_SND_SOC_SIMPLE_AMPLIFIER
++	)
++	opts_val["CONFIG_CMA_SIZE_MBYTES"]="512"
++	opts_val["CONFIG_THERMAL_EMERGENCY_POWEROFF_DELAY_MS"]="200"
++}
++
++function post_family_tweaks_bsp__ugoos_am6b_plus() {
++	: "${destination:?destination is not set}"
++
++	# Avoid accidental eMMC flashing from armbian-install on a USB-booted TV box.
++	if [[ -f "${destination}/usr/bin/armbian-install" ]]; then
++		display_alert "${BOARD}" "Removing armbian-install to protect stock eMMC bootloader" "info"
++		run_host_command_logged rm -fv "${destination}/usr/bin/armbian-install"
++	fi
++
++	# Keep root-level /boot/meson-g12b-ugoos-am6b-plus.dtb and /boot/cfgload
++	# synchronized across future apt kernel upgrades on FAT32 /boot.
++	mkdir -p "${destination}/etc/kernel/postinst.d"
++	cat <<- 'EOF' > "${destination}/etc/kernel/postinst.d/99-am6b-sync-boot"
++		#!/bin/sh
++		set -e
++		DTB_SRC="/boot/dtb/amlogic/meson-g12b-ugoos-am6b-plus.dtb"
++		DTB_DST="/boot/meson-g12b-ugoos-am6b-plus.dtb"
++		if [ -f "${DTB_SRC}" ]; then
++			cp -f "${DTB_SRC}" "${DTB_DST}"
++		fi
++		if [ -f /boot/cfgload.txt ] && command -v mkimage >/dev/null 2>&1; then
++			mkimage -C none -A arm64 -T script -n "AM6B-Armbian-Boot" -d /boot/cfgload.txt /boot/cfgload >/dev/null
++		fi
++		exit 0
++	EOF
++	chmod 0755 "${destination}/etc/kernel/postinst.d/99-am6b-sync-boot"
++
++	# Clean FAT32 preinst hook so dpkg never tries hardlinks on /boot (vfat).
++	function ugoos-am6b-plus-bsp-cli-preinst() {
++		[ -f /boot/cfgload ] && rm -f /boot/cfgload
++		[ -f /boot/cfgload.txt ] && rm -f /boot/cfgload.txt
++		[ -f /boot/cfgload_env ] && rm -f /boot/cfgload_env
++		return 0
++	}
++	preinst_functions+=('ugoos-am6b-plus-bsp-cli-preinst')
++	if false; then ugoos-am6b-plus-bsp-cli-preinst; fi
++}
++
++function pre_umount_final_image__ugoos_am6b_plus_cfgload() {
++	: "${MOUNT:?MOUNT is not set}"
++	local boot_dir="${MOUNT}/boot"
++	local dtb_rel="amlogic/meson-g12b-ugoos-am6b-plus.dtb"
++	local dtb_flat="meson-g12b-ugoos-am6b-plus.dtb"
++
++	# Optional fast-iteration prebuilt kernel injection (when KERNELSOURCE=none).
++	if [[ -n "${AM6B_PREBUILT_KERNEL_DIR:-}" ]]; then
++		local pb="${AM6B_PREBUILT_KERNEL_DIR}"
++		if [[ "${pb}" == "userpatches/"* ]]; then
++			pb="${USERPATCHES_PATH}/${pb#userpatches/}"
++		fi
++		display_alert "${BOARD}" "Installing prebuilt kernel artifacts into image from ${pb}" "info"
++		local img_src="" dtb_src="" mod_src=""
++		for c in "${pb}/build/arch/arm64/boot/Image" "${pb}/arch/arm64/boot/Image" "${pb}/Image"; do
++			[[ -f "${c}" ]] && img_src="${c}" && break
++		done
++		for c in "${pb}/build/arch/arm64/boot/dts/${dtb_rel}" "${pb}/arch/arm64/boot/dts/${dtb_rel}" "${pb}/${dtb_flat}"; do
++			[[ -f "${c}" ]] && dtb_src="${c}" && break
++		done
++		[[ -n "${img_src}" ]] || exit_with_error "Prebuilt ARM64 Image not found in ${pb}"
++		[[ -n "${dtb_src}" ]] || exit_with_error "Prebuilt ${dtb_flat} not found in ${pb}"
++
++		run_host_command_logged cp -fv "${img_src}" "${boot_dir}/Image"
++		mkdir -p "${boot_dir}/dtb/amlogic"
++		run_host_command_logged cp -fv "${dtb_src}" "${boot_dir}/dtb/${dtb_rel}"
++
++		for m in "${pb}/modules/lib/modules" "${pb}/modules/usr/lib/modules" "${pb}/lib/modules" "${pb}/usr/lib/modules"; do
++			[[ -d "${m}" ]] && mod_src="${m}" && break
++		done
++		if [[ -n "${mod_src}" ]]; then
++			mkdir -p "${MOUNT}/usr/lib/modules"
++			run_host_command_logged cp -a "${mod_src}/." "${MOUNT}/usr/lib/modules/"
++			local kver=""
++			kver="$(ls -1 "${mod_src}" | head -n 1)"
++			if [[ -n "${kver}" ]]; then
++				display_alert "${BOARD}" "Running depmod and generating uInitrd for prebuilt kernel ${kver}" "info"
++				chroot_custom "${MOUNT}" depmod -a "${kver}"
++				chroot_custom "${MOUNT}" update-initramfs -c -k "${kver}"
++				if [[ -f "${boot_dir}/initrd.img-${kver}" ]]; then
++					run_host_command_logged mkimage -A arm64 -O linux -T ramdisk -C none \
++						-n "uInitrd-${kver}" -d "${boot_dir}/initrd.img-${kver}" "${boot_dir}/uInitrd"
++				fi
++			fi
++		fi
++	fi
++
++	# Ensure root-level DTB copy exists on FAT32 partition 1 for U-Boot 2015.01 fallback.
++	if [[ -f "${boot_dir}/dtb/${dtb_rel}" ]]; then
++		run_host_command_logged cp -fv "${boot_dir}/dtb/${dtb_rel}" "${boot_dir}/${dtb_flat}"
++	fi
++
++	# Ensure cfgload.txt is present (copied by BOOTSCRIPT or synthesized fallback).
++	if [[ ! -f "${boot_dir}/cfgload.txt" ]]; then
++		run_host_command_logged cp -fv "${SRC}/config/bootscripts/boot-ugoos-am6b-plus.cmd" "${boot_dir}/cfgload.txt"
++	fi
++
++	# Compile U-Boot legacy script image /boot/cfgload (non-persistent; zero saveenv/defenv).
++	display_alert "${BOARD}" "Compiling U-Boot 2015.01 /boot/cfgload and /boot/cfgload_env" "info"
++	run_host_command_logged mkimage -C none -A arm64 -T script \
++		-n "AM6B-Armbian-Boot" -d "${boot_dir}/cfgload.txt" "${boot_dir}/cfgload"
++
++	# Generate cfgload_env text fallback matching vendor U-Boot cfgloadusb hook:
++	#   cfgload_env=if fatload ${device} 0:1 ${loadaddr} cfgload_env; then env import -t ${loadaddr} ${filesize}; run ceboot; fi
++	cat <<- 'EOF' > "${boot_dir}/cfgload_env"
++		ceboot=if test "${device}" = ""; then setenv device usb; fi; if test "${devnr}" = ""; then setenv devnr 0; fi; if test "${partnr}" = ""; then setenv partnr 1; fi; setenv kernel_addr_r 0x08080000; setenv fdt_addr_r 0x10000000; setenv ramdisk_addr_r 0x13000000; setenv fdt_high 0x20000000; setenv initrd_high 0x30000000; setenv rootdev "LABEL=armbi_root"; setenv rootfstype "ext4"; setenv verbosity "4"; setenv fdtfile "amlogic/meson-g12b-ugoos-am6b-plus.dtb"; if fatload ${device} ${devnr}:${partnr} 0x02000000 armbianEnv.txt; then env import -t 0x02000000 ${filesize}; fi; setenv bootargs "root=${rootdev} rootwait rootfstype=${rootfstype} console=ttyAML0,115200 console=tty0 earlycon=meson,0xff803000 no_console_suspend pstore.backend=ramoops panic=10 fsck.repair=yes loglevel=${verbosity} ${extraargs}"; if fatload ${device} ${devnr}:${partnr} ${kernel_addr_r} Image; then if fatload ${device} ${devnr}:${partnr} ${fdt_addr_r} dtb/${fdtfile}; then setenv am6b_fdt_ok 1; else if fatload ${device} ${devnr}:${partnr} ${fdt_addr_r} meson-g12b-ugoos-am6b-plus.dtb; then setenv am6b_fdt_ok 1; fi; fi; if test "${am6b_fdt_ok}" = "1"; then if fatload ${device} ${devnr}:${partnr} ${ramdisk_addr_r} uInitrd; then booti ${kernel_addr_r} ${ramdisk_addr_r} ${fdt_addr_r}; else booti ${kernel_addr_r} - ${fdt_addr_r}; fi; fi; fi; echo "AM6B-ARMBIAN: cfgload_env failed"
++	EOF
++
++	# Optional toothpick-recovery aml_autoscript ONLY when explicitly requested.
++	# Default omits aml_autoscript so stock eMMC U-Boot env is never modified.
++	if [[ "${AM6B_INCLUDE_AML_AUTOSCRIPT:-no}" == "yes" ]]; then
++		display_alert "${BOARD}" "Including opt-in /boot/aml_autoscript (AM6B_INCLUDE_AML_AUTOSCRIPT=yes)" "wrn"
++		cat <<- 'EOF' > "${boot_dir}/aml_autoscript.txt"
++			setenv bootfromnand 0
++			setenv upgrade_step 2
++			setenv ce_on_emmc "no"
++			setenv cfgload_env 'if fatload ${device} 0:1 ${loadaddr} cfgload_env; then env import -t ${loadaddr} ${filesize}; run ceboot; fi'
++			setenv cfgloadsd 'if fatload mmc 0:1 ${loadaddr} cfgload; then setenv device mmc; setenv devnr 0; setenv partnr 1; source ${loadaddr}; autoscr ${loadaddr}; run cfgload_env; fi'
++			setenv cfgloadusb 'if fatload usb 0:1 ${loadaddr} cfgload; then setenv device usb; setenv devnr 0; setenv partnr 1; source ${loadaddr}; autoscr ${loadaddr}; run cfgload_env; fi'
++			setenv bootfromsd 'if mmcinfo; then run cfgloadsd; fi'
++			setenv bootfromusb 'usb start; if usb storage; then run cfgloadusb; fi'
++			setenv bootcmd 'if test ${bootfromnand} = 1; then setenv bootfromnand 0; saveenv; else run bootfromsd; run bootfromusb; fi; run storeboot'
++			saveenv
++			run bootfromsd
++			run bootfromusb
++		EOF
++		run_host_command_logged mkimage -C none -A arm64 -T script \
++			-n "AM6B-aml_autoscript" -d "${boot_dir}/aml_autoscript.txt" "${boot_dir}/aml_autoscript"
++	else
++		rm -f "${boot_dir}/aml_autoscript" "${boot_dir}/aml_autoscript.txt"
++	fi
++
++	# Verify required FAT32 boot payloads exist before unmounting.
++	local req
++	for req in cfgload cfgload_env Image uInitrd "${dtb_flat}" armbianEnv.txt; do
++		if [[ ! -f "${boot_dir}/${req}" ]]; then
++			exit_with_error "AM6B+ FAT32 /boot missing required file: ${boot_dir}/${req}"
++		fi
++	done
++	display_alert "${BOARD}" "Verified FAT32 /boot payloads (cfgload, cfgload_env, Image, uInitrd, ${dtb_flat}, armbianEnv.txt)" "info"
++}
+diff --git a/config/bootscripts/boot-ugoos-am6b-plus.cmd b/config/bootscripts/boot-ugoos-am6b-plus.cmd
+new file mode 100644
+index 000000000..222222222
+--- /dev/null
++++ b/config/bootscripts/boot-ugoos-am6b-plus.cmd
+@@ -0,0 +1,51 @@
++# Ugoos AM6B+ (S922X-J / G12B) Armbian mainline Linux boot script.
++# Loaded by stock eMMC U-Boot 2015.01 cfgloadusb/cfgloadsd from FAT32 part 1.
++# Non-persistent RAM-only boot: never calls saveenv or defenv.
++
++if test "${device}" = ""; then setenv device usb; fi
++if test "${devnr}" = ""; then setenv devnr 0; fi
++if test "${partnr}" = ""; then setenv partnr 1; fi
++
++echo "=== Ugoos AM6B+ Armbian Mainline Boot (${device} ${devnr}:${partnr}) ==="
++
++# Verified safe RAM addresses above secmon (0x05000000..0x07300000) and
++# ramoops@7400000 (0x07400000..0x07500000), below fb_addr (0x3d800000).
++setenv kernel_addr_r "0x08080000"
++setenv fdt_addr_r "0x10000000"
++setenv ramdisk_addr_r "0x13000000"
++setenv fdt_high "0x20000000"
++setenv initrd_high "0x30000000"
++setenv scriptaddr "0x02000000"
++
++setenv rootdev "LABEL=armbi_root"
++setenv rootfstype "ext4"
++setenv verbosity "4"
++setenv fdtfile "amlogic/meson-g12b-ugoos-am6b-plus.dtb"
++setenv extraargs ""
++
++if fatload ${device} ${devnr}:${partnr} ${scriptaddr} armbianEnv.txt; then
++	env import -t ${scriptaddr} ${filesize}
++fi
++
++setenv bootargs "root=${rootdev} rootwait rootfstype=${rootfstype} console=ttyAML0,115200 console=tty0 earlycon=meson,0xff803000 no_console_suspend pstore.backend=ramoops panic=10 fsck.repair=yes loglevel=${verbosity} ${extraargs}"
++echo "AM6B-ARMBIAN bootargs: ${bootargs}"
++
++if fatload ${device} ${devnr}:${partnr} ${kernel_addr_r} Image; then
++	if fatload ${device} ${devnr}:${partnr} ${fdt_addr_r} dtb/${fdtfile}; then
++		setenv am6b_fdt_ok "1"
++	else
++		if fatload ${device} ${devnr}:${partnr} ${fdt_addr_r} meson-g12b-ugoos-am6b-plus.dtb; then
++			setenv am6b_fdt_ok "1"
++		fi
++	fi
++	if test "${am6b_fdt_ok}" = "1"; then
++		if fatload ${device} ${devnr}:${partnr} ${ramdisk_addr_r} uInitrd; then
++			echo "AM6B-ARMBIAN: booting Image + uInitrd + FDT via booti"
++			booti ${kernel_addr_r} ${ramdisk_addr_r} ${fdt_addr_r}
++		else
++			echo "AM6B-ARMBIAN: uInitrd not found, booting Image + FDT directly"
++			booti ${kernel_addr_r} - ${fdt_addr_r}
++		fi
++	fi
++fi
++echo "AM6B-ARMBIAN: ERROR failed to load Image/DTB/uInitrd from ${device} ${devnr}:${partnr}"
+diff --git a/config/sources/families/include/meson64_common.inc b/config/sources/families/include/meson64_common.inc
+index 123456789..abcdef012 100644
+--- a/config/sources/families/include/meson64_common.inc
++++ b/config/sources/families/include/meson64_common.inc
+@@ -60,7 +60,9 @@ esac
+ # Use custom vendor driver for wireless rtl88x2cs
+ # See https://github.com/armbian/build/pull/6227
+ function custom_kernel_config__enable_rtl88x2cs_driver() {
+-	opts_m+=("CONFIG_RTL8822CS")
++	if [[ "${EXTRAWIFI:-yes}" != "no" ]]; then
++		opts_m+=("CONFIG_RTL8822CS")
++	fi
+ }
+ 
+ # Drivers that boards of the family need for what their device trees describe.
+@@ -267,7 +269,7 @@ family_tweaks_bsp() {
+ 			EOF
+ 			;;
+ 		"jethubj200" | "odroidn2" | "odroidc4" | "khadas-vim2" | "odroidhc4" | "khadas-vim3" | "khadas-vim3l" | \
+-			"radxa-zero" | "radxa-zero2" | "bananapi-m2s" | "cainiao-cniot-core")
++			"radxa-zero" | "radxa-zero2" | "bananapi-m2s" | "cainiao-cniot-core" | "ugoos-am6b-plus")
+ 			cat <<- EOF > "$destination"/etc/X11/xorg.conf
+ 				Section "Device"
+ 				    Identifier  "DRM Graphics Acclerated"
+-- 
+2.47.0

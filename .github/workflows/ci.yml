@@ -1,0 +1,56 @@
+name: linux-ugoos-am6b CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Patch series, meson_dovi host tests, and scripts
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Shallow-fetch pinned Linux v7.2.11 baseline
+        run: |
+          rm -rf linux
+          git init linux
+          git -C linux fetch --depth=1 \
+            https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git \
+            refs/tags/v7.2.11
+          git -C linux checkout -q FETCH_HEAD
+          ACTUAL=$(git -C linux rev-parse HEAD)
+          test "${ACTUAL}" = "a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea"
+
+      - name: Verify patches/linux/series applies cleanly (--fuzz=0)
+        run: python3 tests/test-patch-series.py
+
+      - name: Run host drm/meson Dolby Vision engine tests
+        run: python3 tests/test-meson-dovi.py
+
+      - name: Syntax-check shell scripts and overlay helpers
+        run: |
+          for s in \
+            scripts/*.sh \
+            armbian-overlay/customize-image.sh \
+            armbian-overlay/usr/local/bin/*.sh \
+            armbian-overlay/usr/local/sbin/*.sh \
+            patches/ffmpeg/build-ffmpeg-noble.sh; do
+            bash -n "${s}"
+          done
+
+      - name: Validate JSON and whitespace hygiene
+        run: |
+          python3 -m json.tool armbian-overlay/etc/jellyfin-mpv-shim/conf.json >/dev/null
+          git diff --check

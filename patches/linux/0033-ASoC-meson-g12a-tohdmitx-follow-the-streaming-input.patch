@@ -20,7 +20,6 @@ compatibility.
 Assisted-by: Claude:claude-opus-5
 Signed-off-by: Christian Hewitt <christianshewitt@gmail.com>
 Signed-off-by: Steve Hay <github@stevenhay.com>
-Signed-off-by: Test <test@example.com>
 ---
  sound/soc/meson/g12a-tohdmitx.c | 245 +++++++++++++++++++++++---------
  1 file changed, 181 insertions(+), 64 deletions(-)

@@ -9,18 +9,23 @@ G12A/G12B CRTC, parse sink VSVDB from connector EDID on HPD, synthesize
 Core 1A/3 register sets and Dolby VSIF on atomic flush, and commit
 hardware registers at VSYNC.
 
+Cache the last transmitted VSIF bytes on meson_dovi_ctx so
+meson_encoder_hdmi_update_vsi() is only invoked on first enable, HPD
+reconnect, or when the VSIF payload actually changes, rather than on
+every atomic flush.
+
 Dolby Vision remains fully bypassed when DOVI_OUTPUT_MODE is off.
 
-Signed-off-by: Steve Hay <github@stevenhay.com>
+Assisted-by: Antigravity:gemini-4-neon-high
 ---
- drivers/gpu/drm/meson/meson_crtc.c         | 230 ++++++++++++++++++++-
+ drivers/gpu/drm/meson/meson_crtc.c         | 242 ++++++++++++++++++++-
  drivers/gpu/drm/meson/meson_drv.c          |  13 +-
- drivers/gpu/drm/meson/meson_encoder_hdmi.c |  35 +++-
+ drivers/gpu/drm/meson/meson_encoder_hdmi.c |  35 ++-
  drivers/gpu/drm/meson/meson_encoder_hdmi.h |   2 +
- 4 files changed, 270 insertions(+), 10 deletions(-)
+ 4 files changed, 282 insertions(+), 10 deletions(-)
 
 diff --git a/drivers/gpu/drm/meson/meson_crtc.c b/drivers/gpu/drm/meson/meson_crtc.c
-index 8b6fb51..e7dc1dc 100644
+index 8b6fb51c8d80..befce021abd7 100644
 --- a/drivers/gpu/drm/meson/meson_crtc.c
 +++ b/drivers/gpu/drm/meson/meson_crtc.c
 @@ -10,8 +10,10 @@
@@ -210,7 +215,7 @@ index 8b6fb51..e7dc1dc 100644
  	drm_crtc_vblank_off(crtc);
  
  	priv->viu.osd1_enabled = false;
-@@ -226,9 +345,77 @@ static void meson_crtc_atomic_flush(struct drm_crtc *crtc,
+@@ -226,9 +345,89 @@ static void meson_crtc_atomic_flush(struct drm_crtc *crtc,
  	priv->viu.osd1_commit = true;
  	priv->viu.vd1_commit = true;
  
@@ -235,12 +240,24 @@ index 8b6fb51..e7dc1dc 100644
 +					     "dovi: prepare_frame failed (%d)\n",
 +					     ret);
 +		} else {
-+			if (vsif_len > 0) {
-+				meson_encoder_hdmi_update_vsi(priv, vsif, vsif_len);
-+				priv->dovi->vsi_sent = true;
++			if (vsif_len > 0 &&
++			    vsif_len <= sizeof(priv->dovi->last_vsi)) {
++				if (!priv->dovi->vsi_sent ||
++				    priv->dovi->last_vsi_len != vsif_len ||
++				    memcmp(priv->dovi->last_vsi, vsif,
++					   vsif_len) != 0) {
++					meson_encoder_hdmi_update_vsi(priv,
++								      vsif,
++								      vsif_len);
++					memcpy(priv->dovi->last_vsi, vsif,
++					       vsif_len);
++					priv->dovi->last_vsi_len = vsif_len;
++					priv->dovi->vsi_sent = true;
++				}
 +			} else if (priv->dovi->vsi_sent) {
 +				meson_encoder_hdmi_update_vsi(priv, NULL, 0);
 +				priv->dovi->vsi_sent = false;
++				priv->dovi->last_vsi_len = 0;
 +			}
 +
 +			if (needs_vsync && drm_crtc_vblank_get(crtc) == 0) {
@@ -288,7 +305,7 @@ index 8b6fb51..e7dc1dc 100644
  static const struct drm_crtc_helper_funcs meson_crtc_helper_funcs = {
  	.atomic_begin	= meson_crtc_atomic_begin,
  	.atomic_flush	= meson_crtc_atomic_flush,
-@@ -237,6 +424,7 @@ static const struct drm_crtc_helper_funcs meson_crtc_helper_funcs = {
+@@ -237,6 +436,7 @@ static const struct drm_crtc_helper_funcs meson_crtc_helper_funcs = {
  };
  
  static const struct drm_crtc_helper_funcs meson_g12a_crtc_helper_funcs = {
@@ -296,7 +313,7 @@ index 8b6fb51..e7dc1dc 100644
  	.atomic_begin	= meson_crtc_atomic_begin,
  	.atomic_flush	= meson_crtc_atomic_flush,
  	.atomic_enable	= meson_g12a_crtc_atomic_enable,
-@@ -660,6 +848,8 @@ void meson_crtc_irq(struct meson_drm *priv)
+@@ -660,6 +860,8 @@ void meson_crtc_irq(struct meson_drm *priv)
  		priv->viu.vd1_commit = false;
  	}
  
@@ -305,7 +322,7 @@ index 8b6fb51..e7dc1dc 100644
  	if (meson_crtc->vsync_disabled)
  		return;
  
-@@ -671,9 +861,40 @@ void meson_crtc_irq(struct meson_drm *priv)
+@@ -671,9 +873,40 @@ void meson_crtc_irq(struct meson_drm *priv)
  		drm_crtc_vblank_put(priv->crtc);
  		meson_crtc->event = NULL;
  	}
@@ -346,7 +363,7 @@ index 8b6fb51..e7dc1dc 100644
  int meson_crtc_create(struct meson_drm *priv)
  {
  	struct meson_crtc *meson_crtc;
-@@ -704,6 +925,7 @@ int meson_crtc_create(struct meson_drm *priv)
+@@ -704,6 +937,7 @@ int meson_crtc_create(struct meson_drm *priv)
  		meson_crtc->disable_osd1_afbc =
  					meson_viu_g12a_disable_osd1_afbc;
  		drm_crtc_helper_add(crtc, &meson_g12a_crtc_helper_funcs);
@@ -355,7 +372,7 @@ index 8b6fb51..e7dc1dc 100644
  		meson_crtc->enable_osd1 = meson_crtc_enable_osd1;
  		meson_crtc->enable_vd1 = meson_crtc_enable_vd1;
 diff --git a/drivers/gpu/drm/meson/meson_drv.c b/drivers/gpu/drm/meson/meson_drv.c
-index 49ff9f1..3bfa0be 100644
+index 49ff9f1f16d3..3bfa0be2503b 100644
 --- a/drivers/gpu/drm/meson/meson_drv.c
 +++ b/drivers/gpu/drm/meson/meson_drv.c
 @@ -28,6 +28,7 @@
@@ -405,7 +422,7 @@ index 49ff9f1..3bfa0be 100644
  		priv->afbcd.ops->exit(priv);
  }
 diff --git a/drivers/gpu/drm/meson/meson_encoder_hdmi.c b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
-index c34bd78..5a7e44a 100644
+index c34bd7824361..5a7e44a08335 100644
 --- a/drivers/gpu/drm/meson/meson_encoder_hdmi.c
 +++ b/drivers/gpu/drm/meson/meson_encoder_hdmi.c
 @@ -25,11 +25,13 @@
@@ -480,7 +497,7 @@ index c34bd78..5a7e44a 100644
  {
  	struct meson_encoder_hdmi *meson_encoder_hdmi;
 diff --git a/drivers/gpu/drm/meson/meson_encoder_hdmi.h b/drivers/gpu/drm/meson/meson_encoder_hdmi.h
-index cc7edaa..0c17c21 100644
+index cc7edaacf861..0c17c21d6d6d 100644
 --- a/drivers/gpu/drm/meson/meson_encoder_hdmi.h
 +++ b/drivers/gpu/drm/meson/meson_encoder_hdmi.h
 @@ -12,6 +12,8 @@ struct drm_atomic_commit;

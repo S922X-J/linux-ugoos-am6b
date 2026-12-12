@@ -31,7 +31,7 @@ single-plane DMA-BUF frames directly to drm/meson AFBC scanout:
   once known, and expose the visible conformance crop rectangle via
   vidioc_g_selection.
 
-Signed-off-by: Steve Hay <github@stevenhay.com>
+Assisted-by: Antigravity:gemini-4-neon-high
 ---
  drivers/media/v4l2-core/v4l2-ioctl.c          |   6 +
  drivers/staging/media/meson/vdec/codec_hevc.c |  73 ++++++----

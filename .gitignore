@@ -9,7 +9,23 @@
 .worktrees/
 .envrc.local.d/
 .direnv/
+.claude/
 .pi/runs/
 .pi/peer-runs/
 .pi/reviews/
 .pi/build/
+
+# Build outputs, caches, images, and proprietary/private staging
+artifacts/
+build/
+__pycache__/
+*.py[cod]
+*.img
+*.img.*
+*.tar
+*.tar.*
+*.ko
+*.bin
+*.deb
+armbian-overlay/authorized_keys
+armbian-overlay/firmware/

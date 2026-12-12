@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-only
 """Host-side compile and bit-exact verification of the kernel drm/meson Dolby Vision engine.
 
 Extracts meson_dovi.h, meson_dovi_rpu.c, and meson_dovi_ctrl.c directly from
@@ -392,25 +393,103 @@ static void verify_vector(const char *label, const u8 *rpu_buf, size_t rpu_len,
         CHECK(rc == 0, "%s mode %d: kernel control_path failed: %d", label, m, rc);
 
         if (m == 0) {
-            CHECK(kout.core3_op_mode == MESON_DOVI_CORE3_IPT_TUNNEL_RGB8 ||
-                  kout.core3_op_mode == MESON_DOVI_CORE3_YCC_TUNNEL_RGB8,
-                  "%s: TV-LED must use RGB8 tunnel mode, got %u", label, kout.core3_op_mode);
+            CHECK(kout.core3_op_mode == MESON_DOVI_CORE3_YCC_TUNNEL_RGB8 &&
+                  kout.core3_diag_ctrl == 0u && !kout.core3_bypass_omap,
+                  "%s: TV-LED must use mode=5 OMap, got mode=%u diag=0x%x",
+                  label, kout.core3_op_mode, kout.core3_diag_ctrl);
+            CHECK(kout.dm_reg1.c2d_coeff1 == 0x08000800u &&
+                  kout.dm_reg1.c2d_coeff5 == 0x000cfde1u &&
+                  kout.dm_reg2.a2b_coeff1 == 0x4fc025dbu &&
+                  kout.dm_reg2.a2b_coeff5 == 0x000f6775u &&
+                  kout.dm_reg2.c2d_coeff1 == 0x08000800u &&
+                  kout.dm_reg2.c2d_coeff5 == 0x000cfde1u &&
+                  kout.dm_lut1.tm_lut_i[255] == 0x07fc0ff0u &&
+                  kout.dm_reg3.d2c_coeff1 == 0x011a4000u &&
+                  kout.dm_reg3.d2c_coeff5 == 0x000eeb7bu &&
+                  kout.dm_reg3.b2a_coeff1 == 0xfe8b42e8u &&
+                  kout.dm_reg3.b2a_coeff5 == 0x000e42e9u &&
+                  kout.dm_reg3.eotf_param1 == 0u &&
+                  kout.dm_reg3.eotf_param2 == 0x9c400000u &&
+                  kout.dm_reg3.rgb2yuv_coeff_reg1 == 0x06660666u &&
+                  kout.dm_reg3.rgb2yuv_coeff_reg5 == 0x000ced65u &&
+                  kout.dm_reg3.output_range1 == 0x0000fff0u &&
+                  kout.md_reg3.raw_metadata[8] == 0x42000000u &&
+                  kout.md_reg3.raw_metadata[9] == 0xfea4feb8u &&
+                  kout.md_reg3.raw_metadata[10] == 0x42a4fea4u &&
+                  kout.md_reg3.raw_metadata[11] == 0xfea4feb8u &&
+                  kout.md_reg3.raw_metadata[12] == 0x42a4fea4u &&
+                  kout.md_reg3.raw_metadata[13] == 0x00ffffb8u,
+                  "%s: TV-LED dm_reg1/2/3 or md_reg3 mismatch", label);
+            CHECK(kout.dm_bytes_len >= 82u &&
+                  kout.dm_bytes[60] == 12u && kout.dm_bytes[61] == 2u &&
+                  kout.dm_bytes[62] == 1u && kout.dm_bytes[63] == 1u &&
+                  kout.md_reg3.raw_metadata[16] == 0x00010102u &&
+                  kout.dm_bytes[70] >= 1u && kout.dm_bytes[75] == 1u,
+                  "%s: TV-LED output DM must be 12-bit 4:2:2 full-range IPT with leading L1 (len=%u cs=%u cf=%u nblk=%u b0_lvl=%u)",
+                  label, kout.dm_bytes_len, kout.dm_bytes[61],
+                  kout.dm_bytes[62], kout.dm_bytes[70], kout.dm_bytes[75]);
             CHECK(kout.vsif_len == 31 && kout.vsif_buf[4] == 0x46 &&
                   kout.vsif_buf[5] == 0xd0 && kout.vsif_buf[6] == 0x00,
                   "%s: TV-LED Dolby VSIF header invalid", label);
-            CHECK((kout.vsif_buf[7] & 0x03u) == 0x02u,
-                  "%s: TV-LED VSIF PB4 low bits must be 0x02 (DV=1, LL=0), got 0x%02x",
-                  label, kout.vsif_buf[7]);
-            CHECK(((kout.vsif_buf[7] >> 5) & 0x07u) == (kvsvdb.dm_version & 0x07u),
-                  "%s: TV-LED VSIF PB4 src_dm_version mismatch: got %u expected %u",
-                  label, (kout.vsif_buf[7] >> 5) & 0x07u, kvsvdb.dm_version & 0x07u);
+            CHECK(kout.vsif_buf[7] == 0x02u &&
+                  (kout.vsif_buf[8] & 0x8fu) == 0u &&
+                  kout.vsif_buf[9] == 0u,
+                  "%s: TV-LED VSIF PB4..PB6 mismatch: got 0x%02x 0x%02x 0x%02x (expected 0x02 xx&0x70 0x00)",
+                  label, kout.vsif_buf[7], kout.vsif_buf[8], kout.vsif_buf[9]);
             CHECK(kout.md_reg3.size > 0 && kout.md_reg3.size <= MESON_DOVI_MAX_CORE3_MD_WORDS,
                   "%s: invalid md_reg3 size %u", label, kout.md_reg3.size);
         } else if (m == 1) {
-            CHECK(kout.dovi_ll_enable && kout.vsif_len == 31 &&
-                  (kout.vsif_buf[7] & 0x03u) == 0x03u &&
-                  ((kout.vsif_buf[7] >> 5) & 0x07u) == (kvsvdb.dm_version & 0x07u),
-                  "%s: LLDV VSIF invalid (PB4=0x%02x)", label, kout.vsif_buf[7]);
+            CHECK(kout.dovi_ll_enable &&
+                  kout.core3_op_mode == MESON_DOVI_CORE3_HDR10_RGB10 &&
+                  kout.core3_diag_ctrl == 0x20u &&
+                  kout.dm_reg3.d2c_coeff1 == 0x011a4000u &&
+                  kout.dm_reg3.eotf_param1 == meson_dovi_pq12_to_l(kvsvdb.t_min_pq) &&
+                  kout.dm_reg3.eotf_param2 == meson_dovi_pq12_to_l(kvsvdb.t_max_pq) &&
+                  kout.dm_reg3.output_range1 == 0x00010000u &&
+                  kout.dm_reg3.rgb2yuv_coeff_reg1 == 0x4a411cc5u &&
+                  kout.dm_reg3.rgb2yuv_coeff_reg5 == 0x000ffb7eu &&
+                  kout.vsif_len == 31 &&
+                  kout.vsif_buf[7] == 0x03u &&
+                  (kout.vsif_buf[8] & 0x8fu) == 0u &&
+                  kout.vsif_buf[9] == 0u,
+                  "%s: LLDV YUV422 invalid (mode=%u diag=0x%x PB4..6=%02x %02x %02x)",
+                  label, kout.core3_op_mode, kout.core3_diag_ctrl,
+                  kout.vsif_buf[7], kout.vsif_buf[8], kout.vsif_buf[9]);
+        } else if (m == 2) {
+            CHECK(kout.dovi_ll_enable &&
+                  kout.core3_op_mode == MESON_DOVI_CORE3_HDR10_RGB10 &&
+                  kout.core3_diag_ctrl == 0x03u &&
+                  kout.dm_reg3.output_range1 == 0x00010000u &&
+                  kout.dm_reg3.rgb2yuv_coeff_reg1 == 0x00000001u &&
+                  kout.dm_reg3.rgb2yuv_coeff_reg2 == 0x00000000u &&
+                  kout.dm_reg3.rgb2yuv_coeff_reg3 == 0x00000001u &&
+                  kout.dm_reg3.rgb2yuv_coeff_reg4 == 0x00000000u &&
+                  kout.dm_reg3.rgb2yuv_coeff_reg5 == 0x00000001u,
+                  "%s: LLDV RGB444 invalid (mode=%u diag=0x%x)",
+                  label, kout.core3_op_mode, kout.core3_diag_ctrl);
+        } else if (m == 3) {
+            u32 hsum = 0;
+            for (u32 b = 0; b < 30u; b++)
+                hsum += kout.hdr10_if_buf[b];
+            CHECK(kout.core3_op_mode == MESON_DOVI_CORE3_HDR10_RGB10 &&
+                  kout.core3_diag_ctrl == 0u &&
+                  kout.dm_reg3.b2a_coeff1 == 0xd7e436feu &&
+                  kout.dm_reg3.b2a_coeff5 == 0x000c11ffu &&
+                  kout.dm_reg3.eotf_param1 == 0u &&
+                  kout.dm_reg3.eotf_param2 == 0x0fa00000u &&
+                  kout.dm_reg3.output_range1 == 0x00010000u &&
+                  kout.dm_reg3.rgb2yuv_coeff_reg1 == 0x4a411cc5u &&
+                  kout.hdr10_if_len == 30u &&
+                  kout.hdr10_if_buf[0] == 0x87u &&
+                  kout.hdr10_if_buf[4] == 0x02u &&
+                  ((u16)kout.hdr10_if_buf[6] | ((u16)kout.hdr10_if_buf[7] << 8)) == 8500u &&
+                  ((u16)kout.hdr10_if_buf[8] | ((u16)kout.hdr10_if_buf[9] << 8)) == 39850u &&
+                  ((u16)kout.hdr10_if_buf[14] | ((u16)kout.hdr10_if_buf[15] << 8)) == 35400u &&
+                  ((u16)kout.hdr10_if_buf[16] | ((u16)kout.hdr10_if_buf[17] << 8)) == 14600u &&
+                  ((u16)kout.hdr10_if_buf[18] | ((u16)kout.hdr10_if_buf[19] << 8)) == 15635u &&
+                  ((u16)kout.hdr10_if_buf[20] | ((u16)kout.hdr10_if_buf[21] << 8)) == 16450u &&
+                  (hsum & 0xffu) == 0u,
+                  "%s: HDR10 mode/InfoFrame invalid", label);
         }
 
         CHECK(kout.dm_lut2.g_2_l[0] != kout.dm_lut2.g_2_l[32],
@@ -475,11 +554,44 @@ static void verify_vector(const char *label, const u8 *rpu_buf, size_t rpu_len,
             CHECK((int)kout.core3_op_mode == (int)rout.core3_op_mode,
                   "%s mode %d: core3_op_mode mismatch (k=%d r=%d)",
                   label, m, (int)kout.core3_op_mode, (int)rout.core3_op_mode);
+            CHECK(kout.core3_diag_ctrl == rout.core3_diag_ctrl,
+                  "%s mode %d: core3_diag_ctrl mismatch (k=0x%x r=0x%x)",
+                  label, m, kout.core3_diag_ctrl, rout.core3_diag_ctrl);
             CHECK(kout.el_active == rout.el_active,
                   "%s mode %d: el_active mismatch (k=%d r=%d)",
                   label, m, (int)kout.el_active, (int)rout.el_active);
         }
 #endif
+    }
+
+    /* When el_enabled=false on a FEL RPU, EL NLQ registers must be zeroed */
+    if (expect_fel) {
+        static struct meson_dovi_ctrl_output kout_noel;
+        struct meson_dovi_ctrl_input kin_noel;
+
+        memset(&kin_noel, 0, sizeof(kin_noel));
+        kin_noel.src_format = MESON_DOVI_FMT_DOVI;
+        kin_noel.dst_format = MESON_DOVI_FMT_DOVI;
+        kin_noel.video_width = 3840;
+        kin_noel.video_height = 2160;
+        kin_noel.osd_width = 3840;
+        kin_noel.osd_height = 2160;
+        kin_noel.rpu = &kparsed;
+        kin_noel.vsvdb = vsvdb_buf;
+        kin_noel.vsvdb_len = vsvdb_len;
+        kin_noel.el_enabled = false;
+        memset(&kout_noel, 0, sizeof(kout_noel));
+        CHECK(meson_dovi_control_path(&kin_noel, &kscratch, &kout_noel) == 0,
+              "%s no-EL: kernel control_path failed", label);
+        CHECK(!kout_noel.el_active &&
+              kout_noel.comp_reg.el_nlq_offset_y == 0u &&
+              kout_noel.comp_reg.el_nlq_offset_u == 0u &&
+              kout_noel.comp_reg.el_nlq_off_v == 0u &&
+              kout_noel.comp_reg.el_coefficient_y[0] == 0u &&
+              kout_noel.comp_reg.el_coefficient_u[0] == 0u &&
+              kout_noel.comp_reg.el_coefficient_v[0] == 0u,
+              "%s no-EL: EL NLQ registers must be zeroed when el_enabled=false",
+              label);
     }
 }
 
@@ -823,12 +935,16 @@ int main(int argc, char **argv)
             kt.trim_sat_gain = 2048;
             kt.has_trim = true;
             meson_dovi_fill_tm_lut_ext(&kt, 62, 3696, &klut);
-            CHECK((klut.tm_lut_i[187] & 0x7fffu) == 2997u,
-                  "M-4 regression: x=2997 mapped to %u instead of 2997",
+            CHECK((klut.tm_lut_i[187] & 0x7fffu) == 2992u,
+                  "M-4 regression: i=187 mapped to %u instead of 2992",
                   klut.tm_lut_i[187] & 0x7fffu);
-            CHECK((klut.tm_lut_i[204] & 0x7fffu) == 3270u,
-                  "M-4 regression: x=3270 mapped to %u instead of 3270",
+            CHECK((klut.tm_lut_i[204] & 0x7fffu) == 3264u,
+                  "M-4 regression: i=204 mapped to %u instead of 3264",
                   klut.tm_lut_i[204] & 0x7fffu);
+            CHECK(meson_dovi_pq12_to_l(20u) == 0x000000a7u &&
+                  meson_dovi_pq12_to_l(3030u) == 0x0dfc4017u,
+                  "Golden ST 2084 pq12_to_l mismatch (20->0x%08x, 3030->0x%08x)",
+                  meson_dovi_pq12_to_l(20u), meson_dovi_pq12_to_l(3030u));
         }
 
         /* (b) Source fits target + non-neutral L2 and L8 trims */
@@ -999,7 +1115,10 @@ def main() -> int:
     ap.add_argument("--rpu-json", action="append", default=[], help="JSON file(s) with rpu_hex entries")
     ap.add_argument("--skip-ref", action="store_true",
                     help="Allow running without ../dovi-ko-reverse-eng C11 reference parity checks")
+    ap.add_argument("--dovi-repo", type=Path, default=DOVI_REPO,
+                    help="Path to dovi-ko-reverse-eng checkout for C11 reference parity")
     args = ap.parse_args()
+    dovi_repo = args.dovi_repo.resolve()
 
     p56 = REPO_ROOT / "patches/linux/0056-drm-meson-add-clean-room-Dolby-Vision-RPU-control-pa.patch"
     assert p56.is_file(), f"missing {p56}"
@@ -1023,9 +1142,14 @@ def main() -> int:
 
         vec_files: list[Path] = []
         fel_candidate = (
-            DOVI_REPO
+            dovi_repo
             / "artifacts/dovi-ko-reverse-eng-fmw/oracle/derivatives/resume-20261014/first-candidate.bin"
         )
+        if not fel_candidate.is_file():
+            fel_candidate = (
+                DOVI_REPO
+                / "artifacts/dovi-ko-reverse-eng-fmw/oracle/derivatives/resume-20261014/first-candidate.bin"
+            )
         if fel_candidate.is_file():
             vec_files.append(fel_candidate)
 
@@ -1065,12 +1189,12 @@ def main() -> int:
             str(harness),
         ]
 
-        have_ref = (DOVI_REPO / "src/dovi_rpu.c").is_file() and (
-            DOVI_REPO / "src/dovi_ctrl.c"
+        have_ref = (dovi_repo / "src/dovi_rpu.c").is_file() and (
+            dovi_repo / "src/dovi_ctrl.c"
         ).is_file()
         if not have_ref and not args.skip_ref:
             print(
-                f"ERROR: C11 reference engine not found under {DOVI_REPO / 'src'} "
+                f"ERROR: C11 reference engine not found under {dovi_repo / 'src'} "
                 "(pass --skip-ref to skip parity checks)",
                 file=sys.stderr,
             )
@@ -1079,9 +1203,9 @@ def main() -> int:
             cmd.extend(
                 [
                     "-DHAVE_REF_ENGINE",
-                    f"-I{DOVI_REPO / 'include'}",
-                    str(DOVI_REPO / "src/dovi_rpu.c"),
-                    str(DOVI_REPO / "src/dovi_ctrl.c"),
+                    f"-I{dovi_repo / 'include'}",
+                    str(dovi_repo / "src/dovi_rpu.c"),
+                    str(dovi_repo / "src/dovi_ctrl.c"),
                 ]
             )
 

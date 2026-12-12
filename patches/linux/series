@@ -64,3 +64,11 @@
 0064-drm-bridge-dw-hdmi-meson-add-HDR10-dynamic-metadata-.patch
 0065-media-meson-vdec-add-time-sliced-multi-instance-HEVC.patch
 0066-clk-meson-g12a-expose-VPU_CLKB_TMP-and-VPU_CLKB-cloc.patch
+0067-mmc-meson-gx-complete-descriptor-chain-transfers-in-.patch
+0068-thermal-drivers-amlogic-fix-3-bit-TSENSOR_CFG_REG1-c.patch
+0069-ASoC-es8328-allow-slave-mode-MCLK-rates-and-ES8388-r.patch
+0070-soc-amlogic-add-meson-vdec-sideband-metadata-registr.patch
+0071-drm-meson-add-integer-only-HDR10-to-Dolby-Vision-P8..patch
+0072-media-meson-vdec-extract-DV-RPU-FEL-and-HDR10-sideba.patch
+0073-drm-meson-add-transparent-auto-DV-auto-FEL-and-HDR10.patch
+0074-media-meson-vdec-add-MPEG-4-Part-2-and-H.263-decoder.patch

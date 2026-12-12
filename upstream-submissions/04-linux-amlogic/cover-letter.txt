@@ -1,0 +1,76 @@
+Subject: [PATCH 0/3] arm64: dts: amlogic: add Ugoos AM6B+ board support
+(Note: 0004-pwm-meson-Propagate-clock-rate-errors.patch is an independent PWM
+driver fix included here for convenience and should be sent separately to
+linux-pwm@vger.kernel.org.)
+
+=== Series A: Patches 0001-0003 (Amlogic DT + Binding) ===
+To: Neil Armstrong <neil.armstrong@linaro.org>
+To: Kevin Hilman <khilman@baylibre.com>
+To: Rob Herring <robh@kernel.org>
+To: Krzysztof Kozlowski <krzk+dt@kernel.org>
+To: Conor Dooley <conor+dt@kernel.org>
+Cc: Jerome Brunet <jbrunet@baylibre.com>
+Cc: Martin Blumenstingl <martin.blumenstingl@googlemail.com>
+Cc: Christian Hewitt <christianshewitt@gmail.com>
+Cc: Kees Cook <kees@kernel.org>
+Cc: Tony Luck <tony.luck@intel.com>
+Cc: "Guilherme G. Piccoli" <gpiccoli@igalia.com>
+Cc: devicetree@vger.kernel.org
+Cc: linux-amlogic@lists.infradead.org
+Cc: linux-arm-kernel@lists.infradead.org
+Cc: linux-kernel@vger.kernel.org
+
+=== Independent Patch B: 0004 (PWM Driver Fix — Send Separately) ===
+To: "Uwe Kleine-König" <ukleinek@kernel.org>
+To: Neil Armstrong <neil.armstrong@linaro.org>
+To: Kevin Hilman <khilman@baylibre.com>
+Cc: Jerome Brunet <jbrunet@baylibre.com>
+Cc: Martin Blumenstingl <martin.blumenstingl@googlemail.com>
+Cc: Heiner Kallweit <hkallweit1@gmail.com>
+Cc: Thierry Reding <thierry.reding@gmail.com>
+Cc: linux-pwm@vger.kernel.org
+Cc: linux-amlogic@lists.infradead.org
+Cc: linux-arm-kernel@lists.infradead.org
+Cc: linux-kernel@vger.kernel.org
+
+Base: Linux v7.2.11 (a2de78ee6ed8bf8cd99d177c74865a6e8c3cb6ea)
+Target trees: amlogic/for-next (0001-0003), pwm/for-next (0004)
+
+Summary
+-------
+Adds mainline Device Tree support for the Ugoos AM6B+ (Amlogic S922X-J / G12B,
+4 GiB LPDDR4, 32 GiB eMMC, RTL8211F GbE, BCM43752 Wi-Fi 6 / BT 5.0, HYM8563
+RTC, ES8388 3.5 mm audio + GPIOAO_2 simple-audio-amplifier, optical S/PDIF,
+HDMI + CEC):
+
+- 0001: Fixes usb_pwr_en GPIO bank in meson-g12b-w400.dtsi (&gpio -> &gpio_ao)
+  (Fixes: 3cb74db9b256).
+- 0002: Documents compatible "ugoos,am6b-plus" in arm/amlogic.yaml.
+- 0003: Adds meson-g12b-ugoos-am6b-plus.dts with S922X-J OPP envelope, EAS
+  dynamic-power-coefficient (110/550), fixed 800 mV vdd_ee mali-supply,
+  ramoops@7400000, polled RTL8211F PHY, regulator-always-on USB rails,
+  in-band cap-sdio-irq Wi-Fi, ES8388 + GPIOAO_2 analog_amp, and Makefile entry.
+- 0004 (send separately to linux-pwm): Propagates clk_set_rate() errors from
+  meson_pwm_enable() (Fixes: 329db102a26d).
+
+AI / Generated-Content Disclosure (Documentation/process/generated-content.rst)
+-------------------------------------------------------------------------------
+- Tool/Model: Antigravity (gemini-4-neon-high)
+- Scope: Assisted with DTS silicon bug fixes (RTL8211F IRQ, USB regulators,
+  EAS dynamic-power-coefficient, vdd_ee mali-supply, analog_amp GPIOAO_2, and
+  sd_emmc_a cap-sdio-irq/no-mmc/no-sd) in 0003.
+- Observed verification: 0001-0004 boot live on Ugoos AM6B+ (Armbian Noble USB)
+  with 0 deferred devices, EAS sched_energy_aware=1, Panfrost 0 dummy-regulator
+  warnings, GbE 1000/full, eMMC HS200, HDMI 4K60 + CEC, HYM8563 RTC, rc-khadas
+  IR, and BCM43752 wlan0/hci0 UP.
+- Untested / pending: CHECK_DTBS=y, dt_binding_check, and live AM6B+ check of
+  the newest 0003 hunks (analog_amp GPIOAO_2 + sd_emmc_a cap-sdio-irq/no-mmc/
+  no-sd); rebase onto amlogic/for-next and pwm/for-next before sending.
+
+Human Sign-Off Checklist
+------------------------
+[ ] Review every line of 0001-0004 (especially 0003 AI-assisted hunks)
+[ ] Run `make ARCH=arm64 dt_binding_check DT_SCHEMA_FILES=arm/amlogic.yaml`
+[ ] Run `make ARCH=arm64 CHECK_DTBS=y amlogic/meson-g12b-ugoos-am6b-plus.dtb` (0 warnings)
+[ ] Verify live analog_amp unmute & cap-sdio-irq Wi-Fi on AM6B+
+[ ] Certify DCO on 0003 (`Signed-off-by:`) and send 0001-0003 & 0004 separately via `b4 send --dry-run`

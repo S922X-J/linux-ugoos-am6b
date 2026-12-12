@@ -1,0 +1,1666 @@
+From c7cf4c02e3a89adae786af5c964d4e7540d5000b Mon Sep 17 00:00:00 2001
+From: Steve Hay <github@stevenhay.com>
+Date: Fri, 11 Dec 2026 22:03:30 -0500
+Subject: [PATCH 1/2] board: add Ugoos AM6B+ (S922X-J) mainline target
+
+Add configs/ugoos_am6b_plus_defconfig and board/ugoos/am6b-plus/ for the
+Ugoos AM6B+ (Amlogic S922X-J / G12B):
+
+- Targets S922X-J/linux (am6b-v7.2.11) with meson-g12b-ugoos-am6b-plus.dtb
+  and board/ugoos/am6b-plus/linux.fragment (CONFIG_DRM_MESON_DOVI=y,
+  CONFIG_CMA_SIZE_MBYTES=512, meson-vdec, panfrost, RC_MAP/IR_NEC_DECODER,
+  PSTORE_RAM/CONSOLE, ES8388 + simple-audio-amplifier, BCM43752 Wi-Fi/BT).
+- Builds glibc aarch64 userspace with Mesa Panfrost EGL/GLES2, FFmpeg 9.1
+  plus a zero-DV-code V4L2-M2M DRM_PRIME + Amlogic AM21C/AM21C10 patch,
+  stock mpv with zero-copy DRMPRIME overlay /etc/mpv/mpv.conf, PipeWire +
+  WirePlumber + ALSA UCM2 UGOOS-AM6B-PLUS profiles, libcec, and OpenSSH
+  with FAT32 /boot/authorized_keys first-boot pickup.
+- Generates a non-destructive MBR FAT32 (BOOT) + ext4 (BR_ROOT) sdcard.img
+  booted via stock eMMC U-Boot 2015.01 /cfgload without touching eMMC.
+
+Verification: Verified clean patch application against S922X-J/buildroot
+master (413db5b4), clean FFmpeg 9.1 patch apply (--fuzz=0), and bash -n
+on post-build/post-image/boot-ssh scripts; full Buildroot cross-build and
+live boot pending CI run.
+
+Assisted-by: Antigravity:gemini-4-neon-high
+---
+ board/ugoos/am6b-plus/cfgload.cmd             |  16 +
+ board/ugoos/am6b-plus/genimage.cfg            |  29 +
+ board/ugoos/am6b-plus/linux.fragment          |  47 +
+ ...-add-DRMPRIME-export-and-Amlogic-FBC.patch | 934 ++++++++++++++++++
+ board/ugoos/am6b-plus/post-build.sh           |  32 +
+ board/ugoos/am6b-plus/post-image.sh           |  19 +
+ board/ugoos/am6b-plus/readme.txt              |  34 +
+ .../am6b-plus/rootfs-overlay/etc/mpv/mpv.conf |  29 +
+ .../systemd/system/am6b-boot-ssh-key.service  |  13 +
+ .../wireplumber/main.lua.d/51-am6b-ucm2.lua   |  39 +
+ .../wireplumber.conf.d/51-am6b-ucm2.conf      |  39 +
+ .../local/sbin/am6b-import-boot-ssh-keys.sh   |  43 +
+ .../ucm2/Amlogic/ugoos-am6b-plus/HiFi.conf    |  94 ++
+ .../ugoos-am6b-plus/ugoos-am6b-plus.conf      |  64 ++
+ .../axg-sound-card/UGOOS-AM6B-PLUS.conf       |   1 +
+ configs/ugoos_am6b_plus_defconfig             |  75 ++
+ 16 files changed, 1508 insertions(+)
+ create mode 100644 board/ugoos/am6b-plus/cfgload.cmd
+ create mode 100644 board/ugoos/am6b-plus/genimage.cfg
+ create mode 100644 board/ugoos/am6b-plus/linux.fragment
+ create mode 100644 board/ugoos/am6b-plus/patches/ffmpeg/0001-avcodec-v4l2_m2m-add-DRMPRIME-export-and-Amlogic-FBC.patch
+ create mode 100755 board/ugoos/am6b-plus/post-build.sh
+ create mode 100755 board/ugoos/am6b-plus/post-image.sh
+ create mode 100644 board/ugoos/am6b-plus/readme.txt
+ create mode 100644 board/ugoos/am6b-plus/rootfs-overlay/etc/mpv/mpv.conf
+ create mode 100644 board/ugoos/am6b-plus/rootfs-overlay/etc/systemd/system/am6b-boot-ssh-key.service
+ create mode 100644 board/ugoos/am6b-plus/rootfs-overlay/etc/wireplumber/main.lua.d/51-am6b-ucm2.lua
+ create mode 100644 board/ugoos/am6b-plus/rootfs-overlay/etc/wireplumber/wireplumber.conf.d/51-am6b-ucm2.conf
+ create mode 100755 board/ugoos/am6b-plus/rootfs-overlay/usr/local/sbin/am6b-import-boot-ssh-keys.sh
+ create mode 100644 board/ugoos/am6b-plus/rootfs-overlay/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/HiFi.conf
+ create mode 100644 board/ugoos/am6b-plus/rootfs-overlay/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/ugoos-am6b-plus.conf
+ create mode 120000 board/ugoos/am6b-plus/rootfs-overlay/usr/share/alsa/ucm2/conf.d/axg-sound-card/UGOOS-AM6B-PLUS.conf
+ create mode 100644 configs/ugoos_am6b_plus_defconfig
+
+diff --git a/board/ugoos/am6b-plus/cfgload.cmd b/board/ugoos/am6b-plus/cfgload.cmd
+new file mode 100644
+index 00000000..147c4ab6
+--- /dev/null
++++ b/board/ugoos/am6b-plus/cfgload.cmd
+@@ -0,0 +1,16 @@
++# Ugoos AM6B+ stock eMMC U-Boot 2015.01 non-persistent USB/SD boot script.
++# Loads mainline ARM64 Image and DTB safely above secmon/ramoops without
++# writing mainline U-Boot over MBR or mutating eMMC U-Boot environment.
++
++setenv kaddr 0x08080000
++setenv fdtaddr 0x10000000
++setenv bootargs "root=LABEL=BR_ROOT rootwait rw console=ttyAML0,115200n8 console=tty0 net.ifnames=0 pstore.backend=ramoops"
++
++setenv boot_br 'if fatload ${devtype} ${devnum} ${kaddr} Image; then if fatload ${devtype} ${devnum} ${fdtaddr} meson-g12b-ugoos-am6b-plus.dtb; then fdt addr ${fdtaddr}; booti ${kaddr} - ${fdtaddr}; fi; fi'
++
++setenv devtype mmc
++setenv devnum 0
++run boot_br
++
++setenv devtype usb
++for devnum in 0 1 2 3; do run boot_br; done
+diff --git a/board/ugoos/am6b-plus/genimage.cfg b/board/ugoos/am6b-plus/genimage.cfg
+new file mode 100644
+index 00000000..c9a8e2a3
+--- /dev/null
++++ b/board/ugoos/am6b-plus/genimage.cfg
+@@ -0,0 +1,29 @@
++image boot.vfat {
++	vfat {
++		label = "BOOT"
++		files = {
++			"Image",
++			"meson-g12b-ugoos-am6b-plus.dtb",
++			"cfgload",
++		}
++	}
++
++	size = 256M
++}
++
++image sdcard.img {
++	hdimage {
++	}
++
++	partition boot {
++		partition-type = 0xC
++		bootable = "true"
++		offset = 4M
++		image = "boot.vfat"
++	}
++
++	partition rootfs {
++		partition-type = 0x83
++		image = "rootfs.ext4"
++	}
++}
+diff --git a/board/ugoos/am6b-plus/linux.fragment b/board/ugoos/am6b-plus/linux.fragment
+new file mode 100644
+index 00000000..0dcdaa1d
+--- /dev/null
++++ b/board/ugoos/am6b-plus/linux.fragment
+@@ -0,0 +1,47 @@
++# Ugoos AM6B+ (Amlogic S922X-J / G12B) kernel config fragment for Buildroot.
++# Layered on top of arch/arm64/configs/defconfig from S922X-J/linux (am6b-v7.2.11).
++
++# Core platform, PWM CPU regulators, RTC, watchdog, GbE
++CONFIG_PWM_MESON=y
++CONFIG_RTC_DRV_HYM8563=y
++CONFIG_KEYBOARD_GPIO_POLLED=y
++CONFIG_MESON_GXBB_WATCHDOG=y
++CONFIG_STMMAC_ETH=y
++CONFIG_STMMAC_PLATFORM=y
++CONFIG_DWMAC_MESON=y
++CONFIG_MDIO_BUS_MUX_MESON_G12A=y
++CONFIG_USB_UAS=y
++
++# Ramoops pstore crash/reboot diagnostics (ramoops@7400000)
++CONFIG_PSTORE=y
++CONFIG_PSTORE_RAM=y
++CONFIG_PSTORE_CONSOLE=y
++
++# Display, Panfrost Mali-G52, clean-room Dolby Vision engine, 512 MiB CMA
++CONFIG_CMA_SIZE_MBYTES=512
++CONFIG_DRM_MESON=y
++CONFIG_DRM_MESON_DW_HDMI=y
++CONFIG_DRM_MESON_DOVI=y
++CONFIG_DRM_PANFROST=m
++
++# Hardware video decoder (meson-vdec with AM21C/AM21C10, multi-instance HEVC, MPEG-4/H.263)
++CONFIG_STAGING=y
++CONFIG_STAGING_MEDIA=y
++CONFIG_VIDEO_MESON_VDEC=m
++
++# Audio (HDMI HBR/I2S, S/PDIF, ES8388 analog + GPIOAO_2 amp)
++CONFIG_SND_SOC_ES8328_I2C=m
++CONFIG_SND_SOC_SIMPLE_AMPLIFIER=m
++
++# IR remote (Ugoos UR-01 NEC via meson-ir + rc-khadas) & Wi-Fi/BT (BCM43752)
++CONFIG_RC_CORE=y
++CONFIG_RC_MAP=y
++CONFIG_IR_NEC_DECODER=y
++CONFIG_BRCMFMAC_SDIO=m
++CONFIG_BT_LE=y
++CONFIG_BT_HCIUART_BCM=y
++
++# Compressed firmware loader (.xz/.zst)
++CONFIG_FW_LOADER_COMPRESS=y
++CONFIG_FW_LOADER_COMPRESS_XZ=y
++CONFIG_FW_LOADER_COMPRESS_ZSTD=y
+diff --git a/board/ugoos/am6b-plus/patches/ffmpeg/0001-avcodec-v4l2_m2m-add-DRMPRIME-export-and-Amlogic-FBC.patch b/board/ugoos/am6b-plus/patches/ffmpeg/0001-avcodec-v4l2_m2m-add-DRMPRIME-export-and-Amlogic-FBC.patch
+new file mode 100644
+index 00000000..e422a031
+--- /dev/null
++++ b/board/ugoos/am6b-plus/patches/ffmpeg/0001-avcodec-v4l2_m2m-add-DRMPRIME-export-and-Amlogic-FBC.patch
+@@ -0,0 +1,934 @@
++From fc55e5e5da1775637465064de4ea9f6070f8885c Mon Sep 17 00:00:00 2001
++From: Steve Hay <github@stevenhay.com>
++Date: Fri, 11 Dec 2026 22:02:24 -0500
++Subject: [PATCH] avcodec/v4l2_m2m: add DRM_PRIME export and Amlogic FBC
++ (AM21C/AM21C10)
++
++Add generic zero-copy V4L2 DMA-BUF export (VIDIOC_EXPBUF ->
++AVDRMFrameDescriptor / AV_PIX_FMT_DRM_PRIME) and Amlogic scatter FBC
++capture format support for FFmpeg 9.1 (zero proprietary or DV logic):
++
++- Advertise AV_PIX_FMT_DRM_PRIME via HW_CONFIG_INTERNAL(DRM_PRIME) and
++  negotiate output format via ff_get_format().
++- Map V4L2_PIX_FMT_AM21C10 ('AM10', 10-bit) -> DRM_FORMAT_YUV420_10BIT +
++  DRM_FORMAT_MOD_AMLOGIC_FBC(AMLOGIC_FBC_LAYOUT_SCATTER, 0) (MEM_SAVING=0).
++- Map V4L2_PIX_FMT_AM21C ('AM21', 8-bit) -> DRM_FORMAT_YUV420_8BIT +
++  DRM_FORMAT_MOD_AMLOGIC_FBC(AMLOGIC_FBC_LAYOUT_SCATTER,
++                             AMLOGIC_FBC_OPTION_MEM_SAVING).
++- Re-select capture format on V4L2_EVENT_SOURCE_CHANGE and query
++  VIDIOC_G_SELECTION(V4L2_SEL_TGT_COMPOSE) directly without requiring
++  VIDIOC_S_SELECTION.
++
++Assisted-by: Antigravity:gemini-4-neon-high
++---
++ libavcodec/v4l2_buffers.c | 150 +++++++++++++++++++++++++++-
++ libavcodec/v4l2_buffers.h |   3 +-
++ libavcodec/v4l2_context.c | 205 +++++++++++++++++++++++++++++++++++++-
++ libavcodec/v4l2_context.h |  18 ++++
++ libavcodec/v4l2_fmt.c     | 107 ++++++++++++++++++++
++ libavcodec/v4l2_fmt.h     |  10 ++
++ libavcodec/v4l2_m2m.c     |  34 +++++--
++ libavcodec/v4l2_m2m.h     |   1 +
++ libavcodec/v4l2_m2m_dec.c |  95 +++++++++++++-----
++ 9 files changed, 576 insertions(+), 47 deletions(-)
++
++diff --git a/libavcodec/v4l2_buffers.c b/libavcodec/v4l2_buffers.c
++index 3b79152..47d6800 100644
++--- a/libavcodec/v4l2_buffers.c
+++++ b/libavcodec/v4l2_buffers.c
++@@ -29,10 +29,13 @@
++ #include <poll.h>
++ #include "libavcodec/avcodec.h"
++ #include "libavutil/attributes.h"
+++#include "libavutil/hwcontext_drm.h"
+++#include "libavutil/mem.h"
++ #include "libavutil/pixdesc.h"
++ #include "libavutil/refstruct.h"
++ #include "v4l2_context.h"
++ #include "v4l2_buffers.h"
+++#include "v4l2_fmt.h"
++ #include "v4l2_m2m.h"
++ 
++ #ifndef USEC_PER_SEC
++@@ -319,6 +322,121 @@ static int v4l2_bufref_to_buf(V4L2Buffer *out, int plane, const uint8_t* data, i
++     return 0;
++ }
++ 
+++static void v4l2_free_drm_desc(void *opaque, uint8_t *data)
+++{
+++    av_free(data);
+++    v4l2_free_buffer(opaque, NULL);
+++}
+++
+++static int v4l2_buffer_buf_to_drmframe(AVFrame *frame, V4L2Buffer *avbuf)
+++{
+++    V4L2Context *ctx = avbuf->context;
+++    AVDRMFrameDescriptor *desc;
+++    uint32_t v4l2_fmt, drm_fmt, coded_height;
+++    uint64_t modifier;
+++    int i, ret;
+++
+++    if (avbuf->num_planes <= 0 || avbuf->num_planes > AV_DRM_MAX_PLANES)
+++        return AVERROR(EINVAL);
+++
+++    v4l2_fmt = V4L2_TYPE_IS_MULTIPLANAR(ctx->type) ?
+++        ctx->format.fmt.pix_mp.pixelformat : ctx->format.fmt.pix.pixelformat;
+++    coded_height = V4L2_TYPE_IS_MULTIPLANAR(ctx->type) ?
+++        ctx->format.fmt.pix_mp.height : ctx->format.fmt.pix.height;
+++
+++    if (ff_v4l2_format_v4l2_to_drm(v4l2_fmt, &drm_fmt, &modifier) < 0) {
+++        av_log(logger(avbuf), AV_LOG_ERROR,
+++               "%s: unsupported V4L2 pixel format %s for DRM_PRIME export\n",
+++               ctx->name, av_fourcc2str(v4l2_fmt));
+++        return AVERROR(EINVAL);
+++    }
+++
+++    desc = av_mallocz(sizeof(*desc));
+++    if (!desc)
+++        return AVERROR(ENOMEM);
+++
+++    desc->nb_objects = avbuf->num_planes;
+++    for (i = 0; i < avbuf->num_planes; i++) {
+++        if (avbuf->plane_info[i].fd < 0) {
+++            av_free(desc);
+++            return AVERROR(EINVAL);
+++        }
+++        desc->objects[i].fd              = avbuf->plane_info[i].fd;
+++        desc->objects[i].size            = avbuf->plane_info[i].length;
+++        desc->objects[i].format_modifier = modifier;
+++    }
+++
+++    desc->nb_layers = 1;
+++    desc->layers[0].format = drm_fmt;
+++
+++    if (v4l2_fmt == V4L2_PIX_FMT_AM21C10 || v4l2_fmt == V4L2_PIX_FMT_AM21C) {
+++        desc->layers[0].nb_planes = 1;
+++        desc->layers[0].planes[0].object_index = 0;
+++        desc->layers[0].planes[0].offset = V4L2_TYPE_IS_MULTIPLANAR(ctx->type) ?
+++            avbuf->planes[0].data_offset : 0;
+++        desc->layers[0].planes[0].pitch  = avbuf->plane_info[0].bytesperline;
+++    } else if (avbuf->num_planes == 1 &&
+++               (v4l2_fmt == V4L2_PIX_FMT_NV12 || v4l2_fmt == V4L2_PIX_FMT_NV21 ||
+++                v4l2_fmt == V4L2_PIX_FMT_NV16)) {
+++        ptrdiff_t base = V4L2_TYPE_IS_MULTIPLANAR(ctx->type) ?
+++            avbuf->planes[0].data_offset : 0;
+++        ptrdiff_t pitch = avbuf->plane_info[0].bytesperline;
+++
+++        desc->layers[0].nb_planes = 2;
+++        desc->layers[0].planes[0].object_index = 0;
+++        desc->layers[0].planes[0].offset       = base;
+++        desc->layers[0].planes[0].pitch        = pitch;
+++        desc->layers[0].planes[1].object_index = 0;
+++        desc->layers[0].planes[1].offset       = base + pitch * coded_height;
+++        desc->layers[0].planes[1].pitch        = pitch;
+++    } else if (avbuf->num_planes == 1 &&
+++               (v4l2_fmt == V4L2_PIX_FMT_YUV420 || v4l2_fmt == V4L2_PIX_FMT_YVU420)) {
+++        ptrdiff_t base = V4L2_TYPE_IS_MULTIPLANAR(ctx->type) ?
+++            avbuf->planes[0].data_offset : 0;
+++        ptrdiff_t pitch = avbuf->plane_info[0].bytesperline;
+++        ptrdiff_t y_size = pitch * coded_height;
+++
+++        desc->layers[0].nb_planes = 3;
+++        desc->layers[0].planes[0].object_index = 0;
+++        desc->layers[0].planes[0].offset       = base;
+++        desc->layers[0].planes[0].pitch        = pitch;
+++        desc->layers[0].planes[1].object_index = 0;
+++        desc->layers[0].planes[1].offset       = base + y_size;
+++        desc->layers[0].planes[1].pitch        = pitch >> 1;
+++        desc->layers[0].planes[2].object_index = 0;
+++        desc->layers[0].planes[2].offset       = base + y_size + (y_size >> 2);
+++        desc->layers[0].planes[2].pitch        = pitch >> 1;
+++    } else {
+++        desc->layers[0].nb_planes = avbuf->num_planes;
+++        for (i = 0; i < avbuf->num_planes; i++) {
+++            desc->layers[0].planes[i].object_index = i;
+++            desc->layers[0].planes[i].offset = V4L2_TYPE_IS_MULTIPLANAR(ctx->type) ?
+++                avbuf->planes[i].data_offset : 0;
+++            desc->layers[0].planes[i].pitch  = avbuf->plane_info[i].bytesperline;
+++        }
+++    }
+++
+++    ret = v4l2_buf_increase_ref(avbuf);
+++    if (ret) {
+++        av_free(desc);
+++        return ret;
+++    }
+++
+++    frame->buf[0] = av_buffer_create((uint8_t *)desc, sizeof(*desc),
+++                                     v4l2_free_drm_desc, avbuf,
+++                                     AV_BUFFER_FLAG_READONLY);
+++    if (!frame->buf[0]) {
+++        av_free(desc);
+++        v4l2_free_buffer(avbuf, NULL);
+++        return AVERROR(ENOMEM);
+++    }
+++
+++    frame->format  = AV_PIX_FMT_DRM_PRIME;
+++    frame->data[0] = (uint8_t *)desc;
+++
+++    return 0;
+++}
+++
++ static int v4l2_buffer_buf_to_swframe(AVFrame *frame, V4L2Buffer *avbuf)
++ {
++     int i, ret;
++@@ -445,7 +563,10 @@ int ff_v4l2_buffer_buf_to_avframe(AVFrame *frame, V4L2Buffer *avbuf)
++     av_frame_unref(frame);
++ 
++     /* 1. get references to the actual data */
++-    ret = v4l2_buffer_buf_to_swframe(frame, avbuf);
+++    if (buf_to_m2mctx(avbuf)->output_drm)
+++        ret = v4l2_buffer_buf_to_drmframe(frame, avbuf);
+++    else
+++        ret = v4l2_buffer_buf_to_swframe(frame, avbuf);
++     if (ret)
++         return ret;
++ 
++@@ -544,25 +665,46 @@ int ff_v4l2_buffer_initialize(V4L2Buffer* avbuf, int index)
++         avbuf->num_planes = 1;
++ 
++     for (i = 0; i < avbuf->num_planes; i++) {
+++        avbuf->plane_info[i].fd = -1;
+++        avbuf->plane_info[i].mm_addr = NULL;
++ 
++         avbuf->plane_info[i].bytesperline = V4L2_TYPE_IS_MULTIPLANAR(ctx->type) ?
++             ctx->format.fmt.pix_mp.plane_fmt[i].bytesperline :
++             ctx->format.fmt.pix.bytesperline;
++ 
+++        avbuf->plane_info[i].length = V4L2_TYPE_IS_MULTIPLANAR(ctx->type) ?
+++            avbuf->buf.m.planes[i].length : avbuf->buf.length;
+++
+++        if (!V4L2_TYPE_IS_OUTPUT(ctx->type) && buf_to_m2mctx(avbuf)->output_drm) {
+++            struct v4l2_exportbuffer expbuf = {
+++                .type  = ctx->type,
+++                .index = index,
+++                .plane = i,
+++                .flags = O_RDONLY | O_CLOEXEC,
+++            };
+++
+++            ret = ioctl(buf_to_m2mctx(avbuf)->fd, VIDIOC_EXPBUF, &expbuf);
+++            if (ret < 0)
+++                return AVERROR(errno);
+++
+++            avbuf->plane_info[i].fd = expbuf.fd;
+++            continue;
+++        }
+++
++         if (V4L2_TYPE_IS_MULTIPLANAR(ctx->type)) {
++-            avbuf->plane_info[i].length = avbuf->buf.m.planes[i].length;
++             avbuf->plane_info[i].mm_addr = mmap(NULL, avbuf->buf.m.planes[i].length,
++                                            PROT_READ | PROT_WRITE, MAP_SHARED,
++                                            buf_to_m2mctx(avbuf)->fd, avbuf->buf.m.planes[i].m.mem_offset);
++         } else {
++-            avbuf->plane_info[i].length = avbuf->buf.length;
++             avbuf->plane_info[i].mm_addr = mmap(NULL, avbuf->buf.length,
++                                           PROT_READ | PROT_WRITE, MAP_SHARED,
++                                           buf_to_m2mctx(avbuf)->fd, avbuf->buf.m.offset);
++         }
++ 
++-        if (avbuf->plane_info[i].mm_addr == MAP_FAILED)
+++        if (avbuf->plane_info[i].mm_addr == MAP_FAILED) {
+++            avbuf->plane_info[i].mm_addr = NULL;
++             return AVERROR(ENOMEM);
+++        }
++     }
++ 
++     avbuf->status = V4L2BUF_AVAILABLE;
++diff --git a/libavcodec/v4l2_buffers.h b/libavcodec/v4l2_buffers.h
++index e35b161..ba87a01 100644
++--- a/libavcodec/v4l2_buffers.h
+++++ b/libavcodec/v4l2_buffers.h
++@@ -50,11 +50,12 @@ typedef struct V4L2Buffer {
++     const struct V4L2m2mContext *context_ref;
++     atomic_uint context_refcount;
++ 
++-    /* keep track of the mmap address and mmap length */
+++    /* keep track of the mmap address, length, and exported DMA-BUF fd */
++     struct V4L2Plane_info {
++         int bytesperline;
++         void * mm_addr;
++         size_t length;
+++        int fd;
++     } plane_info[VIDEO_MAX_PLANES];
++ 
++     int num_planes;
++diff --git a/libavcodec/v4l2_context.c b/libavcodec/v4l2_context.c
++index be1df37..aa5849f 100644
++--- a/libavcodec/v4l2_context.c
+++++ b/libavcodec/v4l2_context.c
++@@ -21,6 +21,7 @@
++  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
++  */
++ 
+++#include <inttypes.h>
++ #include <linux/videodev2.h>
++ #include <sys/ioctl.h>
++ #include <sys/mman.h>
++@@ -64,6 +65,78 @@ static inline unsigned int v4l2_get_height(struct v4l2_format *fmt)
++     return V4L2_TYPE_IS_MULTIPLANAR(fmt->type) ? fmt->fmt.pix_mp.height : fmt->fmt.pix.height;
++ }
++ 
+++static inline uint32_t v4l2_get_pixelformat(struct v4l2_format *fmt)
+++{
+++    return V4L2_TYPE_IS_MULTIPLANAR(fmt->type) ?
+++        fmt->fmt.pix_mp.pixelformat : fmt->fmt.pix.pixelformat;
+++}
+++
+++static int v4l2_is_10bit_hint(AVCodecContext *avctx)
+++{
+++    if (!avctx)
+++        return 0;
+++    if (avctx->bits_per_raw_sample > 8)
+++        return 1;
+++    if (avctx->sw_pix_fmt == AV_PIX_FMT_YUV420P10LE ||
+++        avctx->sw_pix_fmt == AV_PIX_FMT_YUV420P10BE ||
+++        avctx->sw_pix_fmt == AV_PIX_FMT_P010LE ||
+++        avctx->sw_pix_fmt == AV_PIX_FMT_P010BE)
+++        return 1;
+++    if (avctx->codec_id == AV_CODEC_ID_HEVC &&
+++        (avctx->profile == AV_PROFILE_HEVC_MAIN_10 ||
+++         avctx->profile == AV_PROFILE_HEVC_REXT))
+++        return 1;
+++    if (avctx->codec_id == AV_CODEC_ID_VP9 &&
+++        (avctx->profile == AV_PROFILE_VP9_2 ||
+++         avctx->profile == AV_PROFILE_VP9_3))
+++        return 1;
+++    if (avctx->codec_id == AV_CODEC_ID_H264 &&
+++        avctx->profile == AV_PROFILE_H264_HIGH_10)
+++        return 1;
+++    return 0;
+++}
+++
+++static uint32_t v4l2_pick_drm_fourcc(V4L2Context *ctx)
+++{
+++    V4L2m2mContext *s = ctx_to_m2mctx(ctx);
+++    struct v4l2_fmtdesc fdesc;
+++    uint32_t cur_fmt = v4l2_get_pixelformat(&ctx->format);
+++    uint32_t first_drm = 0;
+++    uint32_t drm_fmt;
+++    uint64_t mod;
+++    int has_am10 = 0, has_am21 = 0;
+++
+++    memset(&fdesc, 0, sizeof(fdesc));
+++    fdesc.type = ctx->type;
+++
+++    for (;;) {
+++        if (ioctl(s->fd, VIDIOC_ENUM_FMT, &fdesc) < 0)
+++            break;
+++
+++        if (fdesc.pixelformat == V4L2_PIX_FMT_AM21C10)
+++            has_am10 = 1;
+++        else if (fdesc.pixelformat == V4L2_PIX_FMT_AM21C)
+++            has_am21 = 1;
+++        else if (!first_drm &&
+++                 ff_v4l2_format_v4l2_to_drm(fdesc.pixelformat, &drm_fmt, &mod) == 0)
+++            first_drm = fdesc.pixelformat;
+++
+++        fdesc.index++;
+++    }
+++
+++    if (has_am10 && !has_am21)
+++        return V4L2_PIX_FMT_AM21C10;
+++    if (has_am21 && !has_am10)
+++        return V4L2_PIX_FMT_AM21C;
+++    if (has_am10 && has_am21)
+++        return v4l2_is_10bit_hint(s->avctx) ? V4L2_PIX_FMT_AM21C10 : V4L2_PIX_FMT_AM21C;
+++
+++    if (cur_fmt && ff_v4l2_format_v4l2_to_drm(cur_fmt, &drm_fmt, &mod) == 0)
+++        return cur_fmt;
+++
+++    return first_drm;
+++}
+++
++ static AVRational v4l2_get_sar(V4L2Context *ctx)
++ {
++     struct AVRational sar = { 0, 1 };
++@@ -178,7 +251,9 @@ static int v4l2_handle_event(V4L2Context *ctx)
++ {
++     V4L2m2mContext *s = ctx_to_m2mctx(ctx);
++     struct v4l2_format cap_fmt = s->capture.format;
+++    struct v4l2_selection sel = { 0 };
++     struct v4l2_event evt = { 0 };
+++    int res_changed, fmt_changed, drm_changed = 0, crop_changed = 0, sel_ok = 0;
++     int ret;
++ 
++     ret = ioctl(s->fd, VIDIOC_DQEVENT, &evt);
++@@ -201,9 +276,27 @@ static int v4l2_handle_event(V4L2Context *ctx)
++         return 0;
++     }
++ 
++-    if (v4l2_resolution_changed(&s->capture, &cap_fmt)) {
++-        s->capture.height = v4l2_get_height(&cap_fmt);
++-        s->capture.width = v4l2_get_width(&cap_fmt);
+++    sel.type   = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+++    sel.target = V4L2_SEL_TGT_COMPOSE;
+++    if (ioctl(s->fd, VIDIOC_G_SELECTION, &sel) == 0 &&
+++        sel.r.width > 0 && sel.r.height > 0) {
+++        sel_ok = 1;
+++        crop_changed = (sel.r.width != s->capture.width ||
+++                        sel.r.height != s->capture.height);
+++    }
+++
+++    res_changed = v4l2_resolution_changed(&s->capture, &cap_fmt);
+++    fmt_changed = (v4l2_get_pixelformat(&s->capture.format) !=
+++                   v4l2_get_pixelformat(&cap_fmt));
+++    if (s->output_drm) {
+++        uint32_t want = v4l2_pick_drm_fourcc(&s->capture);
+++        if (want && want != v4l2_get_pixelformat(&s->capture.format))
+++            drm_changed = 1;
+++    }
+++
+++    if (res_changed || fmt_changed || drm_changed || crop_changed) {
+++        s->capture.height = sel_ok ? sel.r.height : v4l2_get_height(&cap_fmt);
+++        s->capture.width  = sel_ok ? sel.r.width  : v4l2_get_width(&cap_fmt);
++         s->capture.sample_aspect_ratio = v4l2_get_sar(&s->capture);
++     } else {
++         v4l2_start_decode(ctx);
++@@ -453,11 +546,17 @@ static int v4l2_release_buffers(V4L2Context* ctx)
++     for (i = 0; i < ctx->num_buffers; i++) {
++         V4L2Buffer *buffer = &ctx->buffers[i];
++ 
++-        for (j = 0; j < buffer->num_planes; j++) {
+++        for (j = 0; j < VIDEO_MAX_PLANES; j++) {
++             struct V4L2Plane_info *p = &buffer->plane_info[j];
++-            if (p->mm_addr && p->length)
+++            if (p->fd >= 0) {
+++                close(p->fd);
+++                p->fd = -1;
+++            }
+++            if (p->mm_addr && p->mm_addr != MAP_FAILED && p->length) {
++                 if (munmap(p->mm_addr, p->length) < 0)
++                     av_log(logger(ctx), AV_LOG_ERROR, "%s unmap plane (%s))\n", ctx->name, av_err2str(AVERROR(errno)));
+++                p->mm_addr = NULL;
+++            }
++         }
++     }
++ 
++@@ -509,6 +608,10 @@ static int v4l2_get_raw_format(V4L2Context* ctx, enum AVPixelFormat *p)
++             return AVERROR(EINVAL);
++ 
++         pixfmt = ff_v4l2_format_v4l2_to_avfmt(fdesc.pixelformat, AV_CODEC_ID_RAWVIDEO);
+++        if (pixfmt == AV_PIX_FMT_DRM_PRIME && !ctx_to_m2mctx(ctx)->output_drm) {
+++            fdesc.index++;
+++            continue;
+++        }
++         ret = v4l2_try_raw_format(ctx, pixfmt);
++         if (ret){
++             fdesc.index++;
++@@ -696,6 +799,92 @@ int ff_v4l2_context_set_format(V4L2Context* ctx)
++     return ioctl(ctx_to_m2mctx(ctx)->fd, VIDIOC_S_FMT, &ctx->format);
++ }
++ 
+++void ff_v4l2_context_get_selection(V4L2Context* ctx)
+++{
+++    V4L2m2mContext *s = ctx_to_m2mctx(ctx);
+++    struct v4l2_selection sel = {
+++        .type   = V4L2_BUF_TYPE_VIDEO_CAPTURE,
+++        .target = V4L2_SEL_TGT_COMPOSE,
+++    };
+++
+++    if (ioctl(s->fd, VIDIOC_G_SELECTION, &sel) == 0 &&
+++        sel.r.width > 0 && sel.r.height > 0) {
+++        av_log(logger(ctx), AV_LOG_DEBUG, "%s compose selection %ux%u+%d+%d\n",
+++               ctx->name, sel.r.width, sel.r.height, sel.r.left, sel.r.top);
+++        ctx->width  = sel.r.width;
+++        ctx->height = sel.r.height;
+++    } else {
+++        ctx->width  = v4l2_get_width(&ctx->format);
+++        ctx->height = v4l2_get_height(&ctx->format);
+++    }
+++}
+++
+++int ff_v4l2_context_select_drm_format(V4L2Context* ctx)
+++{
+++    V4L2m2mContext *s = ctx_to_m2mctx(ctx);
+++    uint32_t target, actual, drm_fmt;
+++    uint64_t mod;
+++    int ret;
+++
+++    ctx->format.type = ctx->type;
+++    ret = ioctl(s->fd, VIDIOC_G_FMT, &ctx->format);
+++    if (ret < 0)
+++        return AVERROR(errno);
+++
+++    target = v4l2_pick_drm_fourcc(ctx);
+++    if (!target) {
+++        av_log(logger(ctx), AV_LOG_ERROR,
+++               "%s: no DRM_PRIME-exportable V4L2 capture format available\n",
+++               ctx->name);
+++        return AVERROR(EINVAL);
+++    }
+++
+++    if (v4l2_get_pixelformat(&ctx->format) != target) {
+++        if (V4L2_TYPE_IS_MULTIPLANAR(ctx->type))
+++            ctx->format.fmt.pix_mp.pixelformat = target;
+++        else
+++            ctx->format.fmt.pix.pixelformat = target;
+++
+++        ret = ff_v4l2_context_set_format(ctx);
+++        if (ret < 0) {
+++            av_log(logger(ctx), AV_LOG_ERROR,
+++                   "%s: VIDIOC_S_FMT(%s) failed: %s\n",
+++                   ctx->name, av_fourcc2str(target), av_err2str(AVERROR(errno)));
+++            return AVERROR(errno);
+++        }
+++    }
+++
+++    actual = v4l2_get_pixelformat(&ctx->format);
+++    if (ff_v4l2_format_v4l2_to_drm(actual, &drm_fmt, &mod) < 0) {
+++        av_log(logger(ctx), AV_LOG_ERROR,
+++               "%s: driver returned non-DRM capture format %s\n",
+++               ctx->name, av_fourcc2str(actual));
+++        return AVERROR(EINVAL);
+++    }
+++
+++    ctx->av_pix_fmt = AV_PIX_FMT_DRM_PRIME;
+++    if (s->avctx) {
+++        s->avctx->pix_fmt = AV_PIX_FMT_DRM_PRIME;
+++        if (actual == V4L2_PIX_FMT_AM21C10)
+++            s->avctx->sw_pix_fmt = AV_PIX_FMT_YUV420P10LE;
+++        else if (actual == V4L2_PIX_FMT_AM21C)
+++            s->avctx->sw_pix_fmt = AV_PIX_FMT_NV12;
+++        else {
+++            enum AVPixelFormat sw = ff_v4l2_format_v4l2_to_avfmt(actual, AV_CODEC_ID_RAWVIDEO);
+++            if (sw != AV_PIX_FMT_NONE && sw != AV_PIX_FMT_DRM_PRIME)
+++                s->avctx->sw_pix_fmt = sw;
+++        }
+++    }
+++
+++    av_log(logger(ctx), AV_LOG_INFO,
+++           "%s: selected DRM_PRIME capture format %s (%ux%u, drm=%s, mod=0x%" PRIx64 ")\n",
+++           ctx->name, av_fourcc2str(actual),
+++           v4l2_get_width(&ctx->format), v4l2_get_height(&ctx->format),
+++           av_fourcc2str(drm_fmt), mod);
+++
+++    return 0;
+++}
+++
++ void ff_v4l2_context_release(V4L2Context* ctx)
++ {
++     int ret;
++@@ -742,6 +931,12 @@ int ff_v4l2_context_init(V4L2Context* ctx)
++         return AVERROR(ENOMEM);
++     }
++ 
+++    for (i = 0; i < ctx->num_buffers; i++) {
+++        int j;
+++        for (j = 0; j < VIDEO_MAX_PLANES; j++)
+++            ctx->buffers[i].plane_info[j].fd = -1;
+++    }
+++
++     for (i = 0; i < req.count; i++) {
++         ctx->buffers[i].context = ctx;
++         ret = ff_v4l2_buffer_initialize(&ctx->buffers[i], i);
++diff --git a/libavcodec/v4l2_context.h b/libavcodec/v4l2_context.h
++index fdd5cf5..1178cfa 100644
++--- a/libavcodec/v4l2_context.h
+++++ b/libavcodec/v4l2_context.h
++@@ -120,6 +120,24 @@ int ff_v4l2_context_set_format(V4L2Context* ctx);
++  */
++ int ff_v4l2_context_get_format(V4L2Context* ctx, int probe);
++ 
+++/**
+++ * Selects a DRM-PRIME exportable V4L2 capture pixel format (preferring
+++ * Amlogic FBC AM21C10/AM21C when advertised by the driver) and applies it
+++ * via VIDIOC_S_FMT.
+++ *
+++ * @param[in] ctx The capture V4L2Context.
+++ * @return 0 in case of success, a negative AVERROR otherwise.
+++ */
+++int ff_v4l2_context_select_drm_format(V4L2Context* ctx);
+++
+++/**
+++ * Queries VIDIOC_G_SELECTION (V4L2_SEL_TGT_COMPOSE) to update visible frame
+++ * dimensions, falling back to coded format dimensions when unsupported.
+++ *
+++ * @param[in] ctx The capture V4L2Context.
+++ */
+++void ff_v4l2_context_get_selection(V4L2Context* ctx);
+++
++ /**
++  * Releases a V4L2Context.
++  *
++diff --git a/libavcodec/v4l2_fmt.c b/libavcodec/v4l2_fmt.c
++index 6df47e3..d82bdbc 100644
++--- a/libavcodec/v4l2_fmt.c
+++++ b/libavcodec/v4l2_fmt.c
++@@ -23,8 +23,61 @@
++ 
++ #include <linux/videodev2.h>
++ #include <search.h>
+++#if defined(__has_include)
+++#if __has_include(<drm/drm_fourcc.h>)
+++#include <drm/drm_fourcc.h>
+++#elif __has_include(<libdrm/drm_fourcc.h>)
+++#include <libdrm/drm_fourcc.h>
+++#endif
+++#endif
++ #include "v4l2_fmt.h"
++ 
+++#ifndef fourcc_code
+++#define fourcc_code(a, b, c, d) \
+++    ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
+++#endif
+++
+++#ifndef DRM_FORMAT_NV12
+++#define DRM_FORMAT_NV12          fourcc_code('N', 'V', '1', '2')
+++#endif
+++#ifndef DRM_FORMAT_NV21
+++#define DRM_FORMAT_NV21          fourcc_code('N', 'V', '2', '1')
+++#endif
+++#ifndef DRM_FORMAT_NV16
+++#define DRM_FORMAT_NV16          fourcc_code('N', 'V', '1', '6')
+++#endif
+++#ifndef DRM_FORMAT_YUV420
+++#define DRM_FORMAT_YUV420        fourcc_code('Y', 'U', '1', '2')
+++#endif
+++#ifndef DRM_FORMAT_YVU420
+++#define DRM_FORMAT_YVU420        fourcc_code('Y', 'V', '1', '2')
+++#endif
+++#ifndef DRM_FORMAT_YUV420_8BIT
+++#define DRM_FORMAT_YUV420_8BIT   fourcc_code('Y', 'U', '0', '8')
+++#endif
+++#ifndef DRM_FORMAT_YUV420_10BIT
+++#define DRM_FORMAT_YUV420_10BIT  fourcc_code('Y', 'U', '1', '0')
+++#endif
+++
+++#ifndef DRM_FORMAT_MOD_LINEAR
+++#define DRM_FORMAT_MOD_LINEAR    0ULL
+++#endif
+++#ifndef DRM_FORMAT_MOD_VENDOR_AMLOGIC
+++#define DRM_FORMAT_MOD_VENDOR_AMLOGIC 0x0aULL
+++#endif
+++#ifndef AMLOGIC_FBC_LAYOUT_SCATTER
+++#define AMLOGIC_FBC_LAYOUT_SCATTER    2ULL
+++#endif
+++#ifndef AMLOGIC_FBC_OPTION_MEM_SAVING
+++#define AMLOGIC_FBC_OPTION_MEM_SAVING (1ULL << 0)
+++#endif
+++#ifndef DRM_FORMAT_MOD_AMLOGIC_FBC
+++#define DRM_FORMAT_MOD_AMLOGIC_FBC(__layout, __options) \
+++    (((uint64_t)DRM_FORMAT_MOD_VENDOR_AMLOGIC << 56) | \
+++     ((uint64_t)(__layout) & 0xffULL) | \
+++     (((uint64_t)(__options) & 0xffULL) << 8))
+++#endif
+++
++ #define V4L2_FMT(x) V4L2_PIX_FMT_##x
++ #define AV_CODEC(x) AV_CODEC_ID_##x
++ #define AV_FMT(x)   AV_PIX_FMT_##x
++@@ -74,6 +127,8 @@ static const struct fmt_conversion {
++ #ifdef V4L2_PIX_FMT_NV16M
++     { AV_FMT(NV16),        AV_CODEC(RAWVIDEO),    V4L2_FMT(NV16M) },
++ #endif
+++    { AV_FMT(DRM_PRIME),   AV_CODEC(RAWVIDEO),    V4L2_FMT(AM21C10) },
+++    { AV_FMT(DRM_PRIME),   AV_CODEC(RAWVIDEO),    V4L2_FMT(AM21C) },
++ #ifdef V4L2_PIX_FMT_H263
++     { AV_FMT(NONE),        AV_CODEC(H263),        V4L2_FMT(H263) },
++ #endif
++@@ -139,3 +194,55 @@ enum AVPixelFormat ff_v4l2_format_v4l2_to_avfmt(uint32_t v4l2_fmt, enum AVCodecI
++     }
++     return AV_PIX_FMT_NONE;
++ }
+++
+++int ff_v4l2_format_v4l2_to_drm(uint32_t v4l2_fmt, uint32_t *drm_fmt, uint64_t *modifier)
+++{
+++    switch (v4l2_fmt) {
+++    case V4L2_PIX_FMT_AM21C10:
+++        *drm_fmt  = DRM_FORMAT_YUV420_10BIT;
+++        *modifier = DRM_FORMAT_MOD_AMLOGIC_FBC(AMLOGIC_FBC_LAYOUT_SCATTER, 0);
+++        return 0;
+++    case V4L2_PIX_FMT_AM21C:
+++        *drm_fmt  = DRM_FORMAT_YUV420_8BIT;
+++        *modifier = DRM_FORMAT_MOD_AMLOGIC_FBC(AMLOGIC_FBC_LAYOUT_SCATTER,
+++                                               AMLOGIC_FBC_OPTION_MEM_SAVING);
+++        return 0;
+++    case V4L2_PIX_FMT_NV12:
+++#ifdef V4L2_PIX_FMT_NV12M
+++    case V4L2_PIX_FMT_NV12M:
+++#endif
+++        *drm_fmt  = DRM_FORMAT_NV12;
+++        *modifier = DRM_FORMAT_MOD_LINEAR;
+++        return 0;
+++    case V4L2_PIX_FMT_NV21:
+++#ifdef V4L2_PIX_FMT_NV21M
+++    case V4L2_PIX_FMT_NV21M:
+++#endif
+++        *drm_fmt  = DRM_FORMAT_NV21;
+++        *modifier = DRM_FORMAT_MOD_LINEAR;
+++        return 0;
+++    case V4L2_PIX_FMT_NV16:
+++#ifdef V4L2_PIX_FMT_NV16M
+++    case V4L2_PIX_FMT_NV16M:
+++#endif
+++        *drm_fmt  = DRM_FORMAT_NV16;
+++        *modifier = DRM_FORMAT_MOD_LINEAR;
+++        return 0;
+++    case V4L2_PIX_FMT_YUV420:
+++#ifdef V4L2_PIX_FMT_YUV420M
+++    case V4L2_PIX_FMT_YUV420M:
+++#endif
+++        *drm_fmt  = DRM_FORMAT_YUV420;
+++        *modifier = DRM_FORMAT_MOD_LINEAR;
+++        return 0;
+++    case V4L2_PIX_FMT_YVU420:
+++#ifdef V4L2_PIX_FMT_YVU420M
+++    case V4L2_PIX_FMT_YVU420M:
+++#endif
+++        *drm_fmt  = DRM_FORMAT_YVU420;
+++        *modifier = DRM_FORMAT_MOD_LINEAR;
+++        return 0;
+++    default:
+++        return -1;
+++    }
+++}
++diff --git a/libavcodec/v4l2_fmt.h b/libavcodec/v4l2_fmt.h
++index 577e03a..5980714 100644
++--- a/libavcodec/v4l2_fmt.h
+++++ b/libavcodec/v4l2_fmt.h
++@@ -25,11 +25,21 @@
++ #define AVCODEC_V4L2_FMT_H
++ 
++ #include <stdint.h>
+++#include <linux/videodev2.h>
++ #include "libavutil/pixfmt.h"
++ #include "codec_id.h"
++ 
+++#ifndef V4L2_PIX_FMT_AM21C
+++#define V4L2_PIX_FMT_AM21C    v4l2_fourcc('A', 'M', '2', '1')
+++#endif
+++
+++#ifndef V4L2_PIX_FMT_AM21C10
+++#define V4L2_PIX_FMT_AM21C10  v4l2_fourcc('A', 'M', '1', '0')
+++#endif
+++
++ enum AVPixelFormat ff_v4l2_format_v4l2_to_avfmt(uint32_t v4l2_fmt, enum AVCodecID avcodec);
++ uint32_t ff_v4l2_format_avcodec_to_v4l2(enum AVCodecID avcodec);
++ uint32_t ff_v4l2_format_avfmt_to_v4l2(enum AVPixelFormat avfmt);
+++int ff_v4l2_format_v4l2_to_drm(uint32_t v4l2_fmt, uint32_t *drm_fmt, uint64_t *modifier);
++ 
++ #endif /* AVCODEC_V4L2_FMT_H*/
++diff --git a/libavcodec/v4l2_m2m.c b/libavcodec/v4l2_m2m.c
++index 07c7500..a195e89 100644
++--- a/libavcodec/v4l2_m2m.c
+++++ b/libavcodec/v4l2_m2m.c
++@@ -28,6 +28,7 @@
++ #include <dirent.h>
++ #include <fcntl.h>
++ #include "libavcodec/avcodec.h"
+++#include "decode.h"
++ #include "libavutil/mem.h"
++ #include "libavutil/pixdesc.h"
++ #include "libavutil/imgutils.h"
++@@ -227,20 +228,31 @@ int ff_v4l2_m2m_codec_reinit(V4L2m2mContext *s)
++ 
++     ff_v4l2_context_release(&s->capture);
++ 
++-    /* 3. get the new capture format */
++-    ret = ff_v4l2_context_get_format(&s->capture, 0);
++-    if (ret) {
++-        av_log(log_ctx, AV_LOG_ERROR, "query the new capture format\n");
++-        return ret;
++-    }
+++    /* 3. get and set the new capture format */
+++    if (s->output_drm) {
+++        ret = ff_v4l2_context_select_drm_format(&s->capture);
+++        if (ret) {
+++            av_log(log_ctx, AV_LOG_ERROR, "select DRM capture format\n");
+++            return ret;
+++        }
+++    } else {
+++        ret = ff_v4l2_context_get_format(&s->capture, 0);
+++        if (ret) {
+++            av_log(log_ctx, AV_LOG_ERROR, "query the new capture format\n");
+++            return ret;
+++        }
++ 
++-    /* 4. set the capture format */
++-    ret = ff_v4l2_context_set_format(&s->capture);
++-    if (ret) {
++-        av_log(log_ctx, AV_LOG_ERROR, "setting capture format\n");
++-        return ret;
+++        ret = ff_v4l2_context_set_format(&s->capture);
+++        if (ret) {
+++            av_log(log_ctx, AV_LOG_ERROR, "setting capture format\n");
+++            return ret;
+++        }
++     }
++ 
+++    ff_v4l2_context_get_selection(&s->capture);
+++    if (s->avctx && s->capture.width > 0 && s->capture.height > 0)
+++        ff_set_dimensions(s->avctx, s->capture.width, s->capture.height);
+++
++     /* 5. complete reinit */
++     s->draining = 0;
++     s->reinit = 0;
++diff --git a/libavcodec/v4l2_m2m.h b/libavcodec/v4l2_m2m.h
++index 4ba33dc..2342909 100644
++--- a/libavcodec/v4l2_m2m.h
+++++ b/libavcodec/v4l2_m2m.h
++@@ -53,6 +53,7 @@ typedef struct V4L2m2mContext {
++     sem_t refsync;
++     atomic_uint refcount;
++     int reinit;
+++    int output_drm;
++ 
++     /* null frame/packet received */
++     int draining;
++diff --git a/libavcodec/v4l2_m2m_dec.c b/libavcodec/v4l2_m2m_dec.c
++index ba1fe76..247725a 100644
++--- a/libavcodec/v4l2_m2m_dec.c
+++++ b/libavcodec/v4l2_m2m_dec.c
++@@ -28,6 +28,7 @@
++ #include "libavutil/opt.h"
++ #include "libavcodec/avcodec.h"
++ #include "codec_internal.h"
+++#include "hwconfig.h"
++ #include "libavcodec/decode.h"
++ 
++ #include "v4l2_context.h"
++@@ -39,7 +40,6 @@ static int v4l2_try_start(AVCodecContext *avctx)
++     V4L2m2mContext *s = ((V4L2m2mPriv*)avctx->priv_data)->context;
++     V4L2Context *const capture = &s->capture;
++     V4L2Context *const output = &s->output;
++-    struct v4l2_selection selection = { 0 };
++     int ret;
++ 
++     /* 1. start the output process */
++@@ -54,33 +54,39 @@ static int v4l2_try_start(AVCodecContext *avctx)
++     if (capture->streamon)
++         return 0;
++ 
++-    /* 2. get the capture format */
++-    capture->format.type = capture->type;
++-    ret = ioctl(s->fd, VIDIOC_G_FMT, &capture->format);
++-    if (ret) {
++-        av_log(avctx, AV_LOG_WARNING, "VIDIOC_G_FMT ioctl\n");
++-        return ret;
++-    }
+++    /* 2. get/select the capture format */
+++    if (s->output_drm) {
+++        if (!capture->buffers) {
+++            ret = ff_v4l2_context_select_drm_format(capture);
+++            if (ret < 0)
+++                return ret;
+++        }
+++    } else {
+++        uint32_t cap_pixfmt;
++ 
++-    /* 2.1 update the AVCodecContext */
++-    avctx->pix_fmt = ff_v4l2_format_v4l2_to_avfmt(capture->format.fmt.pix_mp.pixelformat, AV_CODEC_ID_RAWVIDEO);
++-    capture->av_pix_fmt = avctx->pix_fmt;
++-
++-    /* 3. set the crop parameters */
++-    selection.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
++-    selection.r.height = avctx->coded_height;
++-    selection.r.width = avctx->coded_width;
++-    ret = ioctl(s->fd, VIDIOC_S_SELECTION, &selection);
++-    if (!ret) {
++-        ret = ioctl(s->fd, VIDIOC_G_SELECTION, &selection);
+++        capture->format.type = capture->type;
+++        ret = ioctl(s->fd, VIDIOC_G_FMT, &capture->format);
++         if (ret) {
++-            av_log(avctx, AV_LOG_WARNING, "VIDIOC_G_SELECTION ioctl\n");
++-        } else {
++-            av_log(avctx, AV_LOG_DEBUG, "crop output %dx%d\n", selection.r.width, selection.r.height);
++-            /* update the size of the resulting frame */
++-            capture->height = selection.r.height;
++-            capture->width  = selection.r.width;
+++            av_log(avctx, AV_LOG_WARNING, "VIDIOC_G_FMT ioctl\n");
+++            return ret;
++         }
+++
+++        /* 2.1 update the AVCodecContext */
+++        cap_pixfmt = V4L2_TYPE_IS_MULTIPLANAR(capture->type) ?
+++            capture->format.fmt.pix_mp.pixelformat :
+++            capture->format.fmt.pix.pixelformat;
+++        avctx->pix_fmt = ff_v4l2_format_v4l2_to_avfmt(cap_pixfmt, AV_CODEC_ID_RAWVIDEO);
+++        capture->av_pix_fmt = avctx->pix_fmt;
+++    }
+++
+++    /* 3. query the visible compose crop rectangle */
+++    ff_v4l2_context_get_selection(capture);
+++    if (capture->width > 0 && capture->height > 0 &&
+++        (avctx->width != capture->width || avctx->height != capture->height)) {
+++        ret = ff_set_dimensions(avctx, capture->width, capture->height);
+++        if (ret < 0)
+++            av_log(avctx, AV_LOG_WARNING, "update avcodec dimensions (%dx%d)\n",
+++                   capture->width, capture->height);
++     }
++ 
++     /* 4. init the capture context now that we have the capture format */
++@@ -183,6 +189,10 @@ static av_cold int v4l2_decode_init(AVCodecContext *avctx)
++     V4L2Context *capture, *output;
++     V4L2m2mContext *s;
++     V4L2m2mPriv *priv = avctx->priv_data;
+++    enum AVPixelFormat orig_pix_fmt = avctx->pix_fmt;
+++    enum AVPixelFormat sw_pix_fmt;
+++    enum AVPixelFormat pix_fmts[3];
+++    int n_fmts = 0;
++     int ret;
++ 
++     ret = ff_v4l2_m2m_create_context(priv, &s);
++@@ -203,7 +213,11 @@ static av_cold int v4l2_decode_init(AVCodecContext *avctx)
++     output->av_pix_fmt  = AV_PIX_FMT_NONE;
++ 
++     capture->av_codec_id = AV_CODEC_ID_RAWVIDEO;
++-    capture->av_pix_fmt = avctx->pix_fmt;
+++    if (orig_pix_fmt != AV_PIX_FMT_DRM_PRIME &&
+++        ff_v4l2_format_avfmt_to_v4l2(orig_pix_fmt))
+++        capture->av_pix_fmt = orig_pix_fmt;
+++    else
+++        capture->av_pix_fmt = AV_PIX_FMT_NONE;
++ 
++     s->avctx = avctx;
++     ret = ff_v4l2_m2m_codec_init(priv);
++@@ -212,6 +226,29 @@ static av_cold int v4l2_decode_init(AVCodecContext *avctx)
++         return ret;
++     }
++ 
+++    sw_pix_fmt = capture->av_pix_fmt;
+++    pix_fmts[n_fmts++] = AV_PIX_FMT_DRM_PRIME;
+++    if (sw_pix_fmt != AV_PIX_FMT_NONE && sw_pix_fmt != AV_PIX_FMT_DRM_PRIME)
+++        pix_fmts[n_fmts++] = sw_pix_fmt;
+++    pix_fmts[n_fmts] = AV_PIX_FMT_NONE;
+++
+++    ret = ff_get_format(avctx, pix_fmts);
+++    if (ret < 0)
+++        return ret;
+++
+++    avctx->pix_fmt = ret;
+++    if (orig_pix_fmt != AV_PIX_FMT_NONE && orig_pix_fmt != AV_PIX_FMT_DRM_PRIME)
+++        avctx->sw_pix_fmt = orig_pix_fmt;
+++    else if (sw_pix_fmt != AV_PIX_FMT_NONE && sw_pix_fmt != AV_PIX_FMT_DRM_PRIME)
+++        avctx->sw_pix_fmt = sw_pix_fmt;
+++
+++    if (avctx->pix_fmt == AV_PIX_FMT_DRM_PRIME) {
+++        s->output_drm = 1;
+++        ret = ff_v4l2_context_select_drm_format(capture);
+++        if (ret < 0)
+++            return ret;
+++    }
+++
++     return v4l2_prepare_decoder(s);
++ }
++ 
++@@ -230,6 +267,11 @@ static const AVOption options[] = {
++     { NULL},
++ };
++ 
+++static const AVCodecHWConfigInternal *const v4l2_m2m_hw_configs[] = {
+++    HW_CONFIG_INTERNAL(DRM_PRIME),
+++    NULL
+++};
+++
++ #define M2MDEC_CLASS(NAME) \
++     static const AVClass v4l2_m2m_ ## NAME ## _dec_class = { \
++         .class_name = #NAME "_v4l2m2m_decoder", \
++@@ -254,6 +296,7 @@ static const AVOption options[] = {
++         .p.capabilities = AV_CODEC_CAP_HARDWARE | AV_CODEC_CAP_DELAY | AV_CODEC_CAP_AVOID_PROBING, \
++         .caps_internal  = FF_CODEC_CAP_NOT_INIT_THREADSAFE | \
++                           FF_CODEC_CAP_INIT_CLEANUP, \
+++        .hw_configs     = v4l2_m2m_hw_configs, \
++         .p.wrapper_name = "v4l2m2m", \
++     }
++ 
+diff --git a/board/ugoos/am6b-plus/post-build.sh b/board/ugoos/am6b-plus/post-build.sh
+new file mode 100755
+index 00000000..c24f4d1f
+--- /dev/null
++++ b/board/ugoos/am6b-plus/post-build.sh
+@@ -0,0 +1,32 @@
++#!/usr/bin/env bash
++# SPDX-License-Identifier: GPL-2.0-only
++#
++# Post-build hook for Ugoos AM6B+ Buildroot target.
++# Ensures FAT32 /boot mount entry and headless SSH + /boot/authorized_keys
++# first-boot pickup are cleanly configured (zero baked SSH keys).
++
++set -euo pipefail
++
++TARGET_DIR="$1"
++
++mkdir -p "${TARGET_DIR}/boot"
++if [ -f "${TARGET_DIR}/etc/fstab" ]; then
++    if ! grep -qE '^LABEL=BOOT[[:space:]]+/boot[[:space:]]' "${TARGET_DIR}/etc/fstab"; then
++        printf 'LABEL=BOOT\t/boot\tvfat\tdefaults,nofail\t0\t2\n' >> "${TARGET_DIR}/etc/fstab"
++    fi
++fi
++
++if [ -f "${TARGET_DIR}/usr/local/sbin/am6b-import-boot-ssh-keys.sh" ]; then
++    chmod 0755 "${TARGET_DIR}/usr/local/sbin/am6b-import-boot-ssh-keys.sh"
++fi
++
++# Enable /boot/authorized_keys importer and OpenSSH under systemd.
++WANTS_DIR="${TARGET_DIR}/etc/systemd/system/multi-user.target.wants"
++mkdir -p "${WANTS_DIR}"
++if [ -f "${TARGET_DIR}/etc/systemd/system/am6b-boot-ssh-key.service" ]; then
++    ln -sf /etc/systemd/system/am6b-boot-ssh-key.service \
++        "${WANTS_DIR}/am6b-boot-ssh-key.service"
++fi
++if [ -f "${TARGET_DIR}/usr/lib/systemd/system/sshd.service" ]; then
++    ln -sf /usr/lib/systemd/system/sshd.service "${WANTS_DIR}/sshd.service"
++fi
+diff --git a/board/ugoos/am6b-plus/post-image.sh b/board/ugoos/am6b-plus/post-image.sh
+new file mode 100755
+index 00000000..537379eb
+--- /dev/null
++++ b/board/ugoos/am6b-plus/post-image.sh
+@@ -0,0 +1,19 @@
++#!/usr/bin/env bash
++# SPDX-License-Identifier: GPL-2.0-only
++#
++# Post-image hook for Ugoos AM6B+ Buildroot target.
++# Compiles board/ugoos/am6b-plus/cfgload.cmd into a U-Boot 2015.01 legacy
++# script image and builds an MBR FAT32 (/boot) + ext4 (BR_ROOT) sdcard.img
++# that boots via stock eMMC U-Boot without touching eMMC.
++
++set -euo pipefail
++
++BOARD_DIR=$(dirname -- "$0")
++
++"${HOST_DIR}/bin/mkimage" \
++    -A arm64 -O linux -T script -C none \
++    -n "Ugoos AM6B+ Buildroot cfgload" \
++    -d "${BOARD_DIR}/cfgload.cmd" \
++    "${BINARIES_DIR}/cfgload"
++
++exec support/scripts/genimage.sh -c "${BOARD_DIR}/genimage.cfg"
+diff --git a/board/ugoos/am6b-plus/readme.txt b/board/ugoos/am6b-plus/readme.txt
+new file mode 100644
+index 00000000..7e0fad69
+--- /dev/null
++++ b/board/ugoos/am6b-plus/readme.txt
+@@ -0,0 +1,34 @@
++Ugoos AM6B+ (Amlogic S922X-J / G12B)
++====================================
++
++Minimal mainline Linux v7.2.11+ Buildroot appliance image for the Ugoos AM6B+,
++featuring Panfrost Mali-G52, patched FFmpeg 9.1 V4L2-M2M DRM_PRIME + Amlogic
++AM21C10/AM21C zero-copy decode (zero userspace Dolby Vision code), stock mpv,
++PipeWire/WirePlumber with the UGOOS-AM6B-PLUS ALSA UCM2 profile, HDMI-CEC, and
++non-destructive USB/microSD boot via stock eMMC U-Boot (/cfgload).
++
++How to Build
++------------
++
++    make ugoos_am6b_plus_defconfig
++    make
++
++The flashable MBR image is generated at:
++
++    output/images/sdcard.img
++
++Flashing & Headless SSH First Boot
++----------------------------------
++
++No SSH keys are baked into this image.
++
++1. Write output/images/sdcard.img to a USB stick or microSD card.
++2. Mount the FAT32 BOOT partition and copy your SSH public key(s) into
++   authorized_keys at the root of the BOOT partition.
++3. Boot the Ugoos AM6B+ from USB/microSD. Stock eMMC U-Boot executes /cfgload
++   without modifying eMMC, and am6b-boot-ssh-key.service imports
++   /boot/authorized_keys into /root/.ssh/authorized_keys before sshd starts.
++
++Optional proprietary firmware blobs (such as meson/vdec/g12a_hevc_mmu.bin or
++brcm/brcmfmac43752-sdio.*) are NOT bundled in public images; copy them into
++/lib/firmware on the BR_ROOT partition as needed.
+diff --git a/board/ugoos/am6b-plus/rootfs-overlay/etc/mpv/mpv.conf b/board/ugoos/am6b-plus/rootfs-overlay/etc/mpv/mpv.conf
+new file mode 100644
+index 00000000..aef47339
+--- /dev/null
++++ b/board/ugoos/am6b-plus/rootfs-overlay/etc/mpv/mpv.conf
+@@ -0,0 +1,29 @@
++# Ugoos AM6B+ (Amlogic S922X-J / G12B) zero-copy DRMPRIME mpv configuration.
++# Uses stock Ubuntu Noble mpv (zero mpv patches, zero userspace DV logic):
++#   - Panfrost Mali-G52 renders OSD/subtitles on the primary plane (OSD1).
++#   - Patched FFmpeg v4l2m2m exports zero-copy AM21C10 / AM21C / NV12 DMA-BUFs
++#     directly to the hardware video overlay plane (VD1).
++
++# Video output: direct DRM/KMS + zero-copy V4L2-M2M DRM_PRIME overlay
++vo=gpu
++gpu-context=drm
++hwdec=v4l2m2m
++hwdec-codecs=hevc,h264,vp9,mpeg2video,mpeg4,vc1
++drm-draw-plane=primary
++drm-drmprime-video-plane=overlay
++drm-atomic=yes
++
++# Keep audio clock master so IEC958/HBR bitstream passthrough stays active
++video-sync=audio
++keep-open=no
++fullscreen=yes
++
++# Audio: PipeWire (with UGOOS-AM6B-PLUS UCM2 profile) with ALSA fallback
++ao=pipewire,alsa
++audio-channels=auto-safe
++audio-spdif=ac3,eac3,dts,dts-hd,truehd
++
++# Subtitles and OSD defaults for 10-foot TV viewing
++sub-auto=fuzzy
++osd-font-size=36
++osd-duration=2000
+diff --git a/board/ugoos/am6b-plus/rootfs-overlay/etc/systemd/system/am6b-boot-ssh-key.service b/board/ugoos/am6b-plus/rootfs-overlay/etc/systemd/system/am6b-boot-ssh-key.service
+new file mode 100644
+index 00000000..c93c44de
+--- /dev/null
++++ b/board/ugoos/am6b-plus/rootfs-overlay/etc/systemd/system/am6b-boot-ssh-key.service
+@@ -0,0 +1,13 @@
++[Unit]
++Description=Import SSH authorized_keys from FAT32 /boot partition
++ConditionPathExists=/boot/authorized_keys
++After=local-fs.target boot.mount
++Before=ssh.service sshd.service
++
++[Service]
++Type=oneshot
++ExecStart=/usr/local/sbin/am6b-import-boot-ssh-keys.sh
++RemainAfterExit=yes
++
++[Install]
++WantedBy=multi-user.target
+diff --git a/board/ugoos/am6b-plus/rootfs-overlay/etc/wireplumber/main.lua.d/51-am6b-ucm2.lua b/board/ugoos/am6b-plus/rootfs-overlay/etc/wireplumber/main.lua.d/51-am6b-ucm2.lua
+new file mode 100644
+index 00000000..fda65dde
+--- /dev/null
++++ b/board/ugoos/am6b-plus/rootfs-overlay/etc/wireplumber/main.lua.d/51-am6b-ucm2.lua
+@@ -0,0 +1,39 @@
++-- WirePlumber 0.4 (Ubuntu 24.04 Noble) ALSA UCM2 & IEC958/HBR passthrough
++-- rule for Ugoos AM6B+ (axg-sound-card / UGOOS-AM6B-PLUS).
++-- Works with /usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/{ugoos-am6b-plus,HiFi}.conf:
++--   HDMI1 (hw:0,0) : multi-channel LPCM
++--   HDMI2 (hw:0,1) : IEC958 / 8-channel HBR bitstream passthrough
++--   SPDIF (hw:0,1) : optical TOSLINK S/PDIF
++--   Line  (hw:0,2) : ES8388 3.5 mm analog line out
++
++table.insert(alsa_monitor.rules, {
++  matches = {
++    {
++      { "device.name", "matches", "alsa_card.*" },
++      { "alsa.card_name", "matches", "*UGOOS*AM6B*" },
++    },
++    {
++      { "device.name", "matches", "alsa_card.*" },
++      { "alsa.long_card_name", "matches", "*UGOOS-AM6B-PLUS*" },
++    },
++  },
++  apply_properties = {
++    ["api.alsa.use-ucm"] = true,
++    ["device.profile-set"] = "default.conf",
++  },
++})
++
++table.insert(alsa_monitor.rules, {
++  matches = {
++    {
++      { "node.name", "matches", "alsa_output.*UGOOS*AM6B*" },
++    },
++    {
++      { "node.name", "matches", "alsa_output.*axg-sound-card*" },
++    },
++  },
++  apply_properties = {
++    ["iec958.codecs"] = "[ \"pcm\", \"ac3\", \"eac3\", \"dts\", \"dtshd\", \"truehd\" ]",
++    ["audio.allowed-rates"] = "[ 32000, 44100, 48000, 88200, 96000, 176400, 192000 ]",
++  },
++})
+diff --git a/board/ugoos/am6b-plus/rootfs-overlay/etc/wireplumber/wireplumber.conf.d/51-am6b-ucm2.conf b/board/ugoos/am6b-plus/rootfs-overlay/etc/wireplumber/wireplumber.conf.d/51-am6b-ucm2.conf
+new file mode 100644
+index 00000000..0a2e3341
+--- /dev/null
++++ b/board/ugoos/am6b-plus/rootfs-overlay/etc/wireplumber/wireplumber.conf.d/51-am6b-ucm2.conf
+@@ -0,0 +1,39 @@
++# WirePlumber 0.5+ SPA-JSON ALSA UCM2 & IEC958/HBR passthrough configuration
++# for Ugoos AM6B+ (axg-sound-card / UGOOS-AM6B-PLUS).
++# Forward-compatible companion to main.lua.d/51-am6b-ucm2.lua (WirePlumber 0.4).
++
++monitor.alsa.rules = [
++  {
++    matches = [
++      {
++        device.name = "~alsa_card.*"
++        alsa.card_name = "~.*UGOOS.*AM6B.*"
++      }
++      {
++        device.name = "~alsa_card.*"
++        alsa.long_card_name = "~.*UGOOS-AM6B-PLUS.*"
++      }
++    ]
++    actions = {
++      update-props = {
++        api.alsa.use-ucm = true
++      }
++    }
++  }
++  {
++    matches = [
++      {
++        node.name = "~alsa_output.*UGOOS.*AM6B.*"
++      }
++      {
++        node.name = "~alsa_output.*axg-sound-card.*"
++      }
++    ]
++    actions = {
++      update-props = {
++        iec958.codecs = [ "pcm", "ac3", "eac3", "dts", "dtshd", "truehd" ]
++        audio.allowed-rates = [ 32000, 44100, 48000, 88200, 96000, 176400, 192000 ]
++      }
++    }
++  }
++]
+diff --git a/board/ugoos/am6b-plus/rootfs-overlay/usr/local/sbin/am6b-import-boot-ssh-keys.sh b/board/ugoos/am6b-plus/rootfs-overlay/usr/local/sbin/am6b-import-boot-ssh-keys.sh
+new file mode 100755
+index 00000000..c55e173f
+--- /dev/null
++++ b/board/ugoos/am6b-plus/rootfs-overlay/usr/local/sbin/am6b-import-boot-ssh-keys.sh
+@@ -0,0 +1,43 @@
++#!/usr/bin/env bash
++# SPDX-License-Identifier: GPL-2.0-only
++#
++# Import SSH public keys placed at /boot/authorized_keys (FAT32 boot partition)
++# into /root/.ssh/authorized_keys on boot, enabling headless SSH access on
++# public CI images without baking any SSH keys into the distributed image.
++
++set -euo pipefail
++
++BOOT_KEYS="/boot/authorized_keys"
++ROOT_SSH_DIR="/root/.ssh"
++ROOT_KEYS="${ROOT_SSH_DIR}/authorized_keys"
++
++[ -s "${BOOT_KEYS}" ] || exit 0
++
++mkdir -p -- "${ROOT_SSH_DIR}"
++chown 0:0 "${ROOT_SSH_DIR}"
++chmod 0700 "${ROOT_SSH_DIR}"
++
++touch -- "${ROOT_KEYS}"
++chown 0:0 "${ROOT_KEYS}"
++chmod 0600 "${ROOT_KEYS}"
++
++ADDED=0
++while IFS= read -r raw_line || [ -n "${raw_line}" ]; do
++    line=$(printf '%s' "${raw_line}" | tr -d '\r')
++    case "${line}" in
++        ""|\#*) continue ;;
++        ssh-*|ecdsa-*|sk-*) ;;
++        *) continue ;;
++    esac
++    if ! grep -Fxq -- "${line}" "${ROOT_KEYS}"; then
++        printf '%s\n' "${line}" >> "${ROOT_KEYS}"
++        ADDED=$((ADDED + 1))
++    fi
++done < "${BOOT_KEYS}"
++
++if [ -s "${ROOT_KEYS}" ]; then
++    # Disable Armbian's interactive first-login wizard once key-based SSH is ready.
++    rm -f /root/.not_logged_in_yet
++fi
++
++echo "am6b-import-boot-ssh-keys: imported ${ADDED} new key(s) from ${BOOT_KEYS}"
+diff --git a/board/ugoos/am6b-plus/rootfs-overlay/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/HiFi.conf b/board/ugoos/am6b-plus/rootfs-overlay/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/HiFi.conf
+new file mode 100644
+index 00000000..5d651533
+--- /dev/null
++++ b/board/ugoos/am6b-plus/rootfs-overlay/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/HiFi.conf
+@@ -0,0 +1,94 @@
++# SPDX-License-Identifier: BSD-3-Clause
++# HiFi Use Case for Ugoos AM6B+ (Amlogic S922X-J / G12B)
++
++Syntax 4
++
++SectionVerb {
++	Value {
++		TQ "HiFi"
++	}
++}
++
++SectionDevice."HDMI1" {
++	Comment "HDMI Audio (LPCM)"
++
++	ConflictingDevice [
++		"HDMI2"
++	]
++
++	EnableSequence [
++		cset "name='FRDDR_A SINK 1 SEL' 'OUT 2'"
++		cset "name='TDMOUT_C SRC SEL' 'IN 0'"
++		cset "name='TOHDMITX I2S SRC' 'I2S C'"
++		cset "name='TOHDMITX Switch' on"
++		cset "name='FRDDR_A SRC 1 EN Switch' on"
++	]
++
++	Value {
++		PlaybackPriority 300
++		PlaybackPCM "hw:${CardId},0"
++		PlaybackChannels 2
++	}
++}
++
++SectionDevice."HDMI2" {
++	Comment "HDMI IEC958 / HBR Passthrough"
++
++	ConflictingDevice [
++		"HDMI1"
++		"SPDIF"
++	]
++
++	EnableSequence [
++		cset "name='FRDDR_B SINK 1 SEL' 'OUT 4'"
++		cset "name='SPDIFOUT_B SRC SEL' 'IN 1'"
++		cset "name='SPDIFOUT_B Playback Switch' on"
++		cset "name='TOHDMITX SPDIF SRC' 'SPDIF B'"
++		cset "name='TOHDMITX Switch' on"
++		cset "name='FRDDR_B SRC 1 EN Switch' on"
++	]
++
++	Value {
++		PlaybackPriority 200
++		PlaybackPCM "hw:${CardId},1"
++		PlaybackChannels 2
++	}
++}
++
++SectionDevice."SPDIF" {
++	Comment "Optical S/PDIF (TOSLINK)"
++
++	ConflictingDevice [
++		"HDMI2"
++	]
++
++	EnableSequence [
++		cset "name='FRDDR_B SINK 1 SEL' 'OUT 3'"
++		cset "name='SPDIFOUT_A SRC SEL' 'IN 1'"
++		cset "name='SPDIFOUT_A Playback Switch' on"
++		cset "name='FRDDR_B SRC 1 EN Switch' on"
++	]
++
++	Value {
++		PlaybackPriority 150
++		PlaybackPCM "hw:${CardId},1"
++		PlaybackChannels 2
++	}
++}
++
++SectionDevice."Line" {
++	Comment "3.5mm Analog Line Out (ES8388)"
++
++	EnableSequence [
++		cset "name='FRDDR_C SINK 1 SEL' 'OUT 1'"
++		cset "name='TDMOUT_B SRC SEL' 'IN 2'"
++		cset "name='FRDDR_C SRC 1 EN Switch' on"
++	]
++
++	Value {
++		PlaybackPriority 100
++		PlaybackPCM "hw:${CardId},2"
++		PlaybackChannels 2
++		PlaybackMixerElem "PCM"
++	}
++}
+diff --git a/board/ugoos/am6b-plus/rootfs-overlay/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/ugoos-am6b-plus.conf b/board/ugoos/am6b-plus/rootfs-overlay/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/ugoos-am6b-plus.conf
+new file mode 100644
+index 00000000..40d0d55a
+--- /dev/null
++++ b/board/ugoos/am6b-plus/rootfs-overlay/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/ugoos-am6b-plus.conf
+@@ -0,0 +1,64 @@
++# SPDX-License-Identifier: BSD-3-Clause
++# Use Case Configuration for Ugoos AM6B+ (Amlogic S922X-J / G12B)
++
++Syntax 4
++
++Comment "Ugoos AM6B+ (Amlogic S922X-J / G12B)"
++
++SectionUseCase."HiFi" {
++	File "/Amlogic/ugoos-am6b-plus/HiFi.conf"
++	Comment "Default (HDMI, Optical S/PDIF, 3.5mm Line Out)"
++}
++
++FixedBootSequence [
++	# Reset unused front-end FIFO source enables
++	cset "name='FRDDR_A SRC 1 EN Switch' off"
++	cset "name='FRDDR_A SRC 2 EN Switch' off"
++	cset "name='FRDDR_A SRC 3 EN Switch' off"
++	cset "name='FRDDR_B SRC 1 EN Switch' off"
++	cset "name='FRDDR_B SRC 2 EN Switch' off"
++	cset "name='FRDDR_B SRC 3 EN Switch' off"
++	cset "name='FRDDR_C SRC 1 EN Switch' off"
++	cset "name='FRDDR_C SRC 2 EN Switch' off"
++	cset "name='FRDDR_C SRC 3 EN Switch' off"
++
++	# Front-end 0 (FRDDR_A) -> TDMOUT_C -> TOHDMITX I2S C (up to 8ch LPCM)
++	cset "name='FRDDR_A SINK 1 SEL' 'OUT 2'"
++	cset "name='TDMOUT_C SRC SEL' 'IN 0'"
++	cset "name='TOHDMITX I2S SRC' 'I2S C'"
++	cset "name='TOHDMITX Switch' on"
++	cset "name='FRDDR_A SRC 1 EN Switch' on"
++
++	# Front-end 1 (FRDDR_B) -> SPDIFOUT_B (HDMI IEC958 / 8ch HBR) by default;
++	# Optical TOSLINK (SPDIFOUT_A) shares FRDDR_B via ConflictingDevice.
++	cset "name='FRDDR_B SINK 1 SEL' 'OUT 4'"
++	cset "name='SPDIFOUT_B SRC SEL' 'IN 1'"
++	cset "name='SPDIFOUT_B Playback Switch' on"
++	cset "name='SPDIFOUT_A SRC SEL' 'IN 1'"
++	cset "name='SPDIFOUT_A Playback Switch' on"
++	cset "name='TOHDMITX SPDIF SRC' 'SPDIF B'"
++	cset "name='FRDDR_B SRC 1 EN Switch' on"
++
++	# Front-end 2 (FRDDR_C) -> TDMOUT_B -> ES8388 3.5mm Analog Line Out
++	cset "name='FRDDR_C SINK 1 SEL' 'OUT 1'"
++	cset "name='TDMOUT_B SRC SEL' 'IN 2'"
++	cset "name='FRDDR_C SRC 1 EN Switch' on"
++]
++
++BootSequence [
++	# Bring Everest ES8388 out of hardware reset mute (-96 dB DAC / -30 dB out)
++	# PCM Volume: 0..192 (-96.00..0.00 dB, 0.50 dB/step) -> 192 = 0 dB
++	# Output 1/2 Playback Volume: 0..36 (-30.00..+6.00 dB, 1 dB/step) -> 30 = 0 dB
++	cset "name='PCM Volume' 192,192"
++	cset "name='Output 1 Playback Volume' 30,30"
++	cset "name='Output 2 Playback Volume' 30,30"
++	cset "name='DAC Deemphasis Switch' off"
++
++	# Keep stereo separation clean and disable analog bypass paths
++	cset "name='Left Mixer Right Playback Switch' off"
++	cset "name='Right Mixer Left Playback Switch' off"
++	cset "name='Left Mixer Left Bypass Switch' off"
++	cset "name='Left Mixer Right Bypass Switch' off"
++	cset "name='Right Mixer Left Bypass Switch' off"
++	cset "name='Right Mixer Right Bypass Switch' off"
++]
+diff --git a/board/ugoos/am6b-plus/rootfs-overlay/usr/share/alsa/ucm2/conf.d/axg-sound-card/UGOOS-AM6B-PLUS.conf b/board/ugoos/am6b-plus/rootfs-overlay/usr/share/alsa/ucm2/conf.d/axg-sound-card/UGOOS-AM6B-PLUS.conf
+new file mode 120000
+index 00000000..0a5f2dec
+--- /dev/null
++++ b/board/ugoos/am6b-plus/rootfs-overlay/usr/share/alsa/ucm2/conf.d/axg-sound-card/UGOOS-AM6B-PLUS.conf
+@@ -0,0 +1 @@
++../../Amlogic/ugoos-am6b-plus/ugoos-am6b-plus.conf
+\ No newline at end of file
+diff --git a/configs/ugoos_am6b_plus_defconfig b/configs/ugoos_am6b_plus_defconfig
+new file mode 100644
+index 00000000..16bf251a
+--- /dev/null
++++ b/configs/ugoos_am6b_plus_defconfig
+@@ -0,0 +1,75 @@
++# Architecture: Amlogic S922X-J (quad Cortex-A73 + dual Cortex-A53)
++BR2_aarch64=y
++BR2_cortex_a73_a53=y
++
++# Toolchain: glibc + C++ + Linux 7.2 headers (matching S922X-J/linux v7.2.11)
++BR2_TOOLCHAIN_BUILDROOT_GLIBC=y
++BR2_PACKAGE_HOST_LINUX_HEADERS_CUSTOM_7_2=y
++BR2_TOOLCHAIN_BUILDROOT_CXX=y
++
++# System configuration (systemd + headless SSH with /boot/authorized_keys drop-in)
++BR2_INIT_SYSTEMD=y
++BR2_TARGET_GENERIC_HOSTNAME="ugoos-am6b-plus"
++BR2_TARGET_GENERIC_ISSUE="Welcome to S922X-J Buildroot (Ugoos AM6B+)"
++BR2_TARGET_GENERIC_GETTY_PORT="ttyAML0"
++BR2_TARGET_GENERIC_GETTY_BAUDRATE_115200=y
++BR2_SYSTEM_DHCP="eth0"
++BR2_GLOBAL_PATCH_DIR="board/ugoos/am6b-plus/patches"
++BR2_ROOTFS_OVERLAY="board/ugoos/am6b-plus/rootfs-overlay"
++BR2_ROOTFS_POST_BUILD_SCRIPT="board/ugoos/am6b-plus/post-build.sh"
++BR2_ROOTFS_POST_IMAGE_SCRIPT="board/ugoos/am6b-plus/post-image.sh"
++
++# Linux kernel: S922X-J/linux (mainline v7.2.11 + AM6B+ 74-patch series)
++BR2_LINUX_KERNEL=y
++BR2_LINUX_KERNEL_CUSTOM_GIT=y
++BR2_LINUX_KERNEL_CUSTOM_REPO_URL="https://github.com/S922X-J/linux.git"
++BR2_LINUX_KERNEL_CUSTOM_REPO_VERSION="am6b-v7.2.11"
++BR2_LINUX_KERNEL_USE_ARCH_DEFAULT_CONFIG=y
++BR2_LINUX_KERNEL_CONFIG_FRAGMENT_FILES="board/ugoos/am6b-plus/linux.fragment"
++BR2_LINUX_KERNEL_DTS_SUPPORT=y
++BR2_LINUX_KERNEL_INTREE_DTS_NAME="amlogic/meson-g12b-ugoos-am6b-plus"
++BR2_LINUX_KERNEL_INSTALL_TARGET=y
++
++# GPU & DRM/KMS (Panfrost Mali-G52 + libdrm)
++BR2_PACKAGE_LIBDRM=y
++BR2_PACKAGE_LIBDRM_INSTALL_TESTS=y
++BR2_PACKAGE_MESA3D=y
++BR2_PACKAGE_MESA3D_GALLIUM_DRIVER_PANFROST=y
++BR2_PACKAGE_MESA3D_OPENGL_EGL=y
++BR2_PACKAGE_MESA3D_OPENGL_ES=y
++
++# Hardware video decode & playback (zero DV code in userspace)
++BR2_PACKAGE_LIBV4L=y
++BR2_PACKAGE_LIBV4L_UTILS=y
++BR2_PACKAGE_FFMPEG=y
++BR2_PACKAGE_FFMPEG_GPL=y
++BR2_PACKAGE_FFMPEG_FFMPEG=y
++BR2_PACKAGE_FFMPEG_FFPROBE=y
++BR2_PACKAGE_FFMPEG_SWSCALE=y
++BR2_PACKAGE_FFMPEG_EXTRACONF="--enable-v4l2-m2m"
++BR2_PACKAGE_MPV=y
++
++# Audio (PipeWire + WirePlumber + ALSA UCM2 UGOOS-AM6B-PLUS) & HDMI-CEC
++BR2_PACKAGE_ALSA_LIB=y
++BR2_PACKAGE_ALSA_LIB_UCM=y
++BR2_PACKAGE_ALSA_UTILS=y
++BR2_PACKAGE_ALSA_UTILS_ALSACTL=y
++BR2_PACKAGE_ALSA_UTILS_AMIXER=y
++BR2_PACKAGE_ALSA_UTILS_APLAY=y
++BR2_PACKAGE_ALSA_UTILS_ALSAUCM=y
++BR2_PACKAGE_PIPEWIRE=y
++BR2_PACKAGE_WIREPLUMBER=y
++BR2_PACKAGE_LIBCEC=y
++
++# Headless networking & SSH
++BR2_PACKAGE_OPENSSH=y
++
++# Rootfs & non-destructive MBR FAT32/ext4 USB image generation
++BR2_TARGET_ROOTFS_EXT2=y
++BR2_TARGET_ROOTFS_EXT2_4=y
++BR2_TARGET_ROOTFS_EXT2_LABEL="BR_ROOT"
++BR2_TARGET_ROOTFS_EXT2_SIZE="1024M"
++BR2_PACKAGE_HOST_DOSFSTOOLS=y
++BR2_PACKAGE_HOST_GENIMAGE=y
++BR2_PACKAGE_HOST_MTOOLS=y
++BR2_PACKAGE_HOST_UBOOT_TOOLS=y

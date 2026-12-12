@@ -13,7 +13,10 @@ Key board specifics compared to the earlier Ugoos AM6:
 - Fixed 800 mV VDD_EE regulator wired to &mali (mali-supply) matching
   bootloader CONFIG_VDDEE_INIT_VOLTAGE and gpu_opp_table.
 - Reserved ramoops region at 0x07400000 (1 MiB) for pstore panic and
-  console logs across warm reboots.
+  console logs across warm reboots, plus a 768 MiB reusable linux,cma
+  override (up from meson-g12-common.dtsi's 256 MiB) so 4K 10-bit HEVC
+  base-layer, 1080p10 Dolby Vision FEL enhancement-layer, and 4K AFBC
+  OSD scanout buffers coexist with headroom on 4 GiB RAM.
 - USB3 power enable on &gpio_ao GPIOAO_7 and USB2 power on GPIOA_8,
   with regulator-always-on on vcc_5v and usb1_pow (and regulator-boot-on
   on usb_pwr_en) to prevent regulator_init_complete VBUS drops.
@@ -32,8 +35,8 @@ Key board specifics compared to the earlier Ugoos AM6:
 Assisted-by: Antigravity:gemini-4-neon-high
 ---
  arch/arm64/boot/dts/amlogic/Makefile          |   1 +
- .../amlogic/meson-g12b-ugoos-am6b-plus.dts    | 681 ++++++++++++++++++
- 2 files changed, 682 insertions(+)
+ .../amlogic/meson-g12b-ugoos-am6b-plus.dts    | 690 ++++++++++++++++++
+ 2 files changed, 691 insertions(+)
  create mode 100644 arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
 
 diff --git a/arch/arm64/boot/dts/amlogic/Makefile b/arch/arm64/boot/dts/amlogic/Makefile
@@ -50,10 +53,10 @@ index 57bc440fa55c..4bd7927db4a9 100644
  dtb-$(CONFIG_ARCH_MESON) += meson-gxbb-nexbox-a95x.dtb
 diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts b/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
 new file mode 100644
-index 000000000000..853239a07811
+index 000000000000..26f813b5b71f
 --- /dev/null
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
-@@ -0,0 +1,681 @@
+@@ -0,0 +1,690 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Copyright (c) 2019 BayLibre, SAS
@@ -98,6 +101,15 @@ index 000000000000..853239a07811
 +			reg = <0x0 0x07400000 0x0 0x100000>;
 +			record-size = <0x8000>;
 +			console-size = <0x4000>;
++		};
++
++		/*
++		 * Override meson-g12-common.dtsi's 256 MiB CMA default to
++		 * 768 MiB reusable on 4 GiB RAM so 4K 10-bit HEVC BL +
++		 * 1080p10 DV FEL EL + 4K AFBC OSD fit with headroom.
++		 */
++		linux,cma {
++			size = <0x0 0x30000000>;
 +		};
 +	};
 +

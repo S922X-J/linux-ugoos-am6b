@@ -14,9 +14,10 @@ with explicit DOVI_MODE / DOVI_RPU / HDR10PLUS_METADATA UAPI callers:
 - Attach refcounted struct meson_vdec_frame_meta to a custom VD1 plane
   state (meson_overlay_plane_state) on PRIME-imported dma_buf flips,
   keeping EL CMA buffers pinned across the full VSYNC scanout lifetime.
-- Program VD2 AFBCD1 scatter shadow state directly from meta->el_buf in
-  meson_overlay_atomic_update() when explicit userspace VD2 is idle, and
-  tear it down cleanly on non-FEL transitions or VD1 disable.
+- Program VD2 AFBCD1 scatter shadow state (including VIU_VD2_FMT_W)
+  directly from meta->el_buf in meson_overlay_atomic_update() when
+  explicit userspace VD2 is idle, and tear it down cleanly on non-FEL
+  transitions or VD1 disable.
 - Resolve effective_dovi_mode in meson_mode_config_atomic_check() (with
   explicit UAPI always taking precedence), preferring TV-LED when the
   sink VSVDB advertises standard mode or LLDV-YUV422 otherwise. Set
@@ -33,12 +34,11 @@ with explicit DOVI_MODE / DOVI_RPU / HDR10PLUS_METADATA UAPI callers:
   and meson_dovi_select_auto_mode() so non-DV builds link cleanly.
 
 Verification:
-- Verified aarch64 GCC 16.2 W=1 compilation (0 errors, 0 warnings) of
-  meson-vdec-sideband.o, meson-vdec.o, and meson-drm.o, plus acyclic
-  symbol linkage via nm.
-- Verified checkpatch.pl --strict (0 style errors, 0 warnings, 0 checks)
-  and 73/73 zero-fuzz/zero-offset series apply.
-- Live AM6B+ TV playback tests pending.
+- Verified aarch64 GCC 16.2 W=1 compilation (0 errors, 0 warnings) and
+  live Ugoos AM6B+ LG OLED TV-LED playback via stock mpv across DV P8.1,
+  DV P5 IPT-PQ, HDR10+-to-DV P8.1, DV P7.6 MEL, 1080p Auto-FEL pattern,
+  and 4K DV P7.6 FEL (Saving Private Ryan; holding VD2 across transient
+  single-frame EL misses to avoid ~1 s black flashes is a follow-up).
 
 Assisted-by: Antigravity:gemini-4-neon-high
 ---
@@ -50,12 +50,12 @@ Assisted-by: Antigravity:gemini-4-neon-high
  drivers/gpu/drm/meson/meson_drv.h          |   2 +
  drivers/gpu/drm/meson/meson_encoder_hdmi.c |   7 +
  drivers/gpu/drm/meson/meson_encoder_hdmi.h |   1 +
- drivers/gpu/drm/meson/meson_overlay.c      | 223 ++++++++++-
+ drivers/gpu/drm/meson/meson_overlay.c      | 224 ++++++++++-
  drivers/gpu/drm/meson/meson_overlay.h      |   7 +
- 10 files changed, 695 insertions(+), 77 deletions(-)
+ 10 files changed, 696 insertions(+), 77 deletions(-)
 
 diff --git a/drivers/gpu/drm/meson/meson_crtc.c b/drivers/gpu/drm/meson/meson_crtc.c
-index b0a215c4481f..c93971d0ab6b 100644
+index 76a0e454ef16..ba225447969b 100644
 --- a/drivers/gpu/drm/meson/meson_crtc.c
 +++ b/drivers/gpu/drm/meson/meson_crtc.c
 @@ -12,7 +12,9 @@
@@ -795,10 +795,10 @@ index 41d2b28a4eb7..769b021c5d27 100644
  			}
  		}
 diff --git a/drivers/gpu/drm/meson/meson_drv.h b/drivers/gpu/drm/meson/meson_drv.h
-index 083fa33851b1..6c3984fada44 100644
+index 5efa888897b7..8db1844624eb 100644
 --- a/drivers/gpu/drm/meson/meson_drv.h
 +++ b/drivers/gpu/drm/meson/meson_drv.h
-@@ -164,6 +164,8 @@ struct meson_drm {
+@@ -165,6 +165,8 @@ struct meson_drm {
  		bool vd2_enabled;
  		bool vd2_commit;
  		bool vd2_afbc;
@@ -838,7 +838,7 @@ index cbe3e4b43967..50ea6c37827e 100644
  
  #endif /* __MESON_ENCODER_HDMI_H */
 diff --git a/drivers/gpu/drm/meson/meson_overlay.c b/drivers/gpu/drm/meson/meson_overlay.c
-index a8b1c31a0073..fc55a6ff9dcf 100644
+index 23e9da689322..04f91cff418c 100644
 --- a/drivers/gpu/drm/meson/meson_overlay.c
 +++ b/drivers/gpu/drm/meson/meson_overlay.c
 @@ -6,6 +6,8 @@
@@ -850,7 +850,7 @@ index a8b1c31a0073..fc55a6ff9dcf 100644
  
  #include <drm/drm_atomic.h>
  #include <drm/drm_atomic_helper.h>
-@@ -166,6 +168,177 @@ struct meson_overlay {
+@@ -166,6 +168,178 @@ struct meson_overlay {
  };
  #define to_meson_overlay(x) container_of(x, struct meson_overlay, base)
  
@@ -1015,7 +1015,8 @@ index a8b1c31a0073..fc55a6ff9dcf 100644
 +	priv->viu.vd2_if0_gen_reg2 = 0;
 +	priv->viu.vd2_if0_canvas0 = 0;
 +	priv->viu.viu_vd2_fmt_ctrl = 0;
-+	priv->viu.viu_vd2_fmt_w = 0;
++	priv->viu.viu_vd2_fmt_w = VD_H_WIDTH(src_w) |
++				  VD_V_WIDTH(DIV_ROUND_UP(src_w, 2));
 +	priv->viu.vd2_planes = 1;
 +	priv->viu.vd2_addr0 = el->paddr;
 +	priv->viu.vd2_afbc_head_addr = el->paddr >> 4;
@@ -1028,7 +1029,7 @@ index a8b1c31a0073..fc55a6ff9dcf 100644
  #define FRAC_16_16(mult, div)    (((mult) << 16) / (div))
  
  static int meson_overlay_atomic_check(struct drm_plane *plane,
-@@ -559,6 +732,8 @@ static void meson_overlay_atomic_update(struct drm_plane *plane,
+@@ -559,6 +733,8 @@ static void meson_overlay_atomic_update(struct drm_plane *plane,
  									   plane);
  	struct drm_framebuffer *fb = new_state->fb;
  	struct meson_drm *priv = meson_overlay->priv;
@@ -1037,7 +1038,7 @@ index a8b1c31a0073..fc55a6ff9dcf 100644
  	struct drm_gem_dma_object *gem;
  	unsigned long flags;
  	bool interlace_mode;
-@@ -742,6 +917,27 @@ static void meson_overlay_atomic_update(struct drm_plane *plane,
+@@ -744,6 +920,27 @@ static void meson_overlay_atomic_update(struct drm_plane *plane,
  
  	priv->viu.vd1_enabled = true;
  
@@ -1065,7 +1066,7 @@ index a8b1c31a0073..fc55a6ff9dcf 100644
  	spin_unlock_irqrestore(&priv->drm->event_lock, flags);
  
  	DRM_DEBUG_DRIVER("\n");
-@@ -753,6 +949,7 @@ static void meson_overlay_atomic_disable(struct drm_plane *plane,
+@@ -755,6 +952,7 @@ static void meson_overlay_atomic_disable(struct drm_plane *plane,
  	struct meson_overlay *meson_overlay = to_meson_overlay(plane);
  	struct meson_drm *priv = meson_overlay->priv;
  	unsigned long flags;
@@ -1073,7 +1074,7 @@ index a8b1c31a0073..fc55a6ff9dcf 100644
  
  	DRM_DEBUG_DRIVER("\n");
  
-@@ -760,6 +957,16 @@ static void meson_overlay_atomic_disable(struct drm_plane *plane,
+@@ -762,6 +960,16 @@ static void meson_overlay_atomic_disable(struct drm_plane *plane,
  	priv->viu.vd1_enabled = false;
  	priv->viu.vd1_commit = false;
  	priv->viu.vd1_afbc = false;
@@ -1090,7 +1091,7 @@ index a8b1c31a0073..fc55a6ff9dcf 100644
  	spin_unlock_irqrestore(&priv->drm->event_lock, flags);
  
  	/* Disable VD1 */
-@@ -768,9 +975,13 @@ static void meson_overlay_atomic_disable(struct drm_plane *plane,
+@@ -770,9 +978,13 @@ static void meson_overlay_atomic_disable(struct drm_plane *plane,
  		writel_relaxed(0, priv->io_base + _REG(VD1_BLEND_SRC_CTRL));
  		writel_relaxed(0, priv->io_base + _REG(VD1_IF0_GEN_REG + 0x17b0));
  		writel_relaxed(0, priv->io_base + _REG(VD1_AFBCD0_MISC_CTRL));
@@ -1105,7 +1106,7 @@ index a8b1c31a0073..fc55a6ff9dcf 100644
  		}
  	} else {
  		writel_bits_relaxed(VPP_VD1_POSTBLEND | VPP_VD1_PREBLEND, 0,
-@@ -837,9 +1048,9 @@ static const struct drm_plane_funcs meson_overlay_funcs = {
+@@ -839,9 +1051,9 @@ static const struct drm_plane_funcs meson_overlay_funcs = {
  	.update_plane		= drm_atomic_helper_update_plane,
  	.disable_plane		= drm_atomic_helper_disable_plane,
  	.destroy		= drm_plane_cleanup,
@@ -1118,7 +1119,7 @@ index a8b1c31a0073..fc55a6ff9dcf 100644
  	.format_mod_supported   = meson_overlay_format_mod_supported,
  };
  
-@@ -912,6 +1123,8 @@ static void meson_vd2_atomic_disable(struct drm_plane *plane,
+@@ -914,6 +1126,8 @@ static void meson_vd2_atomic_disable(struct drm_plane *plane,
  	priv->viu.vd2_enabled = false;
  	priv->viu.vd2_commit = false;
  	priv->viu.vd2_afbc = false;
@@ -1127,7 +1128,7 @@ index a8b1c31a0073..fc55a6ff9dcf 100644
  	priv->viu.vd2_width = 0;
  	priv->viu.vd2_height = 0;
  	spin_unlock_irqrestore(&priv->drm->event_lock, flags);
-@@ -1177,6 +1390,8 @@ static void meson_vd2_atomic_update(struct drm_plane *plane,
+@@ -1180,6 +1394,8 @@ static void meson_vd2_atomic_update(struct drm_plane *plane,
  	}
  
  	priv->viu.vd2_enabled = true;

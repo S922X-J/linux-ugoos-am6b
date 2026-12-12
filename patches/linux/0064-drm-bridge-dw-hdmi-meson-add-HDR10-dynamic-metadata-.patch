@@ -24,7 +24,7 @@ Assisted-by: Antigravity:gemini-4-neon-high
  3 files changed, 221 insertions(+), 12 deletions(-)
 
 diff --git a/drivers/gpu/drm/meson/meson_crtc.c b/drivers/gpu/drm/meson/meson_crtc.c
-index 6c54e6db00fd..94f6c1d032fc 100644
+index 2db15ba8b61b..76a0e454ef16 100644
 --- a/drivers/gpu/drm/meson/meson_crtc.c
 +++ b/drivers/gpu/drm/meson/meson_crtc.c
 @@ -11,6 +11,7 @@
@@ -279,7 +279,7 @@ index 6c54e6db00fd..94f6c1d032fc 100644
  	.atomic_begin	= meson_crtc_atomic_begin,
  	.atomic_flush	= meson_crtc_atomic_flush,
  	.atomic_enable	= meson_crtc_atomic_enable,
-@@ -1159,6 +1283,14 @@ int meson_crtc_create(struct meson_drm *priv)
+@@ -1176,6 +1300,14 @@ int meson_crtc_create(struct meson_drm *priv)
  		drm_crtc_helper_add(crtc, &meson_crtc_helper_funcs);
  	}
  
@@ -295,10 +295,10 @@ index 6c54e6db00fd..94f6c1d032fc 100644
  
  	return 0;
 diff --git a/drivers/gpu/drm/meson/meson_drv.h b/drivers/gpu/drm/meson/meson_drv.h
-index 95b5d64ead77..083fa33851b1 100644
+index ba45fac83cef..5efa888897b7 100644
 --- a/drivers/gpu/drm/meson/meson_drv.h
 +++ b/drivers/gpu/drm/meson/meson_drv.h
-@@ -222,6 +222,7 @@ struct meson_drm {
+@@ -223,6 +223,7 @@ struct meson_drm {
  	} afbcd;
  
  	struct meson_dovi_ctx *dovi;

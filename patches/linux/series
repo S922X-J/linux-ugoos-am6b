@@ -70,6 +70,6 @@
 0070-drm-meson-add-integer-only-HDR10-to-Dolby-Vision-P8..patch
 0071-media-meson-vdec-extract-DV-RPU-FEL-and-HDR10-sideba.patch
 0072-drm-meson-add-transparent-auto-DV-auto-FEL-and-HDR10.patch
-0073-media-meson-vdec-add-MPEG-4-Part-2-and-H.263-decoder.patch
+0073-media-meson-vdec-add-MPEG-4-Part-2-decoder.patch
 0074-drm-meson-add-10-bit-ABGR2101010-and-XBGR2101010-OSD.patch
 0075-drm-panfrost-add-contiguous-scanout-BO-flag-and-time.patch

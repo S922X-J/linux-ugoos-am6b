@@ -14,10 +14,10 @@ Signed-off-by: Steve Hay <github@stevenhay.com>
  1 file changed, 10 insertions(+), 1 deletion(-)
 
 diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts b/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
-index 71a2f32c9797..93adce6536f9 100644
+index 657fd15d1ca3..ffc4a9c52423 100644
 --- a/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
-@@ -357,7 +357,7 @@ codec {
+@@ -366,7 +366,7 @@ codec {
  			};
  		};
  
@@ -26,7 +26,7 @@ index 71a2f32c9797..93adce6536f9 100644
  		dai-link-7 {
  			sound-dai = <&tohdmitx TOHDMITX_I2S_OUT>;
  
-@@ -365,7 +365,16 @@ codec {
+@@ -374,7 +374,16 @@ codec {
  				sound-dai = <&hdmi_tx 0>;
  			};
  		};

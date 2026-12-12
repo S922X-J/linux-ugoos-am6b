@@ -19,9 +19,9 @@ Key board specifics compared to the earlier Ugoos AM6:
   on usb_pwr_en) to prevent regulator_init_complete VBUS drops.
 - Realtek RTL8211F Gigabit Ethernet PHY on ext_mdio@0 (polled link state;
   MAC_INTR is not wired on AM6B+).
-- Broadcom BCM43752 (AP6275S) SDIO Wi-Fi (in-band cap-sdio-irq, no-mmc,
-  no-sd, power-on on GPIOAO_10) plus UART-A Bluetooth with GPIOX_19
-  device-wake.
+- Broadcom BCM43752 (AP6275S) SDIO Wi-Fi (no-mmc, no-sd, power-on on
+  GPIOAO_10) plus UART-A Bluetooth with GPIOX_19 device-wake and
+  vddao_3v3/vddao_1v8 vbat/vddio supplies.
 - I2C3 peripherals: Haoyu HYM8563 RTC at 0x51 and Everest ES8388 analog
   audio codec at 0x10 on TDM_B with GPIOAO_2 simple-audio-amplifier
   analog unmute control (plus 8ch HDMI I2S on TDM_C and optical S/PDIF
@@ -29,21 +29,15 @@ Key board specifics compared to the earlier Ugoos AM6:
 - Power LED on GPIOC_7, status LED on GPIOAO_11, power button on
   GPIOAO_6, and eMMC HS200 at 200 MHz.
 
-Verification: Board boot, EAS energy model, and Panfrost mali-supply
-were verified live on AM6B+ (Armbian Noble USB); newly added analog_amp
-(GPIOAO_2) and sd_emmc_a cap-sdio-irq/no-mmc/no-sd hunks are verified
-via checkpatch.pl --strict and zero-fuzz apply, with CHECK_DTBS=y and
-live AM6B+ verification pending.
-
 Assisted-by: Antigravity:gemini-4-neon-high
 ---
  arch/arm64/boot/dts/amlogic/Makefile          |   1 +
- .../amlogic/meson-g12b-ugoos-am6b-plus.dts    | 680 ++++++++++++++++++
- 2 files changed, 681 insertions(+)
+ .../amlogic/meson-g12b-ugoos-am6b-plus.dts    | 681 ++++++++++++++++++
+ 2 files changed, 682 insertions(+)
  create mode 100644 arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
 
 diff --git a/arch/arm64/boot/dts/amlogic/Makefile b/arch/arm64/boot/dts/amlogic/Makefile
-index 57bc440..4bd7927 100644
+index 57bc440fa55c..4bd7927db4a9 100644
 --- a/arch/arm64/boot/dts/amlogic/Makefile
 +++ b/arch/arm64/boot/dts/amlogic/Makefile
 @@ -40,6 +40,7 @@ dtb-$(CONFIG_ARCH_MESON) += meson-g12b-radxa-zero2.dtb
@@ -56,10 +50,10 @@ index 57bc440..4bd7927 100644
  dtb-$(CONFIG_ARCH_MESON) += meson-gxbb-nexbox-a95x.dtb
 diff --git a/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts b/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
 new file mode 100644
-index 0000000..bf31f62
+index 000000000000..853239a07811
 --- /dev/null
 +++ b/arch/arm64/boot/dts/amlogic/meson-g12b-ugoos-am6b-plus.dts
-@@ -0,0 +1,680 @@
+@@ -0,0 +1,681 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Copyright (c) 2019 BayLibre, SAS
@@ -603,7 +597,6 @@ index 0000000..bf31f62
 +
 +	bus-width = <4>;
 +	cap-sd-highspeed;
-+	cap-sdio-irq;
 +	no-mmc;
 +	no-sd;
 +	sd-uhs-sdr12;
@@ -718,6 +711,8 @@ index 0000000..bf31f62
 +		max-speed = <2000000>;
 +		clocks = <&wifi32k>;
 +		clock-names = "lpo";
++		vbat-supply = <&vddao_3v3>;
++		vddio-supply = <&vddao_1v8>;
 +	};
 +};
 +

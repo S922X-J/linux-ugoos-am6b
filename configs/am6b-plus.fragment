@@ -62,5 +62,16 @@ CONFIG_IR_NEC_DECODER=y
 # Simple GPIO audio amplifier driver for GPIOAO_2 analog line-out unmute.
 CONFIG_SND_SOC_SIMPLE_AMPLIFIER=m
 
+# Ubuntu 24.04 Noble / systemd / PipeWire / BLE HID runtime essentials missing
+# from arm64 defconfig (silences systemd SO_PASSSEC & yama/ptrace_scope errors,
+# enables systemd-oomd PSI, BlueZ HoG BLE remotes, uinput, and PipeWire hrtimer).
+CONFIG_SECURITY=y
+CONFIG_SECURITY_NETWORK=y
+CONFIG_SECURITY_YAMA=y
+CONFIG_PSI=y
+CONFIG_UHID=m
+CONFIG_INPUT_UINPUT=m
+CONFIG_SND_HRTIMER=m
+
 # Enable clean-room G12A/G12B Dolby Vision RPU/display engine in drm/meson.
 CONFIG_DRM_MESON_DOVI=y

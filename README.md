@@ -26,16 +26,16 @@ USB boot with zero eMMC modification):
   - DV -> HDR10 fallback (ST 2084 + Dynamic HDR DRM InfoFrame)
   - Clean SDR baseline restore on teardown
 - **Hardware & Subsystem Parity (live-verified on Armbian Noble):**
-  - **Storage:** eMMC HS200 `165 MB/s` sequential read (`0067` `meson-gx` MMC
-    descriptor-chain completion fix), microSD UHS-I, USB 3.0 xHCI
+  - **Storage:** eMMC HS200 `165 MB/s` sequential read (vanilla `v7.2.11`
+    `meson-gx-mmc`), microSD UHS-I, USB 3.0 xHCI
   - **GPU / CPU / Thermal:** Panfrost Mali-G52 (zero dummy-regulator warnings),
-    A53+A73 EAS (`sched_energy_aware=1`), `amlogic_thermal` (`0068` 3-bit
+    A53+A73 EAS (`sched_energy_aware=1`), `amlogic_thermal` (`0067` 3-bit
     `TSENSOR_CFG_REG1` fix)
   - **Video Decode:** `meson-vdec` 10-bit HEVC/VP9 Amlogic scatter FBC
     (`V4L2_PIX_FMT_AM21C10` / `AM21C`, `0062`), time-sliced multi-instance HEVC
     (`0065`), zero-copy `VD1`/`VD2` AFBC scanout (`0063`)
   - **Audio & Input:** 8-channel HDMI HBR (TrueHD / DTS-HD MA via `dw-hdmi`
-    S/PDIF input, `0027`–`0041`), ES8388 3.5 mm analog (`0069`), upstream ALSA
+    S/PDIF input, `0027`–`0041`), ES8388 3.5 mm analog (`0068`), upstream ALSA
     UCM2 profiles (`UGOOS-AM6B-PLUS`), HDMI-CEC (`/dev/cec0`), Ugoos UR-01 IR
     (`meson-ir` + `rc-khadas`), BCM43752 Wi-Fi 6 (`wlan0`) + Bluetooth 5.0
     (`hci0`), RTL8211F GbE (`end0`)
@@ -47,9 +47,10 @@ USB boot with zero eMMC modification):
     scaffolding (`armbian-overlay/`, PipeWire/WirePlumber UCM2, stock `mpv`
     DRMPRIME overlay, `cage` <-> `mpv` VT/DRM-master handoff, disabled by
     default so headless SSH first-boot stays untouched)
-- **Upstream Submissions:** 5 standalone upstream patch kits prepared under
-  `upstream-submissions/` (`linux-pm`, `linux-mmc`, `linux-sound`,
-  `linux-amlogic`, `alsa-ucm-conf`).
+- **Upstream Submissions:** standalone upstream patch kits prepared under
+  `upstream-submissions/` (`linux-pm`, `linux-sound`, `linux-amlogic`,
+  `alsa-ucm-conf`, `dri-devel-meson`, `dri-devel-panfrost`, `mesa-panvk`;
+  `02-linux-mmc` withdrawn).
 
 ## Patch Series Overview (`patches/linux/series`)
 
@@ -61,20 +62,22 @@ USB boot with zero eMMC modification):
   `max-bpc`, `dw-hdmi` & `drm/meson` 10/12-bit deep color, BT.2020 Colorspace,
   deep-color PLL/clock entries, 4:2:0 TMDS checks, DDC/CSC/GCP fixes,
   flicker-free HDR DRM InfoFrame updates.
-- **Audio, HDMI HBR & Clocks (`0027`–`0041`, `0069`):** `dw-hdmi` S/PDIF &
+- **Audio, HDMI HBR & Clocks (`0027`–`0041`, `0068`):** `dw-hdmi` S/PDIF &
   8ch HBR passthrough, `axg-spdifout` non-PCM/8ch, `g12a-tohdmitx` fixes,
   VDEC/audio PLL isolation, indexed HDMI DAI wiring, ES8388 slave-mode MCLK.
-- **Video Decode & AFBC (`0042`–`0054`, `0060`, `0062`–`0063`, `0065`–`0066`):**
-  `meson-vdec` 10-bit HEVC/VP9, `AM21C`/`AM21C10` scatter FBC output, compose
-  crop `g_selection`, `VD1`/`VD2` AFBC scanout, multi-instance HEVC, `VPU_CLKB`
-  clocks.
-- **Clean-Room Dolby Vision & HDR10+ (`0055`–`0059`, `0061`, `0064`):**
+- **Video Decode & AFBC (`0042`–`0054`, `0060`, `0062`–`0063`, `0065`–`0066`, `0073`):**
+  `meson-vdec` 10-bit HEVC/VP9, MPEG-4 Part 2 / H.263, `AM21C`/`AM21C10`
+  scatter FBC output, compose crop `g_selection`, `VD1`/`VD2` AFBC scanout,
+  multi-instance HEVC, `VPU_CLKB` clocks.
+- **Clean-Room Dolby Vision, Auto-DV/FEL & HDR10+ (`0055`–`0059`, `0061`, `0064`, `0069`–`0072`):**
   `dw-hdmi` raw 24-byte VSI & HDR10+ VSIF helpers, `CONFIG_DRM_MESON_DOVI`
   Core 1A/2A/3 RPU/DM/composer engine, EDID VSVDB parsing, VSYNC commit,
-  `meson_vd2_el_plane` FEL plane.
-- **MMC & Thermal Silicon Fixes (`0067`–`0068`):** `meson-gx` multi-segment
-  descriptor-chain completion fix (`165 MB/s` HS200) and `amlogic_thermal`
-  3-bit `TSENSOR_CFG_REG1` calibration mask fix.
+  `meson_vd2_el_plane` FEL plane, transparent `meson-vdec-sideband` Auto-DV /
+  Auto-FEL / integer HDR10+ -> DV P8.1 bridge.
+- **Thermal, 10-bit OSD1 AFBC & Panfrost 1.7 (`0067`, `0074`–`0075`):**
+  `amlogic_thermal` 3-bit `TSENSOR_CFG_REG1` calibration mask fix, G12A/G12B
+  10-bit `ABGR2101010`/`XBGR2101010` AFBC `OSD1`, and `panfrost` UAPI `1.7`
+  (`PANFROST_BO_CONTIG` + native `DRIVER_SYNCOBJ_TIMELINE`).
 
 ## Repository Layout
 

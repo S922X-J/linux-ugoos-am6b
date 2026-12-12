@@ -49,7 +49,8 @@ HDMI + CEC):
 - 0003: Adds meson-g12b-ugoos-am6b-plus.dts with S922X-J OPP envelope, EAS
   dynamic-power-coefficient (110/550), fixed 800 mV vdd_ee mali-supply,
   ramoops@7400000, polled RTL8211F PHY, regulator-always-on USB rails,
-  in-band cap-sdio-irq Wi-Fi, ES8388 + GPIOAO_2 analog_amp, and Makefile entry.
+  SDIO Wi-Fi (no-mmc/no-sd), BT vbat/vddio supplies, ES8388 + GPIOAO_2
+  analog_amp, and Makefile entry.
 - 0004 (send separately to linux-pwm): Propagates clk_set_rate() errors from
   meson_pwm_enable() (Fixes: 329db102a26d).
 
@@ -57,20 +58,21 @@ AI / Generated-Content Disclosure (Documentation/process/generated-content.rst)
 -------------------------------------------------------------------------------
 - Tool/Model: Antigravity (gemini-4-neon-high)
 - Scope: Assisted with DTS silicon bug fixes (RTL8211F IRQ, USB regulators,
-  EAS dynamic-power-coefficient, vdd_ee mali-supply, analog_amp GPIOAO_2, and
-  sd_emmc_a cap-sdio-irq/no-mmc/no-sd) in 0003.
+  EAS dynamic-power-coefficient, vdd_ee mali-supply, analog_amp GPIOAO_2,
+  BT vbat/vddio supplies, and sd_emmc_a no-mmc/no-sd) in 0003.
 - Observed verification: 0001-0004 boot live on Ugoos AM6B+ (Armbian Noble USB)
   with 0 deferred devices, EAS sched_energy_aware=1, Panfrost 0 dummy-regulator
   warnings, GbE 1000/full, eMMC HS200, HDMI 4K60 + CEC, HYM8563 RTC, rc-khadas
   IR, and BCM43752 wlan0/hci0 UP.
 - Untested / pending: CHECK_DTBS=y, dt_binding_check, and live AM6B+ check of
-  the newest 0003 hunks (analog_amp GPIOAO_2 + sd_emmc_a cap-sdio-irq/no-mmc/
-  no-sd); rebase onto amlogic/for-next and pwm/for-next before sending.
+  the newest 0003 hunks (analog_amp GPIOAO_2, BT vbat/vddio supplies, and
+  sd_emmc_a no-mmc/no-sd); rebase onto amlogic/for-next and pwm/for-next before
+  sending.
 
 Human Sign-Off Checklist
 ------------------------
 [ ] Review every line of 0001-0004 (especially 0003 AI-assisted hunks)
 [ ] Run `make ARCH=arm64 dt_binding_check DT_SCHEMA_FILES=arm/amlogic.yaml`
 [ ] Run `make ARCH=arm64 CHECK_DTBS=y amlogic/meson-g12b-ugoos-am6b-plus.dtb` (0 warnings)
-[ ] Verify live analog_amp unmute & cap-sdio-irq Wi-Fi on AM6B+
+[ ] Verify live analog_amp unmute & BT vbat/vddio (0 dummy regulator warnings) on AM6B+
 [ ] Certify DCO on 0003 (`Signed-off-by:`) and send 0001-0003 & 0004 separately via `b4 send --dry-run`

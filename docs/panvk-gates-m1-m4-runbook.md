@@ -1,6 +1,6 @@
 # Mesa `panvk` Bifrost v7 (Mali-G52 MP6, `0x7212`) — Gates M1–M4 Verification & Benchmark Runbook
 
-Concrete, reproducible execution plan for validating the 76-patch `S922X-J/linux` kernel (`0075` 10-bit AFBC `OSD1` + `0076` `panfrost` UAPI `1.7`) paired with `S922X-J/mesa` (`panvk-bifrost-v7`, patches `0001`–`0005`) on the Ugoos AM6B+ (Amlogic S922X-J, Armbian Noble USB).
+Concrete, reproducible execution plan for validating the 75-patch `S922X-J/linux` kernel (`0074` 10-bit AFBC `OSD1` + `0075` `panfrost` UAPI `1.7`) paired with `S922X-J/mesa` (`panvk-bifrost-v7`, patches `0001`–`0005`) on the Ugoos AM6B+ (Amlogic S922X-J, Armbian Noble USB).
 
 Automated harness: [`scripts/panvk-bench-verify.sh`](../scripts/panvk-bench-verify.sh).
 
@@ -10,10 +10,10 @@ Automated harness: [`scripts/panvk-bench-verify.sh`](../scripts/panvk-bench-veri
 
 | Artifact / Check | Status | Directly Observed Evidence |
 | --- | --- | --- |
-| `S922X-J/linux` patches `0075`–`0076` | Built (`W=1`), `checkpatch --strict` clean | Zero warnings/checks on `v7.2.11` (`a2de78ee6ed8`); live silicon pass pending |
+| `S922X-J/linux` patches `0074`–`0075` | Built (`W=1`), `checkpatch --strict` clean | Zero warnings/checks on `v7.2.11` (`a2de78ee6ed8`); live silicon pass pending |
 | `S922X-J/mesa` CI (`panvk-bifrost-v7`, `aa2af25c9c36`) | **GREEN** (`48930040581`, `ubuntu-24.04-arm`) | `meson test --suite panfrost`: **11/11 OK, 0 Fail** (`panfrost_tiling`, `cs_builder_tests`, `panfrost_attribute`, `panfrost_blend`, `panfrost_clear`, `panfrost_tests`, `valhall_disasm`, `bifrost_tests`, `valhall_tests`, `valhall_asm`, `panvk symbols check`) |
 | `S922X-J/mesa` nightly tarball | **LIVE** (`releases/tag/nightly`) | `mesa-panvk-bifrost-v7-arm64.tar.xz` (`7.8 MiB`), SHA-256 `edd81c757e7fc55d2b86b29bf362753fa0bc4b5ca21975285da39e4b54a8e6fd` |
-| Live AM6B+ Gates M1–M4 | **Pending** | Blocked on AM6B+ power-cycle + 76-patch kernel + Mesa nightly deployment |
+| Live AM6B+ Gates M1–M4 | **Partial** | Zero-env `vulkaninfo` (`Mali-G52 MC2`, `Vulkan 1.3.370`) **PASS** on UAPI `1.6`; full Gates M1–M4 pending 75-patch kernel (`1.7`) deployment |
 
 > **Display Safety Rule:** Commands tagged **[DISPLAY]** change LG OLED HDMI output. Never run them (or pass `--allow-display`) until the user confirms they are watching and gives explicit `"go"`. Never modify eMMC (`/dev/mmcblk*`).
 

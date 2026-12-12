@@ -2,7 +2,7 @@
 
 This directory contains the 5-patch series targeting upstream Mesa `main`
 (`8314cf0c2f04e05c8fc757abedd54feb815dc768`, `27.0.0-devel`) to pair with
-`S922X-J/linux` patches `0075` (10-bit AFBC `OSD1`) and `0076` (`drm/panfrost`
+`S922X-J/linux` patches `0074` (10-bit AFBC `OSD1`) and `0075` (`drm/panfrost`
 UAPI `1.7`) on the Ugoos AM6B+ (Amlogic S922X-J, Arm Mali-G52 MP6 Bifrost v7).
 
 ## Patch Queue (`series`)

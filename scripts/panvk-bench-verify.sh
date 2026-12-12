@@ -301,7 +301,7 @@ run_m2_headless() {
     if rsh "command -v modetest >/dev/null 2>&1"; then
         rsh "modetest -M meson -p > '$OUT_DIR/m2/modetest-planes.txt'"
         if rsh "grep -q 'XB30' '$OUT_DIR/m2/modetest-planes.txt' && grep -q 'AB30' '$OUT_DIR/m2/modetest-planes.txt'"; then
-            pass "M2: meson_primary_plane exposes 10-bit XB30/AB30 formats (kernel 0075)"
+            pass "M2: meson_primary_plane exposes 10-bit XB30/AB30 formats (kernel 0074)"
         else
             fail "M2: XB30/AB30 missing from modetest -M meson -p"
         fi

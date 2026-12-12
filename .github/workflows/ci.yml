@@ -16,11 +16,24 @@ permissions:
 
 jobs:
   verify:
-    name: Patch series, meson_dovi host tests, and scripts
+    name: Patch series, meson_dovi host parity, and scripts
     runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: linux-ugoos-am6b
     steps:
-      - name: Checkout repository
+      - name: Checkout linux-ugoos-am6b
         uses: actions/checkout@v4
+        with:
+          path: linux-ugoos-am6b
+
+      - name: Checkout S922X-J/dovi-core for C11-vs-kernel parity
+        uses: actions/checkout@v4
+        with:
+          repository: S922X-J/dovi-core
+          ref: main
+          path: dovi-ko-reverse-eng
+          fetch-depth: 1
 
       - name: Shallow-fetch pinned Linux v7.2.11 baseline
         run: |
@@ -36,7 +49,7 @@ jobs:
       - name: Verify patches/linux/series applies cleanly (--fuzz=0)
         run: python3 tests/test-patch-series.py
 
-      - name: Run host drm/meson Dolby Vision engine tests
+      - name: Run host drm/meson Dolby Vision engine tests (with C11 parity)
         run: python3 tests/test-meson-dovi.py
 
       - name: Syntax-check shell scripts and overlay helpers

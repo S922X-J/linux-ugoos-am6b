@@ -1,7 +1,7 @@
-From 195fd10c8f2e5faa80db6da6cd29c9b88ea554ed Mon Sep 17 00:00:00 2001
+From a45261ce983577124b7bbd6fa0ec2414fe6bd1ed Mon Sep 17 00:00:00 2001
 From: Steve Hay <github@stevenhay.com>
-Date: Fri, 11 Dec 2026 21:42:28 -0500
-Subject: [PATCH 1/3] Amlogic: add ugoos-am6b-plus target and S922X-J mainline
+Date: Fri, 11 Dec 2026 22:11:24 -0500
+Subject: [PATCH] Amlogic: add ugoos-am6b-plus target and S922X-J mainline
  kernel
 
 Add the Ugoos AM6B+ (Amlogic S922X-J / G12B) board target to LibreELEC's
@@ -11,8 +11,13 @@ Amlogic project (UBOOT_SYSTEM=ugoos-am6b-plus):
   scripts/uboot_helper.
 - Add LINUX=amlogic-s922xj in packages/linux/package.mk pointing at
   S922X-J/linux (AM6B_LINUX_REF, defaulting to am6b-v7.2.11) with
-  CONFIG_DRM_MESON_DOVI=y, CONFIG_CMA_SIZE_MBYTES=512, built-in
-  CONFIG_RC_MAP/CONFIG_IR_NEC_DECODER, and CONFIG_PSTORE_RAM/CONSOLE.
+  PKG_SKIP_PATCHES="yes" (and a post_unpack hook calling post_patch so
+  out-of-tree module builds still restore .config and Module.symvers) so
+  LibreELEC's upstream projects/Amlogic/patches/linux/amlogic-*.patch do
+  not conflict with S922X-J/linux.
+- Enable CONFIG_DRM_MESON_DOVI=y, CONFIG_CMA_SIZE_MBYTES=512, built-in
+  CONFIG_RC_MAP/CONFIG_IR_NEC_DECODER, and CONFIG_PSTORE_RAM/CONSOLE in
+  projects/Amlogic/linux/linux.aarch64.conf.
 - Boot non-destructively from stock eMMC U-Boot 2015.01 via compiled
   cfgload + uEnv.ini (0x08080000 kernel / 0x10000000 FDT) without
   overwriting USB MBR or touching eMMC / aml_autoscript.
@@ -24,7 +29,7 @@ master (e5bcf09); full LibreELEC cross-build and live boot pending CI run.
 
 Assisted-by: Antigravity:gemini-4-neon-high
 ---
- packages/linux/package.mk                     |  7 ++
+ packages/linux/package.mk                     | 14 +++
  projects/Amlogic/bootloader/install           |  6 +-
  projects/Amlogic/bootloader/mkimage           | 16 ++++
  projects/Amlogic/bootloader/release           |  3 +
@@ -36,17 +41,17 @@ Assisted-by: Antigravity:gemini-4-neon-high
  projects/Amlogic/linux/linux.aarch64.conf     | 11 ++-
  projects/Amlogic/options                      |  6 +-
  scripts/uboot_helper                          |  4 +
- 12 files changed, 215 insertions(+), 9 deletions(-)
+ 12 files changed, 222 insertions(+), 9 deletions(-)
  create mode 100644 projects/Amlogic/bootloader/scripts/cfgload.src
  create mode 100644 projects/Amlogic/filesystem/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/HiFi.conf
  create mode 100644 projects/Amlogic/filesystem/usr/share/alsa/ucm2/Amlogic/ugoos-am6b-plus/ugoos-am6b-plus.conf
  create mode 120000 projects/Amlogic/filesystem/usr/share/alsa/ucm2/conf.d/axg-sound-card/UGOOS-AM6B-PLUS.conf
 
 diff --git a/packages/linux/package.mk b/packages/linux/package.mk
-index 904bc42..3affffe 100644
+index 904bc42..037b8ec 100644
 --- a/packages/linux/package.mk
 +++ b/packages/linux/package.mk
-@@ -15,6 +15,13 @@ PKG_STAMP="${KERNEL_TARGET} ${KERNEL_MAKE_EXTRACMD}"
+@@ -15,6 +15,14 @@ PKG_STAMP="${KERNEL_TARGET} ${KERNEL_MAKE_EXTRACMD}"
  PKG_PATCH_DIRS="${LINUX}"
  
  case "${LINUX}" in
@@ -56,10 +61,24 @@ index 904bc42..3affffe 100644
 +    PKG_URL="https://github.com/S922X-J/linux/archive/${PKG_VERSION}.tar.gz"
 +    PKG_SOURCE_NAME="linux-${LINUX}-${PKG_VERSION}.tar.gz"
 +    PKG_PATCH_DIRS=""
++    PKG_SKIP_PATCHES="yes"
 +    ;;
    amlogic)
      PKG_VERSION="292ac9b693fa0ccb541abb54c60a8507507ce364" # 7.4-rc6
      PKG_SHA256="4b2e091fcdad03f9dacd75578aa4d9ba848c0d31cff4e8c1e805eca9398408bd"
+@@ -85,6 +93,12 @@ for pkg in $(get_pkg_variable initramfs PKG_DEPENDS_TARGET); do
+   ! listcontains "${PKG_DEPENDS_TARGET}" "${pkg}" && PKG_DEPENDS_TARGET+=" ${pkg}" || true
+ done
+
++post_unpack() {
++  if [ "${PKG_SKIP_PATCHES}" = "yes" ]; then
++    post_patch
++  fi
++}
++
+ post_patch() {
+   # linux was already built and its build dir autoremoved - prepare it again for kernel packages
+   if [ -d ${PKG_INSTALL}/.image ]; then
 diff --git a/projects/Amlogic/bootloader/install b/projects/Amlogic/bootloader/install
 index 8ae0cf9..25b7815 100644
 --- a/projects/Amlogic/bootloader/install

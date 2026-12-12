@@ -195,7 +195,7 @@ index 00000000..e55774ca
 +          key: br-am6b-aarch64-${{ hashFiles('configs/ugoos_am6b_plus_defconfig', 'board/ugoos/am6b-plus/linux.fragment') }}-${{ steps.kref.outputs.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
 +
 +      - name: Publish rolling nightly prerelease
-+        if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
++        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/tags/')
 +        env:
 +          GH_TOKEN: ${{ github.token }}
 +        shell: bash

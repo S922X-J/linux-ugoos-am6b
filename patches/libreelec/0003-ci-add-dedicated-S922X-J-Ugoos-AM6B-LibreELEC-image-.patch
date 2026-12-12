@@ -206,7 +206,7 @@ index 0000000..11cb706
 +            - **Safety:** Boots via non-persistent `/cfgload` + `/uEnv.ini` from stock eMMC U-Boot 2015.01 without overwriting USB MBR or modifying eMMC.
 +
 +      - name: Publish rolling nightly prerelease
-+        if: github.event_name == 'push' && !startsWith(github.ref, 'refs/tags/')
++        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !startsWith(github.ref, 'refs/tags/')
 +        env:
 +          GH_TOKEN: ${{ github.token }}
 +        shell: bash

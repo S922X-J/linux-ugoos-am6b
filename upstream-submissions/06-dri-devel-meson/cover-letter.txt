@@ -38,18 +38,38 @@ AI / Generated-Content Disclosure (Documentation/process/generated-content.rst)
   against existing MAFBC_FMT_RGBA1010102 / OSD_MALI_COLOR_MODE_RGBA1010102
   register definitions, authored the 10-bit AFBC-only format wiring, and
   verified zero-fuzz apply and checkpatch cleanliness.
-- Observed verification: Clean zero-fuzz apply on Linux v7.2.11
-  (a2de78ee6ed8), arm64 W=1 compile clean, scripts/checkpatch.pl --strict
-  0 warnings / 0 checks (only expected missing human Signed-off-by:).
-- Not yet verified / limitations: Live 10-bit XBGR2101010/ABGR2101010 AFBC
-  scanout (VPU_MAFBC_FORMAT_SPECIFIER_S0 == MAFBC_FMT_RGBA1010102 and visual
-  R/B channel check) on AM6B+ (G12B S922X-J) is pending hardware validation
-  (Gates M2a/M2d/M2e). Not tested on G12A/SM1 boards other than G12B.
+- Observed verification:
+  - Clean zero-fuzz apply on Linux v7.2.11 (a2de78ee6ed8), arm64 W=1 compile
+    clean, scripts/checkpatch.pl --strict 0 warnings / 0 checks (only expected
+    missing human Signed-off-by:).
+  - Live Ugoos AM6B+ (Amlogic S922X-J / G12B, Linux 7.2.11 + panfrost 1.7 +
+    Mesa panvk 1.3.370):
+    * `modetest -M meson -p`: primary plane `OSD1` exposes `AB30` and `XB30`
+      with the 6 G12B AFBC modifiers (`0x0800000000000{42,52,61,62,71,72}`)
+      and strictly rejects `DRM_FORMAT_MOD_LINEAR`.
+    * Live 4K60 (`3840x2160@60`) `DRM_FORMAT_XBGR2101010` (`XB30`) AFBC
+      (`0x0800000000000072`, 32x8 YTR|SPLIT|SPARSE) scanout from a `panvk`
+      `PANFROST_BO_CONTIG` DMA-BUF imported via PRIME + `ADDFB2` + `SetCrtc`
+      verified via `/sys/kernel/debug/dri/*/state` (`format=XB30`,
+      `modifier=0x800000000000072`, `pitch=15360`) and live G12B VPU hardware
+      register readback:
+      - `VPU_MAFBC_SURFACE_CFG` (`0xff90e81c`) = `0x00000001` (`S0_ENABLE=1`)
+      - `VPU_MAFBC_FORMAT_SPECIFIER_S0` (`0xff90e848`) = `0x00010302`
+        (`MAFBC_FMT_RGBA1010102` + YTR|SPLIT|32x8)
+      - `VIU_OSD1_BLK0_CFG_W0` (`0xff90686c`) = `0x40000900`
+        (`OSD_MALI_SRC_EN` + `OSD_MALI_COLOR_MODE_RGBA1010102`)
+      - `VIU_OSD1_MALI_UNPACK_CTRL` (`0xff9068bc`) = `0x80101234`
+        (`OSD1_MALI_ORDER_ABGR`)
+    * 0 DRM/VPU/GPU faults or errors in `dmesg`.
+- Not yet verified / limitations:
+  - Not tested on G12A or SM1 boards other than G12B (S922X-J).
+  - Independent human-eye R/B channel visual check on 10-bit `AB30`/`XB30`
+    and rebase onto `drm-misc/drm-misc-next` remain pending before sending.
 
 Human Sign-Off Checklist
 ------------------------
 [ ] Review every line of 0001-drm-meson-add-10-bit-ABGR2101010-and-XBGR2101010-OSD.patch
-[ ] Run live AM6B+ Gates M2a (modetest XB30/AB30) and M2d/M2e (10-bit AFBC OSD1 scanout + R/B check)
+[ ] Confirm human-eye R/B channel visual check on live 10-bit XB30/AB30 AFBC OSD1 scanout
 [ ] Rebase onto drm-misc/drm-misc-next and run `make ARCH=arm64 W=1 drivers/gpu/drm/meson/`
 [ ] Update below-`---` testing notes with observed silicon results
 [ ] Certify DCO with `git commit -s` (`Signed-off-by:`)

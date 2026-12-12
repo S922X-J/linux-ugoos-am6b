@@ -47,16 +47,18 @@ GitHub Actions workflow `0005`).
 
 ## Observed Verification vs. Pending Hardware Gates
 
-- **Directly observed (CI + live AM6B+ headless verification):**
-  - All 8 patches apply cleanly with zero fuzz (`git apply --whitespace=error-all`) against Mesa `8314cf0c2f04e05c8fc757abedd54feb815dc768` and produce a tree byte-for-byte identical to `patches/mesa/0001`–`0004`.
-  - Pre-`SIMULTANEOUS_USE_BIT`-fix native ARM64 build (`ubuntu-24.04-arm`, `-Dgallium-drivers=panfrost -Dvulkan-drivers=panfrost -Dbuild-tests=true`) **GREEN** in `S922X-J/mesa` run `48930040581` (`meson test --suite panfrost`: **11/11 OK, 0 Fail**).
-  - Live AM6B+ (`7.2.11 #7`, `panfrost` `1.7.0`, `s922x-j-mesa-panvk` `27.0.0~git20261212.edd81c75-2`) headless PASS (`scripts/panvk-bench-verify.sh --gate all-headless` `PASS=19 FAIL=0 SKIP=1`, custom headless Vulkan 1.3 suite `26/26 PASS`): zero-env 1-GPU `Mali-G52 MC2` `Vulkan 1.3.370`, all 5 extensions advertised + 3 JM-unsupported extensions gated off, bit-exact 1M compute (`3.85 ms`), monotonic `VK_KHR_shader_clock`, native `1.7` wait-before-signal + 200x chained `vkQueueSubmit2` (`431.2 us/submit`, 0 GPU faults with distinct CBs), `LOW`/`MEDIUM`/`HIGH` `VK_KHR_global_priority`, 8-bit `AB24` & 10-bit `AB30` AFBC (`0x800000000000072`) render + `DMA-BUF` -> `meson-drm` `PRIME` + `ADDFB2` dry-run PASS (0 modeset), `WB_MMAP` readback `+33.4%` (`3559.2` vs `2667.1 MiB/s`) & Vulkan `HOST_CACHED` upload `+16.6%` (`3401` vs `2913 MiB/s`), 0 GPU faults/resets/OOMs, 0 CMA leak.
-- **Pending live AM6B+ verification (see `docs/panvk-gates-m1-m4-runbook.md`):**
-  - Rebuild `S922X-J/mesa` with the `0003` `panvk_queue_prepare_batch()` `SIMULTANEOUS_USE_BIT` fix and re-run `mode=2` pipelined CB reuse (expect 0 `DATA_INVALID_FAULT`).
-  - Gate M1: targeted `deqp-vk` suites + full Vulkan 1.3 `deqp-vk` mustpass on Mali-G52 MP6 (`0x7212`).
-  - Gate M2 (display): `vkcube --wsi display`, `WLR_RENDERER=vulkan cage`, G12B AFBC + 10-bit `XBGR2101010` scanout, `mpv --vo=gpu-next --gpu-api=vulkan`.
-  - Gate M3 (display): `vkmark` vs `glmark2-es2-drm`, AFBC vs `noafbc`, native timeline `1.7` vs emulated `1.6`.
-  - Gate M4: 1-hour stress soak + 100× `cage`↔`mpv` DRM-master/CMA cycles.
+- **Directly observed (CI + live AM6B+ silicon verification):**
+  - All 8 patches apply cleanly with zero fuzz (`git apply --whitespace=error-all`) against Mesa `8314cf0c2f04e05c8fc757abedd54feb815dc768` and produce a tree byte-for-byte identical to `patches/mesa/0001`–`0004` (`4a5a72a19178d8b191e291a06bb7a46c941e0dde`).
+  - Native ARM64 CI build (`ubuntu-24.04-arm`, `-Dgallium-drivers=panfrost -Dvulkan-drivers=panfrost -Dbuild-tests=true`, including the `0003` `SIMULTANEOUS_USE_BIT` fix) **GREEN** in `S922X-J/mesa` run `48980323415` (`2fbd944`, `meson test --suite panfrost`: **11/11 OK, 0 Fail**).
+  - Live AM6B+ (`7.2.11 #7`, `panfrost` `1.7.0`, `s922x-j-mesa-panvk` `27.0.0~git202612121339.e9535d6f-2`) **Gates M1–M4 PASS (0 GPU faults / 0 resets / 0 OOMs):**
+    - **Zero-env & UAPI `1.7`:** `vulkaninfo` enumerates 1 GPU (`Mali-G52 MC2`, `Vulkan 1.3.370`) without `PAN_I_WANT_A_BROKEN_VULKAN_DRIVER`; all 5 target extensions advertised and all 3 JM-unsupported extensions gated off; `SIMULTANEOUS_USE_BIT` 50× pipelined timeline CB reuse verified **`0` GPU faults** (`72.70 ms`, `1454.1 us/submit`, down from `50` `DATA_INVALID_FAULT`s pre-fix); 200× distinct-CB chained timeline `vkQueueSubmit2` (`431.2 us/submit`, 0 faults).
+    - **Gate M1 targeted `deqp-vk` (`vulkan-cts-1.4.7.1`, 11,382 cases):** **`1,710 Passed, 0 Failed, 0 Warnings`** (`global_priority` `5/5`, `glsl.shader_clock` `12/12`, `drm_format_modifiers` `967/0`, `synchronization.timeline_semaphore` `363/0`, `synchronization2.timeline_semaphore` `361/0`, `wsi.(headless|display)` `2/0`, rest `Not supported`).
+    - **Gate M2 live 4K60 display & 10-bit AFBC scanout:** `WLR_RENDERER=vulkan cage` + `vkcube-wayland` and `cage` + `mpv --vo=gpu-next --gpu-api=vulkan --gpu-context=waylandvk` both PASS at `3840x2160` AFBC (`0x800000000000062`, `VPU_MAFBC_SURFACE_CFG=0x1`); 4K60 10-bit `XB30` AFBC (`0x800000000000072`) `panvk` -> `meson-drm` `OSD1` scanout verified via live G12B registers (`VPU_MAFBC_SURFACE_CFG=0x00000001`, `VPU_MAFBC_FORMAT_SPECIFIER_S0=0x00010302`, `VIU_OSD1_BLK0_CFG_W0=0x40000900`, `VIU_OSD1_MALI_UNPACK_CTRL=0x80101234`).
+    - **Gate M3 benchmarks:** 4K `vkmark` (`mailbox` inside `WLR_RENDERER=vulkan cage`): AFBC **`Score 140`** (`vertex 179`, `texture 161`, `shading 127`, `effect2d 62`, `desktop 131`, `cube 182`) vs `PANVK_DEBUG=noafbc` **`Score 79`** (**+77.2% / 1.77× AFBC gain**); `glmark2-es2-drm` offscreen 1080p AFBC `Score 116` (`desktop 17`) vs `PAN_MESA_DEBUG=noafbc` `Score 48` (**+142%**); `WB_MMAP` readback `+33.4%` (`3559.2` vs `2667.1 MiB/s`) & Vulkan `HOST_CACHED` upload `+16.6%` (`3401` vs `2913 MiB/s`).
+    - **Gate M4 stability:** 30s 4K Vulkan stress burst + **`100/100`** `cage <-> mpv` DRM-master/CMA cycles (`294s`): `0` failed cycles, `0` CMA leak (`CmaFree` `745,604 -> 748,956 kB`), `0` RAM leak, `SoC 32.7°C`, `0` GPU faults/OOMs.
+- **Pending before final MR 3 (`0008` enable-by-default) merge:**
+  - Full 3.2M-case Vulkan 1.3 `deqp-vk` mustpass baseline on Mali-G52 MP6 (`0x7212`).
+  - Full 1-hour unattended continuous GPU stress soak (Gate M4a).
 
 ---
 

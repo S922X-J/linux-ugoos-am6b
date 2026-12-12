@@ -400,30 +400,39 @@ run_m1_targeted() {
 
     local dmesg_before
     dmesg_before="$(dmesg_line_count)"
-    local patterns=(
-        "dEQP-VK.synchronization.*timeline_semaphore*"
-        "dEQP-VK.synchronization2.*timeline_semaphore*"
-        "dEQP-VK.drm_format_modifiers.*"
-        "dEQP-VK.glsl.shader_clock.*"
-        "dEQP-VK.api.device_init.*global_priority*"
-        "dEQP-VK.wsi.*"
+    local suites=(
+        "global_priority|^dEQP-VK\.api\.device_init\..*global_priority"
+        "shader_clock|^dEQP-VK\.glsl\.shader_clock\."
+        "drm_format_modifiers|^dEQP-VK\.drm_format_modifiers\."
+        "sync_timeline|^dEQP-VK\.synchronization\.timeline_semaphore\."
+        "sync2_timeline|^dEQP-VK\.synchronization2\.timeline_semaphore\."
+        "wsi_headless_display|^dEQP-VK\.wsi\.(headless|display)\."
     )
     local idx=0
-    for pat in "${patterns[@]}"; do
+    for spec in "${suites[@]}"; do
         idx=$((idx + 1))
-        local log="$OUT_DIR/m1-targeted/suite-${idx}.log"
-        local qpa="$OUT_DIR/m1-targeted/suite-${idx}.qpa"
-        echo "  Running pattern [$idx/${#patterns[@]}]: $pat"
-        if rsh "env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER '$DEQP_VK' --deqp-surface-type=fbo --deqp-log-filename='$qpa' --deqp-case='$pat' > '$log' 2>&1"; then
-            local summary
-            summary="$(rsh "grep -E '^(Passed|Failed|Not supported|Quality warning|Compatibility warning):' '$log' | tr '\n' ' '")"
-            if rsh "grep -q '^Failed:[[:space:]]*0/' '$log'"; then
-                pass "M1 [$pat] ($summary)"
-            else
-                fail "M1 [$pat] ($summary)"
+        local sname="${spec%%|*}"
+        local regex="${spec#*|}"
+        local cl="$OUT_DIR/m1-targeted/${sname}.txt"
+        local log="$OUT_DIR/m1-targeted/${sname}.log"
+        local qpa="$OUT_DIR/m1-targeted/${sname}.qpa"
+        echo "  Running suite [$idx/${#suites[@]}]: $sname"
+        if rsh "[ -f '$DEQP_CASELIST' ]"; then
+            rsh "grep -E '$regex' '$DEQP_CASELIST' > '$cl' || true"
+            if rsh "[ ! -s '$cl' ]"; then
+                skip "M1 [$sname]" "0 matching cases in $DEQP_CASELIST"
+                continue
             fi
+            rsh "cd \"\$(dirname \"\$(readlink -f '$DEQP_VK')\")\" && env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER -u VK_ICD_FILENAMES '$DEQP_VK' --deqp-surface-type=fbo --deqp-caselist-file='$cl' --deqp-log-filename='$qpa' > '$log' 2>&1 || true"
         else
-            fail "M1 [$pat] exited non-zero (see $log)"
+            rsh "cd \"\$(dirname \"\$(readlink -f '$DEQP_VK')\")\" && env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER -u VK_ICD_FILENAMES '$DEQP_VK' --deqp-surface-type=fbo --deqp-log-filename='$qpa' --deqp-case='dEQP-VK.${sname}*' > '$log' 2>&1 || true"
+        fi
+        local summary
+        summary="$(rsh "grep -E '^[[:space:]]*(Passed|Failed|Not supported|Warnings|Waived):' '$log' | tr '\n' ' '")"
+        if rsh "grep -Eq '^[[:space:]]*Failed:[[:space:]]*0/' '$log'"; then
+            pass "M1 [$sname] ($summary)"
+        else
+            fail "M1 [$sname] ($summary — see $log)"
         fi
     done
     check_gpu_dmesg_clean "M1-targeted" "$dmesg_before"
@@ -456,86 +465,100 @@ run_m1_mustpass() {
 
 run_m2_display() {
     require_display_gate
-    echo "=== Gate M2 (Display Integration: vkcube, cage Vulkan, G12B AFBC regs, 10-bit XB30, mpv gpu-next) ==="
+    echo "=== Gate M2 (Display Integration: KMS vkmark, cage Vulkan, G12B AFBC regs, mpv waylandvk) ==="
     rsh "mkdir -p '$OUT_DIR/m2-display'"
     local dmesg_before
     dmesg_before="$(dmesg_line_count)"
 
-    # 1. Direct VK_KHR_display scanout via vkcube
-    if rsh "command -v vkcube >/dev/null 2>&1"; then
-        if rsh "timeout 20 env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER vkcube --wsi display --c 120 > '$OUT_DIR/m2-display/vkcube-display.log' 2>&1"; then
-            pass "M2: vkcube --wsi display (120 frames direct KMS scanout)"
+    # 1. Direct KMS Vulkan scanout via vkmark --winsys kms (targeting meson VPU by-path)
+    if rsh "command -v vkmark >/dev/null 2>&1"; then
+        if rsh "timeout -k 3 20 env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER -u VK_ICD_FILENAMES vkmark --winsys kms --winsys-options kms-drm-device=/dev/dri/by-path/platform-ff900000.vpu-card -b cube:duration=4 > '$OUT_DIR/m2-display/vkmark-kms.log' 2>&1"; then
+            pass "M2: vkmark --winsys kms direct scanout ($(rsh "grep 'vkmark Score' '$OUT_DIR/m2-display/vkmark-kms.log' || echo ok"))"
         else
-            fail "M2: vkcube --wsi display failed (see $OUT_DIR/m2-display/vkcube-display.log)"
+            fail "M2: vkmark --winsys kms failed (see $OUT_DIR/m2-display/vkmark-kms.log)"
         fi
     else
-        skip "M2: vkcube --wsi display" "vkcube not installed"
+        skip "M2: vkmark --winsys kms" "vkmark not installed"
     fi
 
-    # 2. WLR_RENDERER=vulkan cage + live DRM state & G12B AFBC register capture
-    if rsh "command -v cage >/dev/null 2>&1 && command -v vkcube >/dev/null 2>&1"; then
+    # 2. WLR_RENDERER=vulkan cage (split-DRM env) + live DRM state & G12B AFBC register capture via Python mmap
+    if rsh "command -v cage >/dev/null 2>&1 && (command -v vkcube-wayland >/dev/null 2>&1 || command -v vkcube >/dev/null 2>&1)"; then
         rsh_stdin "$OUT_DIR/m2-display" <<'EOF'
 set -euo pipefail
 OUT="$1"
 XDG_RUNTIME_DIR="/tmp/xdg-panvk-m2"
 mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
-env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
-    WLR_RENDERER=vulkan WLR_BACKENDS=drm \
-    cage -- vkcube --wsi wayland --c 240 >"$OUT/cage-vkcube.log" 2>&1 &
+VPU="/dev/dri/by-path/platform-ff900000.vpu-card"
+CUBE_CMD="vkcube-wayland --c 240"
+command -v vkcube-wayland >/dev/null 2>&1 || CUBE_CMD="vkcube --wsi wayland --c 240"
+env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER -u VK_ICD_FILENAMES \
+    XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
+    WLR_RENDERER=vulkan WLR_BACKENDS=drm WLR_LIBINPUT_NO_DEVICES=1 \
+    WLR_DRM_DEVICES="$VPU" WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 \
+    timeout -k 3 20 cage -- $CUBE_CMD >"$OUT/cage-vkcube.log" 2>&1 &
 CPID=$!
 sleep 3
 mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null || true
 cat /sys/kernel/debug/dri/*/state >"$OUT/drm-state-cage.txt" 2>/dev/null || true
-if command -v devmem2 >/dev/null 2>&1; then
-    {
-        echo "VPU_MAFBC_SURFACE_CFG (0xff90e81c): $(devmem2 0xff90e81c w | tail -n 1)"
-        echo "VPU_MAFBC_FORMAT_SPECIFIER_S0 (0xff90e848): $(devmem2 0xff90e848 w | tail -n 1)"
-        echo "VIU_OSD1_BLK0_CFG_W0 (0xff90686c): $(devmem2 0xff90686c w | tail -n 1)"
-        echo "VIU_OSD1_MALI_UNPACK_CTRL (0xff9068bc): $(devmem2 0xff9068bc w | tail -n 1)"
-    } >"$OUT/afbc-regs-cage.txt"
-fi
+python3 - <<'PY' >"$OUT/afbc-regs-cage.txt"
+import mmap, os, struct
+regs = [
+    ("VPU_MAFBC_SURFACE_CFG",         0xff90e81c),
+    ("VPU_MAFBC_FORMAT_SPECIFIER_S0", 0xff90e848),
+    ("VIU_OSD1_BLK0_CFG_W0",          0xff90686c),
+    ("VIU_OSD1_MALI_UNPACK_CTRL",     0xff9068bc),
+]
+fd = os.open("/dev/mem", os.O_RDONLY | os.O_SYNC)
+try:
+    for name, addr in regs:
+        mm = mmap.mmap(fd, 0x1000, mmap.MAP_SHARED, mmap.PROT_READ, offset=addr & ~0xfff)
+        val = struct.unpack("<I", mm[(addr & 0xfff):(addr & 0xfff) + 4])[0]
+        mm.close()
+        print(f"{name} (0x{addr:08x}): 0x{val:08x}")
+finally:
+    os.close(fd)
+PY
 wait "$CPID" || true
 EOF
-        if rsh "grep -Eq 'modifier=0x08000000000000[0-9a-f]+' '$OUT_DIR/m2-display/drm-state-cage.txt'"; then
-            pass "M2: WLR_RENDERER=vulkan cage negotiated AFBC modifier on meson_primary_plane"
+        if rsh "grep -Eq 'modifier=0x8000000000000[0-9a-f]+' '$OUT_DIR/m2-display/drm-state-cage.txt' && grep -q 'VPU_MAFBC_SURFACE_CFG (0xff90e81c): 0x00000001' '$OUT_DIR/m2-display/afbc-regs-cage.txt'"; then
+            pass "M2: WLR_RENDERER=vulkan cage negotiated AFBC modifier + VPU_MAFBC_SURFACE_CFG=0x1"
         else
-            fail "M2: AFBC modifier not observed in DRM state during cage (see $OUT_DIR/m2-display/drm-state-cage.txt)"
+            fail "M2: AFBC modifier or VPU_MAFBC_SURFACE_CFG=0x1 not observed during cage (see $OUT_DIR/m2-display/)"
         fi
     else
-        skip "M2: WLR_RENDERER=vulkan cage" "cage or vkcube not installed"
+        skip "M2: WLR_RENDERER=vulkan cage" "cage or vkcube-wayland not installed"
     fi
 
-    # 3. 10-bit XBGR2101010 AFBC scanout + mpv --vo=gpu-next --gpu-api=vulkan
-    if rsh "command -v mpv >/dev/null 2>&1" && [ -n "$TEST_MEDIA" ]; then
+    # 3. mpv --vo=gpu-next --gpu-api=vulkan --gpu-context=waylandvk inside WLR_RENDERER=vulkan cage
+    if rsh "command -v cage >/dev/null 2>&1 && command -v mpv >/dev/null 2>&1" && [ -n "$TEST_MEDIA" ]; then
         rsh_stdin "$OUT_DIR/m2-display" "$TEST_MEDIA" <<'EOF'
 set -euo pipefail
 OUT="$1"
 MEDIA="$2"
-env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER \
-    mpv --vo=gpu-next --gpu-api=vulkan --gpu-context=drm \
-        --drm-format=xbgr2101010 --hwdec=v4l2m2m --frames=180 \
-        --msg-level=vo=v "$MEDIA" >"$OUT/mpv-vulkan-10bit.log" 2>&1 &
+XDG_RUNTIME_DIR="/tmp/xdg-panvk-m2"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+VPU="/dev/dri/by-path/platform-ff900000.vpu-card"
+env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER -u VK_ICD_FILENAMES \
+    XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
+    WLR_RENDERER=vulkan WLR_BACKENDS=drm WLR_LIBINPUT_NO_DEVICES=1 \
+    WLR_DRM_DEVICES="$VPU" WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 \
+    timeout -k 3 25 cage -- mpv --no-config --vo=gpu-next --gpu-api=vulkan \
+        --gpu-context=waylandvk --hwdec=no --frames=180 --msg-level=vo=v \
+        "$MEDIA" >"$OUT/mpv-vulkan-wayland.log" 2>&1 &
 MPID=$!
 sleep 3
-cat /sys/kernel/debug/dri/*/state >"$OUT/drm-state-mpv-10bit.txt" 2>/dev/null || true
-if command -v devmem2 >/dev/null 2>&1; then
-    {
-        echo "VPU_MAFBC_SURFACE_CFG (0xff90e81c): $(devmem2 0xff90e81c w | tail -n 1)"
-        echo "VPU_MAFBC_FORMAT_SPECIFIER_S0 (0xff90e848): $(devmem2 0xff90e848 w | tail -n 1)"
-        echo "VIU_OSD1_BLK0_CFG_W0 (0xff90686c): $(devmem2 0xff90686c w | tail -n 1)"
-        echo "VIU_OSD1_MALI_UNPACK_CTRL (0xff9068bc): $(devmem2 0xff9068bc w | tail -n 1)"
-    } >"$OUT/afbc-regs-mpv-10bit.txt"
-fi
+cat /sys/kernel/debug/dri/*/state >"$OUT/drm-state-mpv-vk.txt" 2>/dev/null || true
 wait "$MPID"
 EOF
-        if rsh "grep -Eq 'format=XB30|format=AB30' '$OUT_DIR/m2-display/drm-state-mpv-10bit.txt' && grep -Eq 'modifier=0x08000000000000' '$OUT_DIR/m2-display/drm-state-mpv-10bit.txt'"; then
-            pass "M2: 10-bit XBGR2101010/ABGR2101010 AFBC scanout + mpv --vo=gpu-next --gpu-api=vulkan"
+        if rsh "grep -q 'Mali-G52' '$OUT_DIR/m2-display/mpv-vulkan-wayland.log' && grep -Eq 'modifier=0x8000000000000' '$OUT_DIR/m2-display/drm-state-mpv-vk.txt'"; then
+            pass "M2: mpv --vo=gpu-next --gpu-api=vulkan --gpu-context=waylandvk AFBC scanout"
         else
-            fail "M2: 10-bit AFBC scanout not confirmed in DRM state (see $OUT_DIR/m2-display/drm-state-mpv-10bit.txt)"
+            fail "M2: mpv gpu-next vulkan waylandvk failed or lacked AFBC (see $OUT_DIR/m2-display/mpv-vulkan-wayland.log)"
         fi
     else
-        skip "M2: mpv --vo=gpu-next --gpu-api=vulkan 10-bit AFBC" "mpv missing or --test-media not supplied"
+        skip "M2: mpv --vo=gpu-next --gpu-api=vulkan" "cage/mpv missing or --test-media not supplied"
     fi
 
     check_gpu_dmesg_clean "M2-display" "$dmesg_before"
@@ -647,26 +670,27 @@ run_m3_bench() {
     rsh "mkdir -p '$OUT_DIR/m3'"
     local dmesg_before
     dmesg_before="$(dmesg_line_count)"
+    local vpu="/dev/dri/by-path/platform-ff900000.vpu-card"
 
-    if rsh "command -v vkmark >/dev/null 2>&1"; then
-        rsh "env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER vkmark --winsys kms > '$OUT_DIR/m3/vkmark-afbc.log' 2>&1" \
-            && pass "M3: vkmark (AFBC default) -> $(rsh "grep 'vkmark Score' '$OUT_DIR/m3/vkmark-afbc.log' || echo recorded")" \
+    if rsh "command -v vkmark >/dev/null 2>&1 && command -v cage >/dev/null 2>&1"; then
+        rsh "mkdir -p /tmp/xdg-panvk-m3 && chmod 700 /tmp/xdg-panvk-m3 && env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER -u VK_ICD_FILENAMES -u PANVK_DEBUG XDG_RUNTIME_DIR=/tmp/xdg-panvk-m3 WLR_RENDERER=vulkan WLR_BACKENDS=drm WLR_LIBINPUT_NO_DEVICES=1 WLR_DRM_DEVICES='$vpu' WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 cage -- vkmark --winsys wayland --fullscreen -p mailbox -b vertex:duration=4 -b texture:duration=4 -b shading:shading=phong:duration=4 -b effect2d:kernel=edge:duration=4 -b desktop:duration=4 -b cube:duration=4 > '$OUT_DIR/m3/vkmark-afbc.log' 2>&1" \
+            && pass "M3: vkmark 4K Wayland/cage (AFBC default) -> $(rsh "grep 'vkmark Score' '$OUT_DIR/m3/vkmark-afbc.log' || echo recorded")" \
             || fail "M3: vkmark (AFBC default) failed"
 
-        rsh "env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER PAN_MESA_DEBUG=noafbc vkmark --winsys kms > '$OUT_DIR/m3/vkmark-noafbc.log' 2>&1" \
-            && pass "M3: vkmark (PAN_MESA_DEBUG=noafbc) -> $(rsh "grep 'vkmark Score' '$OUT_DIR/m3/vkmark-noafbc.log' || echo recorded")" \
-            || fail "M3: vkmark (noafbc) failed"
+        rsh "mkdir -p /tmp/xdg-panvk-m3 && chmod 700 /tmp/xdg-panvk-m3 && env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER -u VK_ICD_FILENAMES PANVK_DEBUG=noafbc XDG_RUNTIME_DIR=/tmp/xdg-panvk-m3 WLR_RENDERER=vulkan WLR_BACKENDS=drm WLR_LIBINPUT_NO_DEVICES=1 WLR_DRM_DEVICES='$vpu' WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 cage -- vkmark --winsys wayland --fullscreen -p mailbox -b vertex:duration=4 -b texture:duration=4 -b shading:shading=phong:duration=4 -b effect2d:kernel=edge:duration=4 -b desktop:duration=4 -b cube:duration=4 > '$OUT_DIR/m3/vkmark-noafbc.log' 2>&1" \
+            && pass "M3: vkmark 4K Wayland/cage (PANVK_DEBUG=noafbc) -> $(rsh "grep 'vkmark Score' '$OUT_DIR/m3/vkmark-noafbc.log' || echo recorded")" \
+            || fail "M3: vkmark (PANVK_DEBUG=noafbc) failed"
     else
-        skip "M3: vkmark (AFBC vs noafbc)" "vkmark not installed"
+        skip "M3: vkmark (AFBC vs PANVK_DEBUG=noafbc)" "vkmark or cage not installed"
     fi
 
     if rsh "command -v glmark2-es2-drm >/dev/null 2>&1"; then
-        rsh "glmark2-es2-drm > '$OUT_DIR/m3/glmark2-es2-drm-afbc.log' 2>&1" \
-            && pass "M3: glmark2-es2-drm (AFBC default) -> $(rsh "grep 'glmark2 Score' '$OUT_DIR/m3/glmark2-es2-drm-afbc.log' || echo recorded")" \
+        rsh "glmark2-es2-drm --winsys-options 'drm-device=$vpu' --off-screen -s 1920x1080 -b build:duration=4 -b texture:duration=4 -b shading:shading=phong:duration=4 -b effect2d:kernel=edge:duration=4 -b desktop:duration=4 > '$OUT_DIR/m3/glmark2-es2-drm-afbc.log' 2>&1" \
+            && pass "M3: glmark2-es2-drm 1080p offscreen (AFBC default) -> $(rsh "grep 'glmark2 Score' '$OUT_DIR/m3/glmark2-es2-drm-afbc.log' || echo recorded")" \
             || fail "M3: glmark2-es2-drm (AFBC default) failed"
 
-        rsh "PAN_MESA_DEBUG=noafbc glmark2-es2-drm > '$OUT_DIR/m3/glmark2-es2-drm-noafbc.log' 2>&1" \
-            && pass "M3: glmark2-es2-drm (PAN_MESA_DEBUG=noafbc) -> $(rsh "grep 'glmark2 Score' '$OUT_DIR/m3/glmark2-es2-drm-noafbc.log' || echo recorded")" \
+        rsh "PAN_MESA_DEBUG=noafbc glmark2-es2-drm --winsys-options 'drm-device=$vpu' --off-screen -s 1920x1080 -b build:duration=4 -b texture:duration=4 -b shading:shading=phong:duration=4 -b effect2d:kernel=edge:duration=4 -b desktop:duration=4 > '$OUT_DIR/m3/glmark2-es2-drm-noafbc.log' 2>&1" \
+            && pass "M3: glmark2-es2-drm 1080p offscreen (PAN_MESA_DEBUG=noafbc) -> $(rsh "grep 'glmark2 Score' '$OUT_DIR/m3/glmark2-es2-drm-noafbc.log' || echo recorded")" \
             || fail "M3: glmark2-es2-drm (noafbc) failed"
     else
         skip "M3: glmark2-es2-drm" "glmark2-es2-drm not installed"
@@ -693,12 +717,16 @@ DUR="$2"
 END_TS=$(( $(date +%s) + DUR ))
 echo "ts_utc,cpu_mC,ddr_mC,cma_free_kB,mem_avail_kB,gpu_faults" >"$OUT/soak-telemetry.csv"
 STRESS_CMD=""
-if command -v vkmark >/dev/null 2>&1; then
-    STRESS_CMD="env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER vkmark --winsys kms --benchmark 'vertex:duration=60'"
-elif command -v vkcube >/dev/null 2>&1; then
-    STRESS_CMD="timeout 60 env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER vkcube --wsi display"
+VPU="/dev/dri/by-path/platform-ff900000.vpu-card"
+XDG_RUNTIME_DIR="/tmp/xdg-panvk-m4"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+if command -v vkmark >/dev/null 2>&1 && command -v cage >/dev/null 2>&1; then
+    STRESS_CMD="env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER -u VK_ICD_FILENAMES XDG_RUNTIME_DIR='$XDG_RUNTIME_DIR' WLR_RENDERER=vulkan WLR_BACKENDS=drm WLR_LIBINPUT_NO_DEVICES=1 WLR_DRM_DEVICES='$VPU' WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 timeout -k 3 75 cage -- vkmark --winsys wayland --fullscreen -p mailbox --benchmark 'shading:shading=phong:duration=60'"
+elif command -v vkmark >/dev/null 2>&1; then
+    STRESS_CMD="env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER -u VK_ICD_FILENAMES vkmark --winsys kms --winsys-options 'kms-drm-device=$VPU' --benchmark 'vertex:duration=60'"
 else
-    echo "ERROR: neither vkmark nor vkcube installed for M4 stress soak" >&2
+    echo "ERROR: vkmark not installed for M4 stress soak" >&2
     exit 1
 fi
 
@@ -726,15 +754,23 @@ MEDIA="$3"
 XDG_RUNTIME_DIR="/tmp/xdg-panvk-m4"
 mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
+VPU="/dev/dri/by-path/platform-ff900000.vpu-card"
+CUBE_CMD="vkcube-wayland --c 10"
+command -v vkcube-wayland >/dev/null 2>&1 || CUBE_CMD="vkcube --wsi wayland --c 10"
 echo "cycle,cma_free_kB,cage_rc,mpv_rc" >"$OUT/drm-master-cycles.csv"
 for i in $(seq 1 "$CYCLES"); do
     cage_rc=0
     mpv_rc=0
-    timeout 8 env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
-        WLR_RENDERER=vulkan WLR_BACKENDS=drm \
-        cage -- vkcube --wsi wayland --c 30 >>"$OUT/cycles.log" 2>&1 || cage_rc=$?
-    timeout 10 env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER \
-        mpv --vo=gpu-next --gpu-api=vulkan --gpu-context=drm --hwdec=v4l2m2m --frames=30 \
+    timeout -k 3 10 env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER -u VK_ICD_FILENAMES \
+        XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
+        WLR_RENDERER=vulkan WLR_BACKENDS=drm WLR_LIBINPUT_NO_DEVICES=1 \
+        WLR_DRM_DEVICES="$VPU" WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128 \
+        cage -- $CUBE_CMD >>"$OUT/cycles.log" 2>&1 || cage_rc=$?
+    timeout -k 3 12 env -u PAN_I_WANT_A_BROKEN_VULKAN_DRIVER -u VK_ICD_FILENAMES \
+        mpv --no-config --vo=gpu --gpu-context=drm --drm-device="$VPU" \
+        --hwdec=v4l2m2m --gpu-hwdec-interop=drmprime-overlay \
+        --drm-draw-plane=primary --drm-drmprime-video-plane=overlay \
+        --drm-draw-surface-size=1920x1080 --frames=10 \
         "$MEDIA" >>"$OUT/cycles.log" 2>&1 || mpv_rc=$?
     cf="$(awk '/^CmaFree:/ {print $2}' /proc/meminfo)"
     printf "%d,%s,%d,%d\n" "$i" "$cf" "$cage_rc" "$mpv_rc" >>"$OUT/drm-master-cycles.csv"

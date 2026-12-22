@@ -18,8 +18,8 @@ eventually supporting related G12B boards and Dolby Vision integration with
      only with an explicit safe boot/recovery plan).
   3. Port missing vendor media/display/codec capabilities (HEVC 10-bit, deep
      color/HDR, audio, hardware video pipeline) cleanly on top.
-- Load the installed **`linux-kernel-dev`** skill
-  (`~/.gemini/config/skills/linux-kernel-dev/SKILL.md`) whenever writing,
+- Load the **`linux-kernel-dev`** skill via `domain-runbooks`
+  (`~/.agents/knowledge/skills/linux-kernel-dev/SKILL.md`) whenever writing,
   fixing, reviewing, or preparing kernel patches, DT bindings, or upstream
   submissions.
 - Maintain Linux mainline patch hygiene per the full in-tree process docs
